@@ -35,7 +35,7 @@ was checked by hand on invented one-line JSONL files, see [Round-trip check](#ro
 
 | Tool | License | Version | Bit-exact | Append | Search compressed | Commands | Source (retrieved) |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| zstd | BSD-3-Clause or GPL-2.0 (dual) | v1.6.0 (2026-11-23); checked with 1.5.7 | yes (byte compressor) | yes: concatenated frames | no | [zstd](#zstd-with-a-trained-dictionary) | [1], [2] (2026-12-03) |
+| zstd | BSD-3-Clause or GPL-2.0 (dual) | v1.6.0 (2026-11-23), to be pinned in the benchmark image (LP-8); commands also checked with 1.5.7 | yes (byte compressor) | yes: concatenated frames | no | [zstd](#zstd-with-a-trained-dictionary) | [1], [2] (2026-12-03) |
 | OpenZL (`zli`) | BSD-3-Clause | v0.3.0 (2026-09-29), commit `32246b48` | yes (byte compressor) | no: concatenated frames fail | no | [OpenZL](#openzl) | [3], [4], [5], [6] (2026-12-03) |
 | clp-s (CLP for JSON logs) | Apache-2.0 | v0.14.1 (2026-10-27) | **no** (see findings) | yes: each call adds a new archive to the archive directory | **yes**: KQL queries, `--count`, `--min`/`--max`, time ranges | [clp-s](#clp-s) | [7], [8] (2026-12-03) |
 | Parquet via DuckDB | Apache-2.0 (format), MIT (DuckDB) | Parquet format 2.14.0, DuckDB v2.0.1 | no: values are re-serialized | no: files are immutable | yes, by column (SQL), on the converted data | [Parquet/DuckDB](#parquet-and-duckdb) | [9], [10] (2026-12-03) |
@@ -45,9 +45,12 @@ was checked by hand on invented one-line JSONL files, see [Round-trip check](#ro
 - Training expects many small samples (more than 100) and about 100 times the dictionary
   size in total; of larger samples only the first 128 KiB are used. The default dictionary
   size is 112640 bytes (110 KiB). [2]
+- Version: the benchmark image (LP-8) pins zstd v1.6.0, built from the release tarball
+  `zstd-1.6.0.tar.gz` (SHA-256
+  `2ba599ae2a257976278e7e71e998433a387bfd18aa7b78678229fd5d84f5e9b8`). [1]
 - Agent logs are large files, so the training set is cut into samples at line boundaries
-  first. `--split` for training exists in the current manual but not in zstd 1.5.7, so the
-  benchmark cuts with `split -C` instead.
+  first. v1.6.0 has `--split=#` for training [2], but it cuts into fixed-size chunks and older
+  versions (1.5.7) lack it, so the benchmark cuts with `split -C` instead.
 - Training uses the 80 % training split of the test set (by file, fixed seed); measurement
   uses the other 20 %. The dictionary size is counted once in the total size.
 - Sizes to measure: 110 KiB (default) and 1 MiB.
@@ -55,24 +58,39 @@ was checked by hand on invented one-line JSONL files, see [Round-trip check](#ro
 - Concatenated `.zst` files decompress to the concatenated input, which is the cheapest
   form of append. [2]
 
+The block below runs in bash from a directory with `train/*.jsonl` (training split) and
+`file.jsonl` (one file to measure). Every run writes into a fresh directory, so it can be
+repeated; each `cmp` prints nothing when the round trip is bit-exact.
+
 ```sh
+work=$(mktemp -d)
+mkdir "$work/samples" "$work/blocks"
+
 # Samples: cut each training file into chunks of at most 64 KiB at line boundaries.
-mkdir -p dict-samples
-for f in train/*.jsonl; do split -C 64K -d -a 6 "$f" "dict-samples/$(basename "$f")."; done
+for f in train/*.jsonl; do split -C 64K -d -a 6 "$f" "$work/samples/$(basename "$f")."; done
 
 # Train two dictionaries.
-zstd --train -r dict-samples --maxdict=112640 -o agents-110k.dict
-zstd --train -r dict-samples --maxdict=1048576 -o agents-1m.dict
+zstd -q --train -r "$work/samples" --maxdict=112640 -o "$work/agents-110k.dict"
+zstd -q --train -r "$work/samples" --maxdict=1048576 -o "$work/agents-1m.dict"
 
-# Baseline and whole file with dictionary (bit-exact check with cmp).
-zstd -19 --long=31 file.jsonl -o file.jsonl.zst
-zstd -19 --long=31 -D agents-110k.dict file.jsonl -o file.jsonl.dict.zst
-zstd -d --long=31 -D agents-110k.dict file.jsonl.dict.zst -o file.out && cmp file.jsonl file.out
+# Baseline: whole file, no dictionary.
+zstd -q -19 --long=31 file.jsonl -o "$work/file.zst"
+zstd -q -d --long=31 "$work/file.zst" -o "$work/file.out"
+cmp file.jsonl "$work/file.out"
 
-# Blocks of at most 1 MiB, each compressed on its own (what an appendable archive does).
-mkdir -p blocks
-split -C 1M -d -a 6 file.jsonl blocks/file.
-for b in blocks/file.*; do zstd -q -19 -D agents-110k.dict "$b" -o "$b.zst"; done
+# Whole file with each dictionary.
+for d in 110k 1m; do
+  zstd -q -19 --long=31 -D "$work/agents-$d.dict" file.jsonl -o "$work/file.$d.zst"
+  zstd -q -d --long=31 -D "$work/agents-$d.dict" "$work/file.$d.zst" -o "$work/file.$d.out"
+  cmp file.jsonl "$work/file.$d.out"
+done
+
+# Blocks of at most 1 MiB, each compressed on its own (what an appendable archive does),
+# then decompressed in order and compared with the original.
+split -C 1M -d -a 6 file.jsonl "$work/blocks/b."
+for b in "$work"/blocks/b.*; do zstd -q -19 -D "$work/agents-110k.dict" "$b" -o "$b.zst"; done
+for z in "$work"/blocks/b.*.zst; do zstd -q -d -c -D "$work/agents-110k.dict" "$z"; done \
+  | cmp file.jsonl -
 ```
 
 ## OpenZL
@@ -81,8 +99,8 @@ for b in blocks/file.*; do zstd -q -19 -D agents-110k.dict "$b" -o "$b.zst"; don
   `zli`. The compressed format may change between releases; payloads from release-tagged
   versions stay decompressible for several years. [3]
 - Building `zli` needs a C11/C++17 compiler, `make`, `cmake`, `curl` and `git` (the build
-  downloads and builds xgboost). `make zli` at tag v0.3.0 took about nine minutes on two
-  cores; the image for LP-8 should build it once in its own stage.
+  downloads and builds xgboost). `make zli` at tag v0.3.0 takes several minutes; the image
+  for LP-8 should build it once in its own stage.
 - Profiles in v0.3.0 (`zli list-profiles`): integer types, `csv`, `parquet`, `pytorch`,
   `sao`, `sddl`, `sddl2`, `numeric-ml-selector-64`, `serial`, `lz`, `zstd`. None parses
   JSON. [4] SDDL is "a domain-specific language for describing binary file formats". [6]
@@ -98,20 +116,27 @@ for b in blocks/file.*; do zstd -q -19 -D agents-110k.dict "$b" -o "$b.zst"; don
   on both sides. Measuring it would mean writing such a program for the image; LP-12 decides
   whether that is worth it.
 
+Same inputs as for zstd (`train/`, `file.jsonl`), again in a fresh directory per run:
+
 ```sh
+work=$(mktemp -d)
+
 # Generic (zstd inside OpenZL); -l sets the level (default 6, higher favors ratio).
-zli compress --profile serial -l 9 file.jsonl -o file.serial.zl
-zli decompress file.serial.zl -o file.out && cmp file.jsonl file.out
+zli compress --profile serial -l 9 file.jsonl -o "$work/file.serial.zl"
+zli decompress "$work/file.serial.zl" -o "$work/file.serial.out"
+cmp file.jsonl "$work/file.serial.out"
 
 # Trainable LZ, trained on the training split.
-zli train --profile lz train/ -o lz.zli
-zli compress --compressor lz.zli file.jsonl -o file.lz.zl
-zli decompress file.lz.zl -o file.out && cmp file.jsonl file.out
+zli train --profile lz train/ -o "$work/lz.zli"
+zli compress --compressor "$work/lz.zli" file.jsonl -o "$work/file.lz.zl"
+zli decompress "$work/file.lz.zl" -o "$work/file.lz.out"
+cmp file.jsonl "$work/file.lz.out"
 
 # zstd dictionary trained by OpenZL; the .zd bundle is needed to decompress.
-zli train --profile zstd train/ -o zstd.zli -O zstd.zd
-zli compress --compressor zstd.zli -D zstd.zd file.jsonl -o file.zstd.zl
-zli decompress -D zstd.zd file.zstd.zl -o file.out && cmp file.jsonl file.out
+zli train --profile zstd train/ -o "$work/zstd.zli" -O "$work/zstd.zd"
+zli compress --compressor "$work/zstd.zli" -D "$work/zstd.zd" file.jsonl -o "$work/file.zstd.zl"
+zli decompress -D "$work/zstd.zd" "$work/file.zstd.zl" -o "$work/file.zstd.out"
+cmp file.jsonl "$work/file.zstd.out"
 ```
 
 ## clp-s
@@ -137,21 +162,34 @@ zli decompress -D zstd.zd file.zstd.zl -o file.out && cmp file.jsonl file.out
   comparisons (`ts >= 1649923037`) and a value anywhere (`*: "*ls*"`). Results are printed
   as re-serialized JSON, not as the original bytes. [7]
 
+In bash, from a directory with `file.jsonl`; every run uses a fresh directory, so the
+archive directory holds exactly one archive and the output exactly one file:
+
 ```sh
-mkdir -p clp
-# Pack (one single-file archive per call; calling again adds another archive = append).
-clp-s c --single-file-archive --compression-level 19 clp/archives file.jsonl
-# Unpack in input order, then compare.
-clp-s x --ordered clp/archives clp/out
-cmp file.jsonl clp/out/*.jsonl
+work=$(mktemp -d)
+
+# Pack into one single-file archive.
+clp-s c --single-file-archive --compression-level 19 "$work/archives" file.jsonl
+
+# Unpack in input order; check that there is exactly one output file, then compare.
+clp-s x --ordered "$work/archives" "$work/out"
+outs=("$work"/out/*.jsonl)
+[ "${#outs[@]}" -eq 1 ] && cmp file.jsonl "${outs[0]}"
 # If not identical: compare as JSON, line by line, in bench (not with jq, which reformats).
 
 # Search on the compressed archive (pattern fixed in LP-12), and the zstd baseline.
-clp-s s clp/archives '*: "*pattern*"'
-clp-s s --count clp/archives '*: "*pattern*"'
-zstdcat --long=31 file.jsonl.zst | grep -c 'pattern'
+clp-s s "$work/archives" '*: "*pattern*"'
+clp-s s --count "$work/archives" '*: "*pattern*"'
+zstd -q -19 --long=31 file.jsonl -o "$work/file.zst"
+zstd -q -d -c --long=31 "$work/file.zst" | grep -F -c 'pattern'
 ```
 
+The two searches answer different questions: `grep -F` matches the raw line bytes, including
+keys and text that is still escaped, while the KQL query matches decoded values. LP-12
+compares only the time of the two; the counts may differ.
+
+Appending means another `clp-s c` call into the same archive directory, which adds a second
+archive; `clp-s s` then searches both, and `clp-s x` writes one output file per archive.
 For several input files `clp-s x` writes all records into one file per archive, so bench
 compresses each input file into its own archive directory to compare file by file.
 
@@ -163,18 +201,24 @@ One line each, for completeness:
   number formats are lost, and records without a key get `null` for it. Files are written
   once; appending means writing new files. [9]
 - **DuckDB** (`read_json` then `COPY ... TO 'x.parquet'`) shows exactly that: in the
-  round-trip check `1.50` became `1.5`, `1e5` became `100000.0`, `é` was decoded,
+  round-trip check `1.50` became `1.5`, `1e5` became `100000.0`, `\u00e9` became `é`,
   whitespace was dropped and a missing key came back as `"k":null`. [10]
 
+Round trip as used for the table below (JSONL → Parquet → JSONL):
+
 ```sh
-duckdb -c "COPY (SELECT * FROM read_json('file.jsonl')) TO 'file.parquet'"
+work=$(mktemp -d)
+duckdb -c "COPY (SELECT * FROM read_json('file.jsonl')) TO '$work/file.parquet'"
+duckdb -c "COPY (SELECT * FROM '$work/file.parquet') TO '$work/file.out.jsonl' (FORMAT json)"
+cmp file.jsonl "$work/file.out.jsonl"
 ```
 
 ## Round-trip check
 
 Each case is one invented file. "identical" means `cmp` found no difference after packing
-and unpacking. OpenZL was checked with the profiles `serial`, `lz` and `zstd` (trained); zstd
-1.5.7 with `--long=31` and a dictionary on the concatenation of all cases.
+and unpacking. OpenZL was checked with the profiles `serial`, `lz` and `zstd` (trained).
+zstd 1.5.7 and 1.6.0 (`-19 --long=31`, with and without a dictionary) returned every case
+identical; the table has no zstd column for that reason.
 
 | Case | Content (bytes as written) | clp-s v0.14.1 (`x --ordered`) | OpenZL v0.3.0 | DuckDB → Parquet → JSON |
 | --- | --- | --- | --- | --- |
@@ -182,7 +226,7 @@ and unpacking. OpenZL was checked with the profiles `serial`, `lz` and `zstd` (t
 | key order | `{"z":1,"a":2,"m":{"y":true,"b":null}}` | identical | identical | identical |
 | whitespace | `{"a": 1, "b" : [1, 2]}` | differs: spaces outside arrays removed | identical | differs |
 | Python-style separators | `{"a": 1, "b": "x"}` | differs: spaces removed | identical | not run |
-| Unicode escapes | `{"t":"café ☃","e":"😀"}` | differs: decoded to UTF-8 | identical | differs |
+| Unicode escapes | `{"t":"caf\u00e9 \u2603","e":"\ud83d\ude00"}` | differs: decoded to UTF-8 | identical | differs |
 | control escapes | `{"c":"\u001b[0m","d":"\u0000"}` | identical | identical | not run |
 | slash escape | `{"p":"a\/b","q":"tab\tnl\n"}` | differs: `\/` becomes `/` | identical | not run |
 | raw UTF-8 | `{"t":"café ☃"}` | identical | identical | not run |
@@ -216,9 +260,9 @@ All retrieved 2026-12-03.
 1. zstd releases and license: <https://github.com/facebook/zstd/releases/tag/v1.6.0>,
    <https://github.com/facebook/zstd/blob/v1.6.0/LICENSE>
 2. zstd manual (dictionary builder, `--long`, concatenation):
-   <https://github.com/facebook/zstd/blob/dev/programs/zstd.1.md>
+   <https://github.com/facebook/zstd/blob/v1.6.0/programs/zstd.1.md>
 3. OpenZL README (build, status, license):
-   <https://github.com/facebook/openzl/blob/dev/README.md>,
+   <https://github.com/facebook/openzl/blob/v0.3.0/README.md>,
    release <https://github.com/facebook/openzl/releases/tag/v0.3.0>
 4. OpenZL `zli` profiles at v0.3.0:
    <https://github.com/facebook/openzl/blob/v0.3.0/cli/utils/compress_profiles.cpp>
