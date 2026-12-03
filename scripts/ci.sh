@@ -68,6 +68,13 @@ check_docs() {
   fi
   echo "docs: no agent files tracked"
 
+  step "docs: test set lists"
+  local list
+  for list in bench/testsets/*.csv; do
+    [ -e "$list" ] || continue
+    check_testset "$list"
+  done
+
   step "docs: coverage exclusions have a reason"
   # Code may only leave the coverage build (cfg(coverage), cfg!(coverage), coverage(off))
   # with `// reason: <why>` in the same line (ADR 0002).
@@ -527,6 +534,32 @@ check_acceptance() {
     exit 1
   fi
   echo "acceptance: a wrong output is caught"
+}
+
+# Test set lists (bench/testsets/*.csv): fixed header, eight fields, pinned https URL, SPDX
+# license, size, SHA-256, date, unique relative paths, total between 300 and 800 MB.
+check_testset() {
+  awk -F, -v list="$1" '
+    function bad(msg) { printf "%s:%d: %s\n", list, NR, msg > "/dev/stderr"; failed = 1 }
+    NR == 1 {
+      if ($0 != "path,url,source,license,format,size_bytes,sha256,retrieved_at") bad("unexpected header")
+      next
+    }
+    NF != 8 { bad("expected 8 fields, got " NF); next }
+    $1 !~ /^[A-Za-z0-9._-]+(\/[A-Za-z0-9._@-]+)+$/ || $1 ~ /(^|\/)\.\.?(\/|$)/ { bad("bad path") }
+    seen[$1]++ { bad("duplicate path") }
+    $2 !~ /^https:\/\/[^ ]+$/ || $3 !~ /^https:\/\/[^ ]+$/ { bad("url and source must be https") }
+    $4 !~ /^(MIT|Apache-2\.0|BSD-[23]-Clause|ISC|Zlib|CC-BY-4\.0|CC0-1\.0)$/ { bad("license not allowed: " $4) }
+    $5 !~ /^[a-z0-9-]+$/ { bad("bad format name") }
+    $6 !~ /^[1-9][0-9]*$/ { bad("bad size") }
+    length($7) != 64 || $7 ~ /[^0-9a-f]/ { bad("bad sha256") }
+    $8 !~ /^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]$/ { bad("bad date") }
+    { total += $6 }
+    END {
+      if (total < 300000000 || total > 800000000) bad("total size " total " bytes outside 300-800 MB")
+      if (failed) exit 1
+      printf "docs: %s ok (%d files)\n", list, NR - 1
+    }' "$1"
 }
 
 mode="${1:-all}"
