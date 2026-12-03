@@ -102,6 +102,45 @@ fn top_level() {}
 #[expect(clippy::too_many_arguments, reason = "test code")]
 const URL: &str = "https://example.com/";
 
+// Not counted: a test field, which ends with a comma. Counted: the item after the struct.
+pub struct Options {
+    pub level: u8,
+    #[cfg(test)]
+    pub probe: bool,
+}
+
+#[expect(clippy::struct_excessive_bools, reason = "counted after a test field")]
+pub struct Flags {
+    pub a: bool,
+    pub b: bool,
+    pub c: bool,
+    pub d: bool,
+}
+
+// Not counted: a test variant. Counted: the item after the enum.
+pub enum Mode {
+    Fast,
+    #[cfg(test)]
+    Probe,
+}
+
+#[expect(clippy::large_enum_variant, reason = "counted after a test variant")]
+pub enum Block {
+    Small(u8),
+    Large([u8; 4096]),
+}
+
+// Not counted: a test match arm. Counted: the arm right after it, at the same indentation.
+pub fn level(value: u8) -> u8 {
+    match value {
+        #[cfg(test)]
+        0 => 1,
+        #[expect(clippy::match_same_arms, reason = "counted after a test arm")]
+        1 => 1,
+        _ => value,
+    }
+}
+
 // Counted: an item right after test code.
 #[expect(clippy::disallowed_methods, reason = "counted")]
 pub fn now() -> std::time::SystemTime {

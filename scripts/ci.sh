@@ -160,12 +160,14 @@ check_exceptions() {
 }
 
 # count_expects <file>...: prints `<file>:<line>: <lint>` for every lint named in an `expect(…)`
-# of an attribute outside test code: `#[expect(…)]`, also inside `#[cfg_attr(…)]`, over several
-# lines too. Test code, as clippy sees it: a file with `#![cfg(test)]`, and the item after a
-# line `#[cfg(test)]` or `#[test]` up to its last line at the indentation of that attribute
-# (code formatted by rustfmt). String contents and line comments are dropped first. The lints
-# of an `expect(` end where `reason = "…"` or the closing parenthesis starts. /dev/null keeps
-# awk off standard input when no file is given.
+# of an attribute outside test code: `#[expect(…)]` and `#![expect(…)]`, also inside
+# `cfg_attr(…)`, over several lines too. Test code, as clippy sees it: a file with
+# `#![cfg(test)]`, and the item after a line `#[cfg(test)]` or `#[test]` (code formatted by
+# rustfmt). That item ends at its first line at the indentation of the attribute that starts
+# with `}` or ends with `;`, `}` or `,` (a field, variant or match arm), or before the first
+# line indented less, which is read as code again. String contents and line comments are
+# dropped first. The lints of an `expect(` end where `reason = "…"` or the closing parenthesis
+# starts. /dev/null keeps awk off standard input when no file is given.
 count_expects() {
   awk '
     function code(text) {
@@ -190,13 +192,18 @@ count_expects() {
     test_file { next }
     /^#!\[cfg\(test\)\]/ { test_file = 1; next }
     { line = code($0) }
-    in_test {
-      if (line == "" || substr(line, 1, length(indent)) != indent) next
-      rest = substr(line, length(indent) + 1)
-      if (rest ~ /^[[:space:]]/) next
-      if (rest ~ /^[}]/ || (rest !~ /^#/ && rest ~ /[;}]$/)) in_test = 0
-      next
+    in_test && line != "" {
+      match(line, /^[[:space:]]*/)
+      if (RLENGTH < length(indent)) {
+        in_test = 0
+      } else {
+        rest = substr(line, RLENGTH + 1)
+        if (RLENGTH == length(indent) && (rest ~ /^[}]/ || (rest !~ /^#/ && rest ~ /[;},]$/)))
+          in_test = 0
+        next
+      }
     }
+    in_test { next }
     line ~ /^[[:space:]]*#\[(cfg\(test\)|test)\]$/ {
       in_test = 1
       indent = line
@@ -207,9 +214,8 @@ count_expects() {
       rest = line
       while (rest != "") {
         if (depth == 0) {
-          at = index(rest, "#[")
-          if (at == 0) break
-          rest = substr(rest, at + 1)
+          if (!match(rest, /#!?\[/)) break
+          rest = substr(rest, RSTART + RLENGTH - 1)
           attribute = ""
           start = FNR
         }
