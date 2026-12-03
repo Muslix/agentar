@@ -28,7 +28,7 @@ pub fn run(args: &Args) -> io::Result<String> {
         total.merge(stats);
     }
     Ok(if args.json {
-        render::json(&sources, &total)
+        render::json(&sources, &total)?
     } else {
         render::table(&sources, &total)
     })

@@ -4,6 +4,9 @@
 //! subdirectory and without a newline after its last line) and `agent-b` (one trace file).
 //! Directories that git cannot hold (empty ones, symbolic links) are made per test. The exact
 //! output on these fixtures is compared with golden files in `golden.rs`.
+// Cargo builds this file for tests only; the attribute tells clippy, so helpers may unwrap,
+// expect, panic and index like the tests themselves (clippy.toml).
+#![cfg(test)]
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -181,7 +184,7 @@ fn missing_directory_is_an_error() {
     let missing = scratch.0.join("missing");
     let out = inventory(&missing, false);
     assert_eq!(out.status.code(), Some(1));
-    assert!(out.stdout.is_empty());
+    assert_eq!(out.stdout, b"");
     let stderr = String::from_utf8(out.stderr).expect("UTF-8");
     let expected = format!("bench inventory: {}: ", missing.display());
     assert!(stderr.starts_with(&expected), "{stderr}");
@@ -192,5 +195,5 @@ fn a_file_instead_of_a_directory_is_an_error() {
     let dir = Path::new(FIXTURES).join("agent-b/trace-1.jsonl");
     let out = inventory(&dir, true);
     assert_eq!(out.status.code(), Some(1));
-    assert!(out.stdout.is_empty());
+    assert_eq!(out.stdout, b"");
 }
