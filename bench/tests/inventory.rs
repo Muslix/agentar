@@ -2,50 +2,14 @@
 //!
 //! `bench/fixtures/` holds two sources: `agent-a` (two transcript files, one of them in a
 //! subdirectory and without a newline after its last line) and `agent-b` (one trace file).
-//! Directories that git cannot hold (empty ones, symbolic links) are made per test.
+//! Directories that git cannot hold (empty ones, symbolic links) are made per test. The exact
+//! output on these fixtures is compared with golden files in `golden.rs`.
 
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 const FIXTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/fixtures");
-
-const FIXTURES_TABLE: &str = "\
-| source    | files | lines | bytes | line bytes median | line bytes p99 |
-| :-------- | ----: | ----: | ----: | ----------------: | -------------: |
-| agent-a   |     2 |     8 |  1687 |               194 |            292 |
-| agent-b   |     1 |     4 |  1264 |               291 |            354 |
-| **total** |     3 |    12 |  2951 |               234 |            354 |
-";
-
-const FIXTURES_JSON: &str = r#"{
-  "sources": [
-    {
-      "source": "agent-a",
-      "files": 2,
-      "lines": 8,
-      "bytes": 1687,
-      "line_bytes_median": 194,
-      "line_bytes_p99": 292
-    },
-    {
-      "source": "agent-b",
-      "files": 1,
-      "lines": 4,
-      "bytes": 1264,
-      "line_bytes_median": 291,
-      "line_bytes_p99": 354
-    }
-  ],
-  "total": {
-    "files": 3,
-    "lines": 12,
-    "bytes": 2951,
-    "line_bytes_median": 234,
-    "line_bytes_p99": 354
-  }
-}
-"#;
 
 fn inventory(dir: &Path, json: bool) -> Output {
     let mut command = Command::new(env!("CARGO_BIN_EXE_bench"));
@@ -92,22 +56,6 @@ impl Drop for Scratch {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.0);
     }
-}
-
-#[test]
-fn several_sources_as_table() {
-    assert_eq!(
-        success(&inventory(Path::new(FIXTURES), false)),
-        FIXTURES_TABLE
-    );
-}
-
-#[test]
-fn several_sources_as_json() {
-    assert_eq!(
-        success(&inventory(Path::new(FIXTURES), true)),
-        FIXTURES_JSON
-    );
 }
 
 #[test]

@@ -134,6 +134,8 @@ pub fn json(sources: &[(String, Stats)], total: &Stats) -> String {
 
 #[cfg(test)]
 mod tests {
+    use proptest::prelude::*;
+
     use super::*;
 
     fn stats(bytes: &[u8]) -> Stats {
@@ -186,5 +188,46 @@ mod tests {
 }
 "#;
         assert_eq!(json(&sources, &Stats::default()), expected);
+    }
+
+    /// The numbers of `stats` as `json` writes them.
+    fn summary(stats: &Stats) -> serde_json::Value {
+        serde_json::json!({
+            "files": stats.files,
+            "lines": stats.lines,
+            "bytes": stats.bytes,
+            "line_bytes_median": stats.line_length_percentile(50),
+            "line_bytes_p99": stats.line_length_percentile(99),
+        })
+    }
+
+    proptest! {
+        /// Round trip: source names of any characters (quotes, backslashes, control
+        /// characters, any Unicode) and every number come back when the JSON is read again.
+        #[test]
+        fn json_reads_back_names_and_numbers(
+            files in prop::collection::vec(
+                (any::<String>(), prop::collection::vec(prop_oneof![Just(b'\n'), any::<u8>()], 0..60)),
+                0..5,
+            ),
+        ) {
+            let sources: Vec<(String, Stats)> =
+                files.iter().map(|(name, bytes)| (name.clone(), stats(bytes))).collect();
+            let mut total = Stats::default();
+            sources.iter().for_each(|(_, s)| total.merge(s));
+
+            let read: serde_json::Value =
+                serde_json::from_str(&json(&sources, &total)).expect("the output is JSON");
+            let expected: Vec<serde_json::Value> = sources
+                .iter()
+                .map(|(name, stats)| {
+                    let mut source = summary(stats);
+                    source["source"] = name.as_str().into();
+                    source
+                })
+                .collect();
+            let expected = serde_json::json!({ "sources": expected, "total": summary(&total) });
+            prop_assert_eq!(read, expected);
+        }
     }
 }

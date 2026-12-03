@@ -1,0 +1,17 @@
+Benchmark tool for agentar: fetch public test sets, inspect them, run compressors and report the results.
+
+Output is numbers only (sizes, ratios, times, counts), never the content of a log line.
+
+Usage: bench <COMMAND>
+
+Commands:
+  fetch      Download a public test set and check every file against its checksum list
+  inventory  Count files, lines and bytes per source in a directory of logs
+  analyze    Analyse the structure of the logs: repeated keys and values, field types
+  run        Run every compressor on a test set and measure size, time, memory and bit-exactness
+  report     Write the report from the measurements
+  help       Print this message or the help of the given subcommand(s)
+
+Options:
+  -h, --help
+          Print help (see a summary with '-h')
