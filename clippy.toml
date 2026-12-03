@@ -1,5 +1,6 @@
 # Limits of the lint gate (lints switched on in `[workspace.lints]` of Cargo.toml). They are
-# never raised: split the function instead, or put `#[expect(clippy::…, reason = "…")]` on it.
+# never raised: split the function instead, or put `#[expect(clippy::…, reason = "…")]` on it,
+# counted in `scripts/lint-exceptions.txt` (ADR 0006).
 
 # Small functions: cognitive complexity rather than cyclomatic, 15 is the usual limit for it.
 cognitive-complexity-threshold = 15
