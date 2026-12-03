@@ -18,7 +18,8 @@ proptest = { version = "1.11.0", default-features = false, features = ["std"] }
 # The lint gate, run by `scripts/ci.sh static` with `-D warnings`. Every crate inherits it with
 # `[lints] workspace = true`. Size limits and banned calls are in `clippy.toml`. Exceptions only
 # as `#[expect(clippy::…, reason = "…")]` on the item, never as `allow` and never for a whole
-# crate or module (`#![…]`); `scripts/lint-probes/` shows each rule catching its case.
+# crate or module (`#![…]`), counted per lint against `scripts/lint-exceptions.txt`;
+# `scripts/lint-probes/` shows each rule catching its case (ADR 0006).
 [workspace.lints.rust]
 unsafe_code = "forbid"
 

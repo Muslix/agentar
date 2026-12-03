@@ -16,9 +16,12 @@ every check that CI runs; `scripts/ci.sh static`, `tests` or `acceptance` runs o
 the limits in `clippy.toml`: the pedantic group; outside tests no `unwrap`, `expect`, `panic`,
 indexing or arithmetic that can overflow; small functions; clock and environment read only at
 the edge. A lint exception is `#[expect(…, reason = "…")]` on an item, never `#[allow]` and
-never for a whole crate or module. The probes in `scripts/lint-probes/` show each rule
-catching its case. `scripts/ci.sh static` also checks licenses, advisories and sources of every dependency with
-cargo-deny and `deny.toml` ([ADR 0004](docs/adr/0004-dependency-gate-with-cargo-deny.md)).
+never for a whole crate or module. `scripts/lint-exceptions.txt` says how many such exceptions
+each lint may have outside test code; one more or one less is red, so the counts only go down.
+The probes in `scripts/lint-probes/` and `scripts/exception-probes/` show each rule catching
+its case ([ADR 0006](docs/adr/0006-lint-gate.md)). `scripts/ci.sh static` also checks
+licenses, advisories and sources of every dependency with cargo-deny and `deny.toml`
+([ADR 0004](docs/adr/0004-dependency-gate-with-cargo-deny.md)).
 `scripts/ci.sh tests` measures coverage with cargo-llvm-cov and fails unless every line runs in
 a test; the report goes to `coverage/lcov.info`
 ([ADR 0002](docs/adr/0002-line-coverage-gate.md)). Both tools are installed at a fixed version
