@@ -1,0 +1,5 @@
+# Latest stable Rust; rustup installs it with these components on first use.
+[toolchain]
+channel = "stable"
+profile = "minimal"
+components = ["clippy", "rustfmt", "llvm-tools"]

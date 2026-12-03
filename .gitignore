@@ -2,3 +2,7 @@
 /coverage/
 /testdata/
 /results/raw/
+
+# Agent logs can contain secrets: only invented fixtures may be committed.
+*.jsonl
+!/bench/fixtures/**/*.jsonl
