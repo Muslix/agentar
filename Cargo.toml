@@ -1,0 +1,45 @@
+[workspace]
+members = ["bench"]
+resolver = "3"
+
+[workspace.package]
+edition = "2024"
+rust-version = "1.85"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/Muslix/agentar"
+publish = false
+
+[workspace.dependencies]
+clap = { version = "4.6.10", features = ["derive"] }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+proptest = { version = "1.11.0", default-features = false, features = ["std"] }
+
+# The lint gate, run by `scripts/ci.sh static` with `-D warnings`. Every crate inherits it with
+# `[lints] workspace = true`. Size limits and banned calls are in `clippy.toml`. Exceptions only
+# as `#[expect(clippy::…, reason = "…")]` on the item, never as `allow` and never for a whole
+# crate or module (`#![…]`), counted per lint against `scripts/lint-exceptions.txt`;
+# `scripts/lint-probes/` shows each rule catching its case (ADR 0006).
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+all = { level = "deny", priority = -1 }
+pedantic = { level = "deny", priority = -1 }
+# Exceptions from pedantic, each by name with its reason.
+# must_use_candidate: `#[must_use]` on every function that returns a value is noise; a result
+# left unused by mistake fails a test.
+must_use_candidate = "allow"
+# Size limits, thresholds in clippy.toml. too_many_arguments is part of `all`.
+cognitive_complexity = "deny"
+too_many_lines = "deny"
+# Exceptions are visible and checked: `#[expect]` with a reason, never `#[allow]`.
+allow_attributes = "deny"
+allow_attributes_without_reason = "deny"
+# Packing and unpacking read untrusted data and must never crash. Allowed in tests through
+# clippy.toml, except arithmetic.
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+indexing_slicing = "deny"
+arithmetic_side_effects = "deny"
