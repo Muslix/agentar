@@ -15,7 +15,10 @@ every check that CI runs; `scripts/ci.sh static` or `scripts/ci.sh tests` runs o
 `scripts/ci.sh tests` measures coverage with cargo-llvm-cov (installed on first use) and fails
 unless every line runs in a test; the report goes to `coverage/lcov.info`
 ([ADR 0002](docs/adr/0002-line-coverage-gate.md)).
-The benchmark tool: `cargo run -p bench -- --help`.
+The benchmark tool: `cargo run -p bench -- --help`. `cargo run -p bench -- inventory <dir>`
+counts files, lines, bytes and line lengths per source (one subdirectory each) as a Markdown
+table, or as JSON with `--json`; it prints numbers and source names only
+([ADR 0003](docs/adr/0003-bench-output-tables-and-json.md)).
 
 ## License
 

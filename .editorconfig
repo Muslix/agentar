@@ -13,3 +13,7 @@ indent_size = 2
 
 [*.md]
 trim_trailing_whitespace = false
+
+# Fixture whose last line has no newline on purpose.
+[bench/fixtures/agent-a/archive/session-0.jsonl]
+insert_final_newline = false
