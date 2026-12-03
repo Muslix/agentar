@@ -10,6 +10,9 @@
 //! cargo run -q -p bench -- inventory bench/fixtures/ > bench/tests/golden/inventory-table.stdout
 //! cargo run -q -p bench -- inventory bench/fixtures/ --json > bench/tests/golden/inventory-json.stdout
 //! ```
+// Cargo builds this file for tests only; the attribute tells clippy, so helpers may unwrap,
+// expect, panic and index like the tests themselves (clippy.toml).
+#![cfg(test)]
 
 use std::fs;
 use std::process::Command;

@@ -1,4 +1,7 @@
 //! Runs the built `bench` binary the way a user does.
+// Cargo builds this file for tests only; the attribute tells clippy, so helpers may unwrap,
+// expect, panic and index like the tests themselves (clippy.toml).
+#![cfg(test)]
 
 use std::process::{Command, Output};
 

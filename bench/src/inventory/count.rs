@@ -1,4 +1,7 @@
 //! Counting lines and bytes: pure, reads from any `Read`, knows no files or directories.
+//!
+//! Counters saturate at `u64::MAX` instead of overflowing; no input that can be read gets
+//! there (16 EiB).
 
 use std::collections::BTreeMap;
 use std::io::{self, ErrorKind, Read};
@@ -26,55 +29,68 @@ impl Stats {
     pub fn add_file(&mut self, file: &mut dyn Read) -> io::Result<()> {
         let mut buf = vec![0; CHUNK];
         // Bytes of the line that has started but not ended yet.
-        let mut open = 0;
-        self.files += 1;
+        let mut open = 0_u64;
+        self.files = self.files.saturating_add(1);
         loop {
-            let chunk = match file.read(&mut buf) {
+            let read = match file.read(&mut buf) {
                 Ok(0) => break,
-                Ok(read) => &buf[..read],
+                Ok(read) => read,
                 Err(err) if err.kind() == ErrorKind::Interrupted => continue,
                 Err(err) => return Err(err),
             };
-            self.bytes += chunk.len() as u64;
-            let mut rest = chunk;
-            while let Some(end) = rest.iter().position(|&byte| byte == b'\n') {
-                self.add_line(open + end as u64);
-                open = 0;
-                rest = &rest[end + 1..];
+            let chunk = buf.get(..read).ok_or_else(|| {
+                io::Error::new(
+                    ErrorKind::InvalidData,
+                    "the reader reported more bytes than the buffer holds",
+                )
+            })?;
+            self.bytes = self.bytes.saturating_add(len(chunk));
+            for piece in chunk.split_inclusive(|&byte| byte == b'\n') {
+                if let Some(line) = piece.strip_suffix(b"\n") {
+                    self.add_lines(open.saturating_add(len(line)), 1);
+                    open = 0;
+                } else {
+                    open = open.saturating_add(len(piece));
+                }
             }
-            open += rest.len() as u64;
         }
         if open > 0 {
-            self.add_line(open);
+            self.add_lines(open, 1);
         }
         Ok(())
     }
 
-    fn add_line(&mut self, length: u64) {
-        self.lines += 1;
-        *self.lengths.entry(length).or_default() += 1;
+    /// Adds `count` lines of `length` bytes each.
+    fn add_lines(&mut self, length: u64, count: u64) {
+        self.lines = self.lines.saturating_add(count);
+        let lines = self.lengths.entry(length).or_default();
+        *lines = lines.saturating_add(count);
     }
 
     /// Adds the counts of `other`, for the total over several sources.
     pub fn merge(&mut self, other: &Self) {
-        self.files += other.files;
-        self.lines += other.lines;
-        self.bytes += other.bytes;
+        self.files = self.files.saturating_add(other.files);
+        self.bytes = self.bytes.saturating_add(other.bytes);
         for (&length, &count) in &other.lengths {
-            *self.lengths.entry(length).or_default() += count;
+            self.add_lines(length, count);
         }
     }
 
     /// The line length at `percent` by the nearest-rank method: the shortest length that at
     /// least `percent` % of the lines do not exceed. `None` without lines.
     pub fn line_length_percentile(&self, percent: u64) -> Option<u64> {
-        let rank = (self.lines * percent).div_ceil(100).max(1);
-        let mut seen = 0;
+        let rank = self.lines.saturating_mul(percent).div_ceil(100).max(1);
+        let mut seen = 0_u64;
         self.lengths.iter().find_map(|(&length, &count)| {
-            seen += count;
+            seen = seen.saturating_add(count);
             (seen >= rank).then_some(length)
         })
     }
+}
+
+/// The length of `bytes` as a count.
+fn len(bytes: &[u8]) -> u64 {
+    bytes.len() as u64
 }
 
 #[cfg(test)]
@@ -184,6 +200,38 @@ mod tests {
             .add_file(&mut Broken)
             .expect_err("the error comes back");
         assert_eq!(err.kind(), ErrorKind::PermissionDenied);
+    }
+
+    #[test]
+    fn a_reader_claiming_more_than_the_buffer_is_an_error() {
+        struct Liar;
+        impl Read for Liar {
+            fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+                Ok(usize::MAX)
+            }
+        }
+        let err = Stats::default()
+            .add_file(&mut Liar)
+            .expect_err("a wrong length is no panic");
+        assert_eq!(err.kind(), ErrorKind::InvalidData);
+    }
+
+    #[test]
+    fn counters_saturate_instead_of_overflowing() {
+        let mut full = stats(b"a\nbb\n");
+        full.files = u64::MAX;
+        full.bytes = u64::MAX;
+        full.merge(&stats(b"c\n"));
+        assert_eq!(
+            (full.files, full.lines, full.bytes),
+            (u64::MAX, 3, u64::MAX)
+        );
+
+        let mut lines = Stats::default();
+        lines.add_lines(7, u64::MAX);
+        lines.merge(&stats(b"1234567\n"));
+        assert_eq!(lines.lines, u64::MAX);
+        assert_eq!(lines.line_length_percentile(99), Some(7));
     }
 
     #[test]

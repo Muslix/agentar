@@ -1,0 +1,23 @@
+# Limits of the lint gate (lints switched on in `[workspace.lints]` of Cargo.toml). They are
+# never raised: split the function instead, or put `#[expect(clippy::…, reason = "…")]` on it.
+
+# Small functions: cognitive complexity rather than cyclomatic, 15 is the usual limit for it.
+cognitive-complexity-threshold = 15
+too-many-lines-threshold = 60
+too-many-arguments-threshold = 5
+
+# Tests may unwrap, expect, panic and index: a failure there is a failed test, not a crash.
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+allow-panic-in-tests = true
+allow-indexing-slicing-in-tests = true
+
+# Clock and environment are inputs from outside: only the I/O edge of a binary reads them, in
+# its own module, each call with `#[expect(clippy::disallowed_methods, reason = "…")]`.
+# Everything else gets the value passed in.
+disallowed-methods = [
+  { path = "std::time::SystemTime::now", reason = "pass the time in; only the edge module reads the clock" },
+  { path = "std::time::Instant::now", reason = "pass the time in; only the edge module reads the clock" },
+  { path = "std::env::var", reason = "pass the value in; only the edge module reads the environment" },
+  { path = "std::env::var_os", reason = "pass the value in; only the edge module reads the environment" },
+]

@@ -5,8 +5,11 @@
 #   all         (default) docs, static, tests, acceptance in this order
 #   docs        light checks without a Rust build (no local-only agent files tracked,
 #               every coverage exclusion has a reason)
-#   static      formatting (cargo fmt), lints (cargo clippy, warnings are errors) and the
-#               dependency gate (cargo deny: licenses, advisories, duplicates, sources; ADR 0004)
+#   static      formatting (cargo fmt), the lint gate (cargo clippy with the lints of
+#               [workspace.lints] and the limits of clippy.toml, warnings are errors; no lint
+#               exception for a whole crate or module; the lint probes show each rule catching
+#               its case) and the dependency gate (cargo deny: licenses, advisories,
+#               duplicates, sources; ADR 0004)
 #   tests       all tests of the workspace under cargo-llvm-cov: red below 100 % of lines,
 #               report in coverage/lcov.info (ADR 0002)
 #   acceptance  builds bench in release mode, runs it on the invented fixtures and compares
@@ -28,6 +31,14 @@ DENY_VERSION="0.22.3"    # ADR 0004
 
 # Golden files: the exact output of bench on fixed input, also read by bench/tests/golden.rs.
 GOLDEN="bench/tests/golden"
+
+# Lint probes: small sources that must raise exactly the lints marked in them, see
+# check_lint_probes.
+PROBES="scripts/lint-probes"
+
+# An inner attribute (`#![…]`) that allows or expects a lint for a whole crate or module.
+# clippy's allow_attributes sees outer attributes only, so this check does it.
+INNER_LINT_ATTRIBUTE='#!\[(.*[^[:alnum:]_])?(allow|expect)[[:space:]]*\('
 
 usage() {
   echo "usage: scripts/ci.sh [all|docs|static|tests|acceptance|changes [<base>]|gate <result>...]" >&2
@@ -66,11 +77,123 @@ check_docs() {
 check_static() {
   step "static: cargo fmt --check"
   cargo fmt --all --check
+  # The probes belong to no crate, so cargo fmt does not see them.
+  rustfmt --edition 2024 --check "$PROBES"/*.rs
+  check_lint_scope
   step "static: cargo clippy (warnings are errors)"
   cargo clippy --workspace --all-targets --locked -- -D warnings
+  check_lint_probes
   install_tool cargo-deny "$DENY_VERSION"
   step "static: cargo deny (licenses, advisories, duplicates, sources; see deny.toml)"
   cargo deny --locked check
+}
+
+# The lints apply everywhere: every crate inherits [workspace.lints], and no lint is allowed
+# or expected for a whole crate or module. Exceptions are `#[expect(…, reason = "…")]` on items.
+check_lint_scope() {
+  step "static: every crate inherits the workspace lints"
+  local manifest missing=""
+  while IFS= read -r manifest; do
+    awk '/^\[/ { section = $0 }
+      section == "[lints]" && /^workspace[[:space:]]*=[[:space:]]*true/ { found = 1 }
+      END { exit !found }' "$manifest" || missing+="${manifest}"$'\n'
+  done < <(git ls-files -- '*/Cargo.toml')
+  if [ -n "$missing" ]; then
+    echo "crates without '[lints]' 'workspace = true' in their Cargo.toml:" >&2
+    printf '%s' "$missing" >&2
+    exit 1
+  fi
+  echo "static: every crate inherits the workspace lints"
+
+  step "static: no lint exception for a whole crate or module"
+  local inner
+  inner="$(git grep -n -E "$INNER_LINT_ATTRIBUTE" -- '*.rs' ":!${PROBES}/" || true)"
+  if [ -n "$inner" ]; then
+    echo "#![allow(…)] or #![expect(…)] found; put #[expect(…, reason = \"…\")] on the item:" >&2
+    echo "$inner" >&2
+    exit 1
+  fi
+  echo "static: no #![allow] or #![expect]"
+}
+
+# Checks the lint gate itself: every file in $PROBES becomes src/lib.rs of a throwaway crate
+# that inherits the lint tables of Cargo.toml and clippy.toml, and is linted like the workspace
+# (all targets, so its tests too). Each `// lint: <code>` comment in a probe marks one
+# diagnostic it must raise; every marked code must be raised exactly that often, other codes
+# do not count. A probe without marks must raise nothing. `inner_lint_attribute` is the code of
+# the check for `#![allow]` and `#![expect]` above.
+check_lint_probes() {
+  step "static: lint probes, each rule catches its case (${PROBES}/)"
+  local ws probe failed=0
+  ws="$(mktemp -d)"
+  # Expanded now: $ws is local to this function.
+  trap "rm -rf '${ws}'" EXIT
+  probe_workspace "$ws"
+  for probe in "$PROBES"/*.rs; do
+    cp "$probe" "$ws/probe/src/lib.rs"
+    check_probe "$ws" "$probe" || failed=1
+  done
+  rm -rf "$ws"
+  trap - EXIT
+  if [ "$failed" -ne 0 ]; then
+    echo "static: a lint probe did not raise what it marks, see above" >&2
+    exit 1
+  fi
+}
+
+# probe_workspace <dir>: writes a workspace with the [workspace.package] and [workspace.lints]
+# tables of Cargo.toml, clippy.toml, rust-toolchain.toml and the crate `probe` inheriting them.
+probe_workspace() {
+  local ws="$1"
+  {
+    printf '[workspace]\nmembers = ["probe"]\nresolver = "3"\n\n'
+    awk '/^\[/ { keep = /^\[workspace\.(package|lints)/ } keep' Cargo.toml
+  } >"${ws}/Cargo.toml"
+  cp clippy.toml rust-toolchain.toml "${ws}/"
+  mkdir -p "${ws}/probe/src"
+  printf '%s\n' '[package]' 'name = "lint-probe"' 'version = "0.0.0"' \
+    'edition.workspace = true' 'rust-version.workspace = true' 'publish = false' '' \
+    '[lints]' 'workspace = true' >"${ws}/probe/Cargo.toml"
+}
+
+# check_probe <workspace> <probe>: lints the probe copied into <workspace> and compares the
+# raised codes with the marked ones. Prints the result; returns 1 when they differ.
+check_probe() {
+  local ws="$1" probe="$2" status=0 raised marked code want got
+  (cd "$ws" && cargo clippy --offline --all-targets --message-format=json -- -D warnings) \
+    >"${ws}/clippy.json" 2>"${ws}/clippy.stderr" || status=$?
+  raised="$(raised_codes "${ws}/clippy.json" "$probe")"
+  marked="$(sed -n 's|.*// lint: \([[:alnum:]_:]*\).*|\1|p' "$probe" | sort)"
+  if [ -z "$marked" ]; then
+    if [ "$status" -eq 0 ] && [ -z "$raised" ]; then
+      echo "lint probe ${probe}: clean"
+      return 0
+    fi
+    echo "lint probe ${probe}: must be clean, raised: ${raised:-(none)}" >&2
+    cat "${ws}/clippy.stderr" >&2
+    return 1
+  fi
+  for code in $(uniq <<<"$marked"); do
+    want="$(grep -c -x -F "$code" <<<"$marked")"
+    got="$(grep -c -x -F "$code" <<<"$raised" || true)"
+    if [ "$want" -ne "$got" ]; then
+      echo "lint probe ${probe}: ${code} raised ${got} times, marked ${want} times" >&2
+      echo "raised:" ${raised:-(none)} >&2
+      grep -q '"reason":"compiler-message"' "${ws}/clippy.json" || cat "${ws}/clippy.stderr" >&2
+      return 1
+    fi
+  done
+  echo "lint probe ${probe}: raised" $(uniq -c <<<"$marked" | awk '{ print $2 "×" $1 }')
+}
+
+# raised_codes <clippy.json> <probe>: the code of every diagnostic, one per line, sorted. The
+# lib and its test build report the same diagnostic as the same JSON line, counted once.
+raised_codes() {
+  {
+    grep '"reason":"compiler-message"' "$1" | sort -u |
+      grep -o '"code":{"code":"[^"]*"' | sed 's/.*:"//; s/"$//'
+    grep -E "$INNER_LINT_ATTRIBUTE" "$2" | sed 's/.*/inner_lint_attribute/'
+  } | sort || true
 }
 
 # install_tool <crate> <version>: installs the cargo subcommand <crate> at exactly <version>

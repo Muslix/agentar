@@ -40,28 +40,25 @@ impl From<&Stats> for Summary {
 /// A Markdown table, one row per source and a last row for the total, padded so that it also
 /// reads well in a terminal. A percentile without lines is `-`.
 pub fn table(sources: &[(String, Stats)], total: &Stats) -> String {
-    let rows: Vec<[String; 6]> = std::iter::once(HEADER.map(str::to_owned))
-        .chain(sources.iter().map(|(name, stats)| row(cell(name), stats)))
+    let header = HEADER.map(str::to_owned);
+    let body: Vec<[String; 6]> = sources
+        .iter()
+        .map(|(name, stats)| row(cell(name), stats))
         .chain(std::iter::once(row(TOTAL.to_owned(), total)))
         .collect();
-    let widths: [usize; 6] = std::array::from_fn(|col| {
-        rows.iter()
-            .map(|row| row[col].chars().count())
-            .max()
-            .unwrap_or_default()
-    });
-    let align: [String; 6] = std::array::from_fn(|col| {
-        let dashes = "-".repeat(widths[col] - 1);
-        if col == 0 {
-            format!(":{dashes}")
-        } else {
-            format!("{dashes}:")
+    let mut widths = [0; 6];
+    for cells in std::iter::once(&header).chain(&body) {
+        for (width, cell) in widths.iter_mut().zip(cells) {
+            *width = (*width).max(cell.chars().count());
         }
-    });
-    let mut out = line(&rows[0], &widths);
+    }
+    let dashes = |width: usize| "-".repeat(width.saturating_sub(1));
+    let mut align = widths.map(|width| format!("{}:", dashes(width)));
+    align[0] = format!(":{}", dashes(widths[0]));
+    let mut out = line(&header, &widths);
     out.push_str(&line(&align, &widths));
-    for row in &rows[1..] {
-        out.push_str(&line(row, &widths));
+    for cells in &body {
+        out.push_str(&line(cells, &widths));
     }
     out
 }
@@ -81,12 +78,14 @@ fn row(label: String, stats: &Stats) -> [String; 6] {
 
 /// One table line: the first column aligned left, the numbers aligned right.
 fn line(cells: &[String; 6], widths: &[usize; 6]) -> String {
-    let mut out = format!("| {:<width$} |", cells[0], width = widths[0]);
-    for (cell, &width) in cells.iter().zip(widths).skip(1) {
-        out.push_str(&format!(" {cell:>width$} |"));
-    }
-    out.push('\n');
-    out
+    let numbers: Vec<String> = cells
+        .iter()
+        .zip(widths)
+        .skip(1)
+        .map(|(cell, &width)| format!("{cell:>width$}"))
+        .collect();
+    let (source, width) = (&cells[0], widths[0]);
+    format!("| {source:<width$} | {} |\n", numbers.join(" | "))
 }
 
 /// A source name as a table cell: `|` and control characters escaped, so a directory name
@@ -105,7 +104,7 @@ fn cell(name: &str) -> String {
 
 /// Pretty-printed JSON: `{"sources": [{"source": …, numbers…}, …], "total": {numbers…}}`.
 /// A percentile without lines is `null`.
-pub fn json(sources: &[(String, Stats)], total: &Stats) -> String {
+pub fn json(sources: &[(String, Stats)], total: &Stats) -> serde_json::Result<String> {
     #[derive(Serialize)]
     struct Source<'a> {
         source: &'a str,
@@ -127,9 +126,9 @@ pub fn json(sources: &[(String, Stats)], total: &Stats) -> String {
             .collect(),
         total: total.into(),
     };
-    let mut out = serde_json::to_string_pretty(&report).expect("numbers and strings serialize");
+    let mut out = serde_json::to_string_pretty(&report)?;
     out.push('\n');
-    out
+    Ok(out)
 }
 
 #[cfg(test)]
@@ -153,7 +152,9 @@ mod tests {
             ("empty".to_owned(), Stats::default()),
         ];
         let mut total = Stats::default();
-        sources.iter().for_each(|(_, s)| total.merge(s));
+        for (_, stats) in &sources {
+            total.merge(stats);
+        }
         let expected = "\
 | source    | files | lines | bytes | line bytes median | line bytes p99 |
 | :-------- | ----: | ----: | ----: | ----------------: | -------------: |
@@ -187,7 +188,8 @@ mod tests {
   }
 }
 "#;
-        assert_eq!(json(&sources, &Stats::default()), expected);
+        let json = json(&sources, &Stats::default()).expect("numbers and strings serialize");
+        assert_eq!(json, expected);
     }
 
     /// The numbers of `stats` as `json` writes them.
@@ -217,10 +219,12 @@ mod tests {
             let sources: Vec<(String, Stats)> =
                 files.iter().map(|(name, bytes)| (name.clone(), stats(bytes))).collect();
             let mut total = Stats::default();
-            sources.iter().for_each(|(_, s)| total.merge(s));
+            for (_, stats) in &sources {
+                total.merge(stats);
+            }
 
-            let read: serde_json::Value =
-                serde_json::from_str(&json(&sources, &total)).expect("the output is JSON");
+            let json = json(&sources, &total).expect("numbers and strings serialize");
+            let read: serde_json::Value = serde_json::from_str(&json).expect("the output is JSON");
             let expected: Vec<serde_json::Value> = sources
                 .iter()
                 .map(|(name, stats)| {
