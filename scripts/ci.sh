@@ -161,53 +161,97 @@ check_exceptions() {
 
 # count_expects <file>...: prints `<file>:<line>: <lint>` for every lint named in an `expect(…)`
 # of an attribute outside test code: `#[expect(…)]` and `#![expect(…)]`, also inside
-# `cfg_attr(…)`, over several lines too. Test code, as clippy sees it: a file with
-# `#![cfg(test)]`, and the item after a line `#[cfg(test)]` or `#[test]` (code formatted by
-# rustfmt). That item ends at its first line at the indentation of the attribute that starts
-# with `}` or ends with `;`, `}` or `,` (a field, variant or match arm), or before the first
-# line indented less, which is read as code again. String contents and line comments are
-# dropped first. The lints of an `expect(` end where `reason = "…"` or the closing parenthesis
-# starts. /dev/null keeps awk off standard input when no file is given.
+# `cfg_attr(…)` and over several lines. For an inner attribute that allows a lint
+# (`#![allow(…)]`, also inside `cfg_attr`) it prints `allow:<lint>`, which no list may hold:
+# clippy checks outer attributes only. Each line is lexed first: strings, raw strings and char
+# literals keep only their quotes, comments go; strings and block comments may span lines.
+# Test code, as clippy sees it: a file with `#![cfg(test)]`, and the item after a line
+# `#[cfg(test)]` or `#[test]` (code formatted by rustfmt). That item ends at the first line
+# where the brackets opened since the attribute are closed again and that ends with `;`, `}`
+# or `,` (not a `,` in a `where` clause), or at a bracket that closes more than the item
+# opened, whose line is read as code again. The lints of an `expect(` end where `reason = "…"` or
+# the closing parenthesis starts. /dev/null keeps awk off standard input when no file is given.
 count_expects() {
   awk '
-    function code(text) {
-      gsub(/"([^"\\]|\\.)*"/, "\"\"", text)
-      sub(/\/\/.*/, "", text)
-      sub(/[[:space:]]+$/, "", text)
-      return text
+    # code(text): the line without comments; strings, raw strings and char literals keep only
+    # their quotes. A string or block comment left open goes on in the next line.
+    function code(text,   out, i, c, two, quote) {
+      out = ""
+      quote = "\047"
+      for (i = 1; i <= length(text); i++) {
+        c = substr(text, i, 1)
+        two = substr(text, i, 2)
+        if (comment > 0) {
+          if (two == "*/") { comment--; i++ } else if (two == "/*") { comment++; i++ }
+        } else if (in_string == 1) {
+          if (c == "\\") i++
+          else if (c == "\"") { in_string = 0; out = out c }
+        } else if (in_string == 2) {
+          if (c == "\"" && substr(text, i + 1, length(hashes)) == hashes) {
+            in_string = 0
+            out = out c
+            i += length(hashes)
+          }
+        } else if (two == "//") {
+          break
+        } else if (two == "/*") {
+          comment = 1
+          i++
+        } else if (c == "\"") {
+          in_string = 1
+          out = out c
+        } else if (substr(text, i - 1, 1) !~ /[[:alnum:]_]/ && match(substr(text, i), /^[bc]?r#*"/)) {
+          hashes = substr(text, i, RLENGTH - 1)
+          sub(/^[bc]?r/, "", hashes)
+          in_string = 2
+          out = out "\""
+          i += RLENGTH - 1
+        } else if (c == quote && match(substr(text, i), \
+            "^" quote "(\\\\.[^" quote "]*|[^" quote "\\\\])" quote)) {
+          out = out quote quote
+          i += RLENGTH - 1
+        } else {
+          out = out c
+        }
+      }
+      sub(/[[:space:]]+$/, "", out)
+      return out
     }
-    function emit(attribute,   lints, n, part, k) {
-      while (match(attribute, /(^|[^[:alnum:]_:])expect[[:space:]]*\(/)) {
+    # report(attribute, keyword, prefix): prints the lints of each `<keyword>(` in attribute.
+    function report(attribute, keyword, prefix,   lints, n, part, k) {
+      while (match(attribute, "(^|[^[:alnum:]_:])" keyword "[[:space:]]*[(]")) {
         attribute = substr(attribute, RSTART + RLENGTH)
         lints = attribute
         if (match(lints, /[)"]/)) lints = substr(lints, 1, RSTART - 1)
         n = split(lints, part, ",")
         for (k = 1; k <= n; k++) {
           gsub(/[[:space:]]+/, "", part[k])
-          if (part[k] != "" && part[k] !~ /^reason=/) print FILENAME ":" start ": " part[k]
+          if (part[k] != "" && part[k] !~ /^reason=/) print FILENAME ":" start ": " prefix part[k]
         }
       }
     }
-    FNR == 1 { test_file = 0; in_test = 0; depth = 0 }
+    FNR == 1 { test_file = 0; in_test = 0; depth = 0; in_string = 0; comment = 0 }
     test_file { next }
     /^#!\[cfg\(test\)\]/ { test_file = 1; next }
     { line = code($0) }
-    in_test && line != "" {
-      match(line, /^[[:space:]]*/)
-      if (RLENGTH < length(indent)) {
+    in_test {
+      for (i = 1; i <= length(line) && test_depth >= 0; i++) {
+        c = substr(line, i, 1)
+        if (c ~ /[({[]/) test_depth++
+        else if (c ~ /[])}]/) test_depth--
+      }
+      if (test_depth < 0) {
         in_test = 0
       } else {
-        rest = substr(line, RLENGTH + 1)
-        if (RLENGTH == length(indent) && (rest ~ /^[}]/ || (rest !~ /^#/ && rest ~ /[;},]$/)))
-          in_test = 0
+        if (test_depth == 0 && line ~ /^[[:space:]]*where$/) in_where = 1
+        if (test_depth == 0 && (line ~ /[;}]$/ || (line ~ /,$/ && !in_where))) in_test = 0
         next
       }
     }
-    in_test { next }
     line ~ /^[[:space:]]*#\[(cfg\(test\)|test)\]$/ {
       in_test = 1
-      indent = line
-      sub(/#.*/, "", indent)
+      test_depth = 0
+      in_where = 0
       next
     }
     {
@@ -215,6 +259,7 @@ count_expects() {
       while (rest != "") {
         if (depth == 0) {
           if (!match(rest, /#!?\[/)) break
+          inner = RLENGTH == 3
           rest = substr(rest, RSTART + RLENGTH - 1)
           attribute = ""
           start = FNR
@@ -226,21 +271,25 @@ count_expects() {
         }
         attribute = attribute " " substr(rest, 1, i)
         rest = substr(rest, i + 1)
-        if (depth == 0) emit(attribute)
+        if (depth == 0) {
+          report(attribute, "expect", "")
+          if (inner) report(attribute, "allow", "allow:")
+        }
       }
     }' /dev/null "$@"
 }
 
 # compare_exceptions <list>: compares the lines of count_expects on standard input with <list>:
-# `<lint> <count>` per line, `#` starts a comment, a lint that is not listed allows none.
-# Prints the result; returns 1 when a count differs or a line of <list> is malformed.
+# `<lint> <count>` per line, `#` starts a comment, a lint that is not listed allows none, and an
+# inner allow (`allow:<lint>`) is never allowed. Prints the result; returns 1 when a count
+# differs, an inner allow is found or a line of <list> is malformed.
 compare_exceptions() {
   awk -v list="$1" '
     FILENAME == list {
       sub(/#.*/, "")
       if (NF == 0) next
-      if (NF != 2 || $2 !~ /^[0-9]+$/ || ($1 in allowed)) {
-        print list ":" FNR ": write `<lint> <count>`, one line per lint"
+      if (NF != 2 || $2 !~ /^[0-9]+$/ || ($1 in allowed) || $1 ~ /^allow:/) {
+        print list ":" FNR ": write `<lint> <count>`, one line per lint (an inner allow cannot be listed)"
         bad = 1
         next
       }
@@ -256,7 +305,11 @@ compare_exceptions() {
       for (lint in allowed) {
         count = found[lint] + 0
         total += count
-        if (count > allowed[lint]) {
+        if (lint ~ /^allow:/) {
+          printf "%s: an inner attribute allows it for a whole crate or module; put #[expect(…, reason = \"…\")] on the item instead%s\n",
+            lint, where[lint]
+          bad = 1
+        } else if (count > allowed[lint]) {
           printf "%s: %d exceptions, %d allowed: split the function or fix the cause instead%s\n",
             lint, count, allowed[lint], where[lint]
           bad = 1
@@ -273,7 +326,7 @@ compare_exceptions() {
 
 # Checks the exception count itself: the probes in $EXCEPTION_PROBES hold exactly what their
 # list exceptions.txt names; one `#[expect(…)]` more is red, one less is red with the hint to
-# lower the list, and a malformed list is red.
+# lower the list, a malformed list is red, and an inner allow is red and cannot be listed.
 check_exception_probes() {
   step "static: exception probes, the count catches one more and one less (${EXCEPTION_PROBES}/)"
   local list="${EXCEPTION_PROBES}/exceptions.txt" tmp
@@ -293,6 +346,14 @@ check_exception_probes() {
   expect_red "$list" "clippy::unwrap_used: 0 exceptions, 1 allowed: lower its count" "$tmp"/*.rs
   { cat "$list"; echo "clippy::panic one"; } >"$tmp/malformed.txt"
   expect_red "$tmp/malformed.txt" "write \`<lint> <count>\`" "$EXCEPTION_PROBES"/*.rs
+  # An inner attribute that allows a lint over several lines, as rustfmt writes a long one.
+  printf '%s\n' '#![cfg_attr(' '    not(test),' \
+    '    allow(clippy::unwrap_used, reason = "an inner allow over several lines")' ')]' \
+    >"$tmp/inner_allow.rs"
+  expect_red "$list" "allow:clippy::unwrap_used: an inner attribute allows it" \
+    "$EXCEPTION_PROBES"/*.rs "$tmp/inner_allow.rs"
+  { cat "$list"; echo "allow:clippy::unwrap_used 1"; } >"$tmp/allow.txt"
+  expect_red "$tmp/allow.txt" "an inner allow cannot be listed" "$EXCEPTION_PROBES"/*.rs
   rm -rf "$tmp"
   trap - EXIT
 }

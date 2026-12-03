@@ -141,6 +141,87 @@ pub fn level(value: u8) -> u8 {
     }
 }
 
+// Not counted: a test item whose last line is indented deeper than its attribute, as rustfmt
+// writes a long value. Counted: the item after it.
+#[cfg(test)]
+const SAMPLE: &str =
+    "an invented line, long enough that rustfmt moves the literal onto a line of its own";
+
+#[expect(clippy::doc_markdown, reason = "counted after a wrapped test constant")]
+pub fn after_sample() {}
+
+// Not counted: a wrapped test statement. Counted: the statement after it.
+pub fn statements(value: Option<u8>) -> u8 {
+    #[cfg(test)]
+    let _probe = value
+        .map(|byte| byte.saturating_add(1))
+        .filter(|byte| *byte > 1)
+        .map(|byte| byte.saturating_mul(2))
+        .unwrap_or_default();
+    #[expect(
+        clippy::shadow_unrelated,
+        reason = "counted after a wrapped test statement"
+    )]
+    let value = value.unwrap_or(0);
+    value
+}
+
+// Not counted: a test item with a `where` clause, whose bounds end with a comma.
+#[cfg(test)]
+pub fn generic<T>(value: T) -> T
+where
+    T: Copy,
+{
+    #[expect(clippy::too_many_arguments, reason = "test code")]
+    let copy = value;
+    copy
+}
+
+// Not counted: brackets in char literals, strings and comments of a test item.
+#[cfg(test)]
+pub fn brackets() -> (char, char, &'static str) {
+    // A comment with ( and {
+    ('{', '\'', r#"a raw string with one " and { and ["#)
+}
+
+// Not counted: a test macro call that ends the block without a semicolon. Counted: the
+// statement in the next block, after the brackets of the test item are closed.
+pub fn tail(flag: bool) -> u8 {
+    if flag {
+        #[cfg(test)]
+        println!("probe")
+    } else {
+        #[expect(clippy::redundant_else, reason = "counted after an unended test item")]
+        let level = 2;
+        return level;
+    }
+    1
+}
+
+/* Not counted: a block comment over several lines, also when a line in it looks like test
+code and opens a test region:
+#[cfg(test)]
+#[expect(clippy::too_many_arguments, reason = "a block comment")]
+*/
+#[expect(
+    clippy::items_after_statements,
+    reason = "counted after a block comment"
+)]
+pub fn after_comment() {}
+
+// Not counted: a string over several lines, also when a line in it looks like test code.
+pub const LINES: &str = "
+#[test]
+#[expect(clippy::too_many_arguments, reason = \"a string\")]
+{ [ (
+";
+
+#[expect(
+    clippy::if_not_else,
+    reason = "counted after a string over several lines"
+)]
+pub fn after_string() {}
+
 // Counted: an item right after test code.
 #[expect(clippy::disallowed_methods, reason = "counted")]
 pub fn now() -> std::time::SystemTime {

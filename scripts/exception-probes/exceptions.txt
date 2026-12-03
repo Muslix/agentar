@@ -15,3 +15,8 @@ clippy::struct_excessive_bools 1
 clippy::large_enum_variant 1
 clippy::match_same_arms 1
 clippy::missing_errors_doc 1
+clippy::doc_markdown 1
+clippy::shadow_unrelated 1
+clippy::redundant_else 1
+clippy::items_after_statements 1
+clippy::if_not_else 1
