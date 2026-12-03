@@ -12,6 +12,9 @@ on public agent trajectories only. Why measuring comes first, and the thresholds
 
 Needs Rust stable (see `rust-toolchain.toml`) and a C linker (`cc`). `scripts/ci.sh` runs
 every check that CI runs; `scripts/ci.sh static` or `scripts/ci.sh tests` runs one part.
+`scripts/ci.sh tests` measures coverage with cargo-llvm-cov (installed on first use) and fails
+unless every line runs in a test; the report goes to `coverage/lcov.info`
+([ADR 0002](docs/adr/0002-line-coverage-gate.md)).
 The benchmark tool: `cargo run -p bench -- --help`.
 
 ## License

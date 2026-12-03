@@ -12,3 +12,12 @@ vendored.
 | Crate | Used by | Purpose | License | Source |
 | --- | --- | --- | --- | --- |
 | `clap` 4.6 (feature `derive`) | `bench` | command line parsing, help texts and errors | MIT OR Apache-2.0 | <https://crates.io/crates/clap> |
+
+## Tools
+
+Command line tools that `scripts/ci.sh` installs at a fixed version. They are run, never linked
+into agentar.
+
+| Tool | Used by | Purpose | License | Source |
+| --- | --- | --- | --- | --- |
+| `cargo-llvm-cov` 0.9.2 | `scripts/ci.sh tests` | line coverage and its 100 % gate ([ADR 0002](adr/0002-line-coverage-gate.md)) | Apache-2.0 OR MIT | <https://crates.io/crates/cargo-llvm-cov> |
