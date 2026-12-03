@@ -1,8 +1,11 @@
 //! `bench`, the benchmark tool of agentar.
 //!
 //! Phase 0 measures whether a structure-aware packer for agent logs is worth building, see
-//! `docs/adr/0001-measure-before-building.md`. The subcommands are only a scaffold so far:
-//! each one has its help text and exits with an error when run.
+//! `docs/adr/0001-measure-before-building.md`. `inventory` is implemented; the other
+//! subcommands are only a scaffold so far: each one has its help text and exits with an error
+//! when run.
+
+mod inventory;
 
 use std::process::ExitCode;
 
@@ -19,12 +22,19 @@ struct Cli {
     command: Command,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Subcommand)]
+#[derive(Debug, Clone, PartialEq, Eq, Subcommand)]
 enum Command {
     /// Download a public test set and check every file against its checksum list
     Fetch,
     /// Count files, lines and bytes per source in a directory of logs
-    Inventory,
+    ///
+    /// Every subdirectory of DIR is one source, read recursively; files directly in DIR form
+    /// the source ".". Symbolic links are not followed. A line ends with a newline byte, and a
+    /// last line without one counts too. Line lengths are in bytes without the newline; the
+    /// median and the 99th percentile use the nearest-rank method.
+    ///
+    /// Prints numbers and source names only, never file names or line content.
+    Inventory(inventory::Args),
     /// Analyse the structure of the logs: repeated keys and values, field types
     Analyze,
     /// Run every compressor on a test set and measure size, time, memory and bit-exactness
@@ -35,10 +45,10 @@ enum Command {
 
 impl Command {
     /// The name of the subcommand as typed on the command line.
-    fn name(self) -> &'static str {
+    fn name(&self) -> &'static str {
         match self {
             Self::Fetch => "fetch",
-            Self::Inventory => "inventory",
+            Self::Inventory(_) => "inventory",
             Self::Analyze => "analyze",
             Self::Run => "run",
             Self::Report => "report",
@@ -47,9 +57,22 @@ impl Command {
 }
 
 fn main() -> ExitCode {
-    let cli = Cli::parse();
-    eprintln!("bench {}: not implemented yet", cli.command.name());
-    ExitCode::FAILURE
+    match Cli::parse().command {
+        Command::Inventory(args) => match inventory::run(&args) {
+            Ok(report) => {
+                print!("{report}");
+                ExitCode::SUCCESS
+            }
+            Err(err) => {
+                eprintln!("bench inventory: {err}");
+                ExitCode::FAILURE
+            }
+        },
+        command => {
+            eprintln!("bench {}: not implemented yet", command.name());
+            ExitCode::FAILURE
+        }
+    }
 }
 
 #[cfg(test)]
@@ -66,8 +89,13 @@ mod tests {
     #[test]
     fn names_match_the_command_line() {
         for sub in Cli::command().get_subcommands() {
-            let parsed = Cli::try_parse_from(["bench", sub.get_name()]).map(|cli| cli.command);
-            assert_eq!(parsed.map(Command::name).ok(), Some(sub.get_name()));
+            let mut args = vec!["bench", sub.get_name()];
+            args.extend(sub.get_positionals().map(|_| "value"));
+            let parsed = Cli::try_parse_from(args).map(|cli| cli.command);
+            assert_eq!(
+                parsed.as_ref().map(Command::name).ok(),
+                Some(sub.get_name())
+            );
         }
     }
 }

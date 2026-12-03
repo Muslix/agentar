@@ -1,0 +1,217 @@
+//! Counting lines and bytes: pure, reads from any `Read`, knows no files or directories.
+
+use std::collections::BTreeMap;
+use std::io::{self, ErrorKind, Read};
+
+/// Bytes read at a time, so a file without newlines never has to fit into memory.
+const CHUNK: usize = 64 * 1024;
+
+/// Files, lines and bytes of one source, with the length of every line.
+///
+/// A line ends with a newline byte (`\n`); a last line without one counts too, an empty file
+/// has no lines. A line's length is its number of bytes without the `\n`. Lengths are kept as
+/// a histogram (length → number of lines): percentiles are exact, and memory grows with the
+/// number of distinct lengths, not with the number of lines.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct Stats {
+    pub files: u64,
+    pub lines: u64,
+    pub bytes: u64,
+    lengths: BTreeMap<u64, u64>,
+}
+
+impl Stats {
+    /// Counts one file, read to its end. Not generic over the reader, so that one function
+    /// holds every path and the line coverage of the tests counts for the binary too.
+    pub fn add_file(&mut self, file: &mut dyn Read) -> io::Result<()> {
+        let mut buf = vec![0; CHUNK];
+        // Bytes of the line that has started but not ended yet.
+        let mut open = 0;
+        self.files += 1;
+        loop {
+            let chunk = match file.read(&mut buf) {
+                Ok(0) => break,
+                Ok(read) => &buf[..read],
+                Err(err) if err.kind() == ErrorKind::Interrupted => continue,
+                Err(err) => return Err(err),
+            };
+            self.bytes += chunk.len() as u64;
+            let mut rest = chunk;
+            while let Some(end) = rest.iter().position(|&byte| byte == b'\n') {
+                self.add_line(open + end as u64);
+                open = 0;
+                rest = &rest[end + 1..];
+            }
+            open += rest.len() as u64;
+        }
+        if open > 0 {
+            self.add_line(open);
+        }
+        Ok(())
+    }
+
+    fn add_line(&mut self, length: u64) {
+        self.lines += 1;
+        *self.lengths.entry(length).or_default() += 1;
+    }
+
+    /// Adds the counts of `other`, for the total over several sources.
+    pub fn merge(&mut self, other: &Self) {
+        self.files += other.files;
+        self.lines += other.lines;
+        self.bytes += other.bytes;
+        for (&length, &count) in &other.lengths {
+            *self.lengths.entry(length).or_default() += count;
+        }
+    }
+
+    /// The line length at `percent` by the nearest-rank method: the shortest length that at
+    /// least `percent` % of the lines do not exceed. `None` without lines.
+    pub fn line_length_percentile(&self, percent: u64) -> Option<u64> {
+        let rank = (self.lines * percent).div_ceil(100).max(1);
+        let mut seen = 0;
+        self.lengths.iter().find_map(|(&length, &count)| {
+            seen += count;
+            (seen >= rank).then_some(length)
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn stats(bytes: &[u8]) -> Stats {
+        let mut stats = Stats::default();
+        stats
+            .add_file(&mut &bytes[..])
+            .expect("a byte slice reads without error");
+        stats
+    }
+
+    /// The line lengths as a sorted list, one entry per line.
+    fn lengths(stats: &Stats) -> Vec<u64> {
+        let mut all = Vec::new();
+        for (&length, &count) in &stats.lengths {
+            all.extend((0..count).map(|_| length));
+        }
+        all
+    }
+
+    /// Hands out its bytes in pieces of `step`, after one `Interrupted` error at the start.
+    struct Trickle<'a> {
+        bytes: &'a [u8],
+        step: usize,
+        interrupted: bool,
+    }
+
+    impl Read for Trickle<'_> {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            if !self.interrupted {
+                self.interrupted = true;
+                return Err(ErrorKind::Interrupted.into());
+            }
+            let n = self.step.min(self.bytes.len()).min(buf.len());
+            buf[..n].copy_from_slice(&self.bytes[..n]);
+            self.bytes = &self.bytes[n..];
+            Ok(n)
+        }
+    }
+
+    #[test]
+    fn empty_file_has_no_lines() {
+        let stats = stats(b"");
+        assert_eq!((stats.files, stats.lines, stats.bytes), (1, 0, 0));
+        assert_eq!(stats.line_length_percentile(50), None);
+        assert_eq!(stats.line_length_percentile(99), None);
+    }
+
+    #[test]
+    fn newline_alone_is_one_empty_line() {
+        let stats = stats(b"\n");
+        assert_eq!((stats.lines, stats.bytes), (1, 1));
+        assert_eq!(lengths(&stats), [0]);
+    }
+
+    #[test]
+    fn last_line_without_newline_counts() {
+        let with = stats(b"a\nbbb\n");
+        let without = stats(b"a\nbbb");
+        assert_eq!((with.lines, with.bytes), (2, 6));
+        assert_eq!((without.lines, without.bytes), (2, 5));
+        assert_eq!(lengths(&with), [1, 3]);
+        assert_eq!(lengths(&without), [1, 3]);
+    }
+
+    #[test]
+    fn empty_lines_count_and_carriage_returns_are_content() {
+        let stats = stats(b"\n\r\nab\n\n");
+        assert_eq!((stats.lines, stats.bytes), (4, 7));
+        assert_eq!(lengths(&stats), [0, 0, 1, 2]);
+    }
+
+    #[test]
+    fn lines_across_chunks_and_interrupted_reads_count_once() {
+        let mut bytes = vec![b'x'; CHUNK + 10];
+        bytes.extend_from_slice(b"\nyy\n\nzzz");
+        let whole = stats(&bytes);
+        for step in [1, 3, CHUNK - 1, CHUNK] {
+            let mut pieces = Stats::default();
+            let mut trickle = Trickle {
+                bytes: &bytes,
+                step,
+                interrupted: false,
+            };
+            pieces
+                .add_file(&mut trickle)
+                .expect("interrupted reads are retried");
+            assert_eq!(pieces, whole, "step {step}");
+        }
+        assert_eq!(lengths(&whole), [0, 2, 3, CHUNK as u64 + 10]);
+    }
+
+    #[test]
+    fn read_errors_are_returned() {
+        struct Broken;
+        impl Read for Broken {
+            fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+                Err(ErrorKind::PermissionDenied.into())
+            }
+        }
+        let err = Stats::default()
+            .add_file(&mut Broken)
+            .expect_err("the error comes back");
+        assert_eq!(err.kind(), ErrorKind::PermissionDenied);
+    }
+
+    #[test]
+    fn percentiles_use_the_nearest_rank() {
+        let mut bytes = Vec::new();
+        for length in 1..=200 {
+            bytes.extend(std::iter::repeat_n(b'x', length));
+            bytes.push(b'\n');
+        }
+        let stats = stats(&bytes);
+        assert_eq!(stats.line_length_percentile(50), Some(100));
+        assert_eq!(stats.line_length_percentile(99), Some(198));
+        assert_eq!(stats.line_length_percentile(100), Some(200));
+
+        let two = self::stats(b"a\nbbbb\n");
+        assert_eq!(two.line_length_percentile(50), Some(1));
+        assert_eq!(two.line_length_percentile(99), Some(4));
+
+        let one = self::stats(b"abc");
+        assert_eq!(one.line_length_percentile(50), Some(3));
+        assert_eq!(one.line_length_percentile(99), Some(3));
+    }
+
+    #[test]
+    fn merge_adds_counts_and_lengths() {
+        let mut total = stats(b"a\nbb\n");
+        total.merge(&stats(b"bb\nccc"));
+        total.merge(&Stats::default());
+        assert_eq!((total.files, total.lines, total.bytes), (2, 4, 11));
+        assert_eq!(lengths(&total), [1, 2, 2, 3]);
+        assert_eq!(total.line_length_percentile(50), Some(2));
+    }
+}
