@@ -28,7 +28,7 @@ exception.
    | Function length | `too_many_lines = "deny"`, `too-many-lines-threshold = 60` | a body of 60 lines fits on one screen; clippy's default is 100 |
    | Arguments | `too-many-arguments-threshold = 5` | more than five inputs is a missing struct; clippy's default is 7 |
    | Exceptions | only `#[expect(<lint>, reason = "…")]` on the item: `allow_attributes` and `allow_attributes_without_reason` at `deny`; no `#![allow]` or `#![expect]` for a crate or module (a check in `ci.sh`, clippy sees outer attributes only) | an exception sits next to the code it excuses, says why, and fails once it is no longer needed |
-   | Dead exceptions | built in: an unfulfilled `#[expect]` raises `unfulfilled_lint_expectations` | |
+   | Dead exceptions | built in: an unfulfilled `#[expect]` raises `unfulfilled_lint_expectations` | an exception that is no longer needed is removed, not kept as slack |
    | Clock and environment | `disallowed-methods`: `SystemTime::now`, `Instant::now`, `std::env::var`, `std::env::var_os` | time and configuration are passed in, so the core stays reproducible; only the edge module of a binary reads them, one `#[expect]` per call |
    | Crash safety | `unsafe_code = "forbid"`; `unwrap_used`, `expect_used`, `panic`, `indexing_slicing`, `arithmetic_side_effects` at `deny`; tests may unwrap, expect, panic and index (`allow-*-in-tests` in `clippy.toml`) | untrusted input must give an error, never a crash; a failure in a test is a failed test |
 
@@ -37,14 +37,17 @@ exception.
 
 2. **Ratchet on exceptions:** `scripts/ci.sh static` counts the lints named in `expect(…)`
    attributes outside test code, per lint (`#[expect(a, b, …)]` counts once for `a` and once
-   for `b`; `expect` inside `cfg_attr` counts too), and compares them with
+   for `b`; `expect` inside `cfg_attr` and in inner attributes `#![…]` counts too), and
+   compares them with
    `scripts/lint-exceptions.txt` (`<lint> <count>` per line; a lint not listed allows none).
    One more than listed is red: fix the code instead. One less is red too, with the hint to
    lower the count in the same pull request. The list starts empty.
    - **Test code** is not counted, as clippy sees it: a file with `#![cfg(test)]` (every file
      under `<crate>/tests/` starts with it), and the item after a line `#[cfg(test)]` or
-     `#[test]`. Test code has its own allowances, and an exception there never reaches a
-     user.
+     `#[test]`. That item ends at its first line at the attribute's indentation that starts
+     with `}` or ends with `;`, `}` or `,` (a field, a variant or a match arm), or before the
+     first line indented less. Test code has its own allowances, and an exception there never
+     reaches a user.
    - The probes in `scripts/exception-probes/` hold each placement once, with the expected
      counts; `ci.sh` checks that they match, that one `#[expect]` more is red and that one less
      is red with the hint.
@@ -69,8 +72,17 @@ a new `unwrap`); raising a limit in `clippy.toml` for a single function (see 3).
   one that removes an exception lowers the count. `ci.sh static` lists the place of every
   exception when a count is exceeded.
 - The count reads source text, not the syntax tree. It relies on rustfmt's layout (`cargo fmt
-  --check` runs first) for where a test item ends. `#[cfg(test)]` must be the first attribute
-  of a test item: an `#[expect]` above it is counted. Block comments are not parsed: an
-  `expect(` inside `/* … */` is counted. Both err on the side of counting.
+  --check` runs first) for where a test item ends, and it drops string contents and line
+  comments line by line; block comments and strings over several lines are not parsed. Where
+  it errs:
+  - **Counts more** (red, so visible in review): an `#[expect]` above `#[cfg(test)]` on a test
+    item (put `#[cfg(test)]` first); `expect(` inside a `/* … */` block comment or on a later
+    line of a string over several lines; a line inside a test item indented less than its
+    attribute (such as a line of a string over several lines), which ends the test region
+    early, so the rest of that item is counted.
+  - **Counts less** (an exception can pass unnoticed): a line that is only `#[cfg(test)]` or
+    `#[test]` inside a block comment or a string over several lines opens a test region, and
+    the code after it up to the end of that region is not counted. Review has to catch such a
+    line; a parser on the syntax tree would not have this gap (see the rejected alternative).
 - New lints, limits or banned calls get a probe in `scripts/lint-probes/`; a new placement
   the count must know gets a case in `scripts/exception-probes/`.
