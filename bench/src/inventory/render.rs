@@ -201,15 +201,18 @@ mod tests {
         })
     }
 
+    /// A source: a name of any characters and one file, about half of its bytes newlines.
+    fn source() -> impl Strategy<Value = (String, Vec<u8>)> {
+        let byte = prop_oneof![Just(b'\n'), any::<u8>()];
+        (any::<String>(), prop::collection::vec(byte, 0..60))
+    }
+
     proptest! {
         /// Round trip: source names of any characters (quotes, backslashes, control
         /// characters, any Unicode) and every number come back when the JSON is read again.
         #[test]
         fn json_reads_back_names_and_numbers(
-            files in prop::collection::vec(
-                (any::<String>(), prop::collection::vec(prop_oneof![Just(b'\n'), any::<u8>()], 0..60)),
-                0..5,
-            ),
+            files in prop::collection::vec(source(), 0..5),
         ) {
             let sources: Vec<(String, Stats)> =
                 files.iter().map(|(name, bytes)| (name.clone(), stats(bytes))).collect();
