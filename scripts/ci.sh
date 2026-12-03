@@ -7,8 +7,9 @@
 #               every coverage exclusion has a reason)
 #   static      formatting (cargo fmt), the lint gate (cargo clippy with the lints of
 #               [workspace.lints] and the limits of clippy.toml, warnings are errors; no lint
-#               exception for a whole crate or module; the lint probes show each rule catching
-#               its case) and the dependency gate (cargo deny: licenses, advisories,
+#               exception for a whole crate or module; the `#[expect(…)]` per lint in non-test
+#               code match scripts/lint-exceptions.txt; the probes show each rule catching its
+#               case; ADR 0006) and the dependency gate (cargo deny: licenses, advisories,
 #               duplicates, sources; ADR 0004)
 #   tests       all tests of the workspace under cargo-llvm-cov: red below 100 % of lines,
 #               report in coverage/lcov.info (ADR 0002)
@@ -39,6 +40,14 @@ PROBES="scripts/lint-probes"
 # An inner attribute (`#![…]`) that allows or expects a lint for a whole crate or module.
 # clippy's allow_attributes sees outer attributes only, so this check does it.
 INNER_LINT_ATTRIBUTE='#!\[(.*[^[:alnum:]_])?(allow|expect)[[:space:]]*\('
+
+# Lint exceptions: how many `#[expect(…)]` each lint may have in non-test code. The counts
+# only go down (ADR 0006), see check_exceptions.
+EXCEPTIONS="scripts/lint-exceptions.txt"
+
+# Exception probes: sources with a list of what check_exceptions must count in them, see
+# check_exception_probes.
+EXCEPTION_PROBES="scripts/exception-probes"
 
 usage() {
   echo "usage: scripts/ci.sh [all|docs|static|tests|acceptance|changes [<base>]|gate <result>...]" >&2
@@ -78,8 +87,10 @@ check_static() {
   step "static: cargo fmt --check"
   cargo fmt --all --check
   # The probes belong to no crate, so cargo fmt does not see them.
-  rustfmt --edition 2024 --check "$PROBES"/*.rs
+  rustfmt --edition 2024 --check "$PROBES"/*.rs "$EXCEPTION_PROBES"/*.rs
   check_lint_scope
+  check_lint_exceptions
+  check_exception_probes
   step "static: cargo clippy (warnings are errors)"
   cargo clippy --workspace --all-targets --locked -- -D warnings
   check_lint_probes
@@ -114,6 +125,187 @@ check_lint_scope() {
     exit 1
   fi
   echo "static: no #![allow] or #![expect]"
+}
+
+# The lint exceptions in non-test code must match $EXCEPTIONS lint by lint. One more is red: fix
+# the code instead. One less is red too: lower the count, so a freed exception cannot be taken
+# again unnoticed (ADR 0006).
+check_lint_exceptions() {
+  step "static: lint exceptions in non-test code, counted per lint against ${EXCEPTIONS}"
+  local files=() file
+  while IFS= read -r -d '' file; do files+=("$file"); done \
+    < <(git ls-files -z -- '*.rs' ":!${PROBES}/" ":!${EXCEPTION_PROBES}/")
+  # A failing git ls-files does not stop the script here; no file at all would pass silently.
+  if [ "${#files[@]}" -eq 0 ]; then
+    echo "static: no Rust files found to count lint exceptions in" >&2
+    exit 1
+  fi
+  check_exceptions "$EXCEPTIONS" "${files[@]}" || {
+    echo "static: lint exceptions differ from ${EXCEPTIONS}, see above (ADR 0006)" >&2
+    exit 1
+  }
+}
+
+# check_exceptions <list> <file>...: counts the lint exceptions in <file>... and compares them
+# with <list>. Prints the result, differences to standard error; returns 1 when they differ.
+check_exceptions() {
+  local list="$1" result status=0
+  shift
+  result="$(count_expects "$@" | compare_exceptions "$list")" || status=$?
+  if [ "$status" -ne 0 ]; then
+    echo "$result" >&2
+    return 1
+  fi
+  echo "$result"
+}
+
+# count_expects <file>...: prints `<file>:<line>: <lint>` for every lint named in an `expect(…)`
+# of an attribute outside test code: `#[expect(…)]`, also inside `#[cfg_attr(…)]`, over several
+# lines too. Test code, as clippy sees it: a file with `#![cfg(test)]`, and the item after a
+# line `#[cfg(test)]` or `#[test]` up to its last line at the indentation of that attribute
+# (code formatted by rustfmt). String contents and line comments are dropped first. The lints
+# of an `expect(` end where `reason = "…"` or the closing parenthesis starts. /dev/null keeps
+# awk off standard input when no file is given.
+count_expects() {
+  awk '
+    function code(text) {
+      gsub(/"([^"\\]|\\.)*"/, "\"\"", text)
+      sub(/\/\/.*/, "", text)
+      sub(/[[:space:]]+$/, "", text)
+      return text
+    }
+    function emit(attribute,   lints, n, part, k) {
+      while (match(attribute, /(^|[^[:alnum:]_:])expect[[:space:]]*\(/)) {
+        attribute = substr(attribute, RSTART + RLENGTH)
+        lints = attribute
+        if (match(lints, /[)"]/)) lints = substr(lints, 1, RSTART - 1)
+        n = split(lints, part, ",")
+        for (k = 1; k <= n; k++) {
+          gsub(/[[:space:]]+/, "", part[k])
+          if (part[k] != "" && part[k] !~ /^reason=/) print FILENAME ":" start ": " part[k]
+        }
+      }
+    }
+    FNR == 1 { test_file = 0; in_test = 0; depth = 0 }
+    test_file { next }
+    /^#!\[cfg\(test\)\]/ { test_file = 1; next }
+    { line = code($0) }
+    in_test {
+      if (line == "" || substr(line, 1, length(indent)) != indent) next
+      rest = substr(line, length(indent) + 1)
+      if (rest ~ /^[[:space:]]/) next
+      if (rest ~ /^[}]/ || (rest !~ /^#/ && rest ~ /[;}]$/)) in_test = 0
+      next
+    }
+    line ~ /^[[:space:]]*#\[(cfg\(test\)|test)\]$/ {
+      in_test = 1
+      indent = line
+      sub(/#.*/, "", indent)
+      next
+    }
+    {
+      rest = line
+      while (rest != "") {
+        if (depth == 0) {
+          at = index(rest, "#[")
+          if (at == 0) break
+          rest = substr(rest, at + 1)
+          attribute = ""
+          start = FNR
+        }
+        for (i = 1; i <= length(rest); i++) {
+          c = substr(rest, i, 1)
+          if (c == "[") depth++
+          else if (c == "]" && --depth == 0) break
+        }
+        attribute = attribute " " substr(rest, 1, i)
+        rest = substr(rest, i + 1)
+        if (depth == 0) emit(attribute)
+      }
+    }' /dev/null "$@"
+}
+
+# compare_exceptions <list>: compares the lines of count_expects on standard input with <list>:
+# `<lint> <count>` per line, `#` starts a comment, a lint that is not listed allows none.
+# Prints the result; returns 1 when a count differs or a line of <list> is malformed.
+compare_exceptions() {
+  awk -v list="$1" '
+    FILENAME == list {
+      sub(/#.*/, "")
+      if (NF == 0) next
+      if (NF != 2 || $2 !~ /^[0-9]+$/ || ($1 in allowed)) {
+        print list ":" FNR ": write `<lint> <count>`, one line per lint"
+        bad = 1
+        next
+      }
+      allowed[$1] = $2 + 0
+      next
+    }
+    {
+      found[$NF]++
+      where[$NF] = where[$NF] "\n  " $0
+    }
+    END {
+      for (lint in found) if (!(lint in allowed)) allowed[lint] = 0
+      for (lint in allowed) {
+        count = found[lint] + 0
+        total += count
+        if (count > allowed[lint]) {
+          printf "%s: %d exceptions, %d allowed: split the function or fix the cause instead%s\n",
+            lint, count, allowed[lint], where[lint]
+          bad = 1
+        } else if (count < allowed[lint]) {
+          printf "%s: %d exceptions, %d allowed: lower its count in %s to %d\n",
+            lint, count, allowed[lint], list, count
+          bad = 1
+        }
+      }
+      if (!bad) printf "static: %d lint exceptions in non-test code, as listed in %s\n", total, list
+      exit bad
+    }' "$1" -
+}
+
+# Checks the exception count itself: the probes in $EXCEPTION_PROBES hold exactly what their
+# list exceptions.txt names; one `#[expect(…)]` more is red, one less is red with the hint to
+# lower the list, and a malformed list is red.
+check_exception_probes() {
+  step "static: exception probes, the count catches one more and one less (${EXCEPTION_PROBES}/)"
+  local list="${EXCEPTION_PROBES}/exceptions.txt" tmp
+  tmp="$(mktemp -d)"
+  # Expanded now: $tmp is local to this function.
+  trap "rm -rf '${tmp}'" EXIT
+  if ! check_exceptions "$list" "$EXCEPTION_PROBES"/*.rs; then
+    echo "exception probes: the count differs from ${list}, see above" >&2
+    exit 1
+  fi
+  cp "$EXCEPTION_PROBES"/*.rs "$tmp/"
+  printf '\n#[expect(clippy::unwrap_used, reason = "one more")]\npub fn one_more() {}\n' \
+    >>"$tmp/counted.rs"
+  expect_red "$list" "clippy::unwrap_used: 2 exceptions, 1 allowed: split" "$tmp"/*.rs
+  awk '!done && /^#\[expect\(clippy::unwrap_used,/ { done = 1; next } 1' \
+    "$EXCEPTION_PROBES/counted.rs" >"$tmp/counted.rs"
+  expect_red "$list" "clippy::unwrap_used: 0 exceptions, 1 allowed: lower its count" "$tmp"/*.rs
+  { cat "$list"; echo "clippy::panic one"; } >"$tmp/malformed.txt"
+  expect_red "$tmp/malformed.txt" "write \`<lint> <count>\`" "$EXCEPTION_PROBES"/*.rs
+  rm -rf "$tmp"
+  trap - EXIT
+}
+
+# expect_red <list> <message> <file>...: check_exceptions on <file>... with <list> must be red
+# and print <message>.
+expect_red() {
+  local list="$1" message="$2" output
+  shift 2
+  if output="$(check_exceptions "$list" "$@" 2>&1)"; then
+    echo "exception probes: went unnoticed, expected: ${message}" >&2
+    exit 1
+  fi
+  if ! grep -q -F -- "$message" <<<"$output"; then
+    echo "exception probes: expected '${message}', got:" >&2
+    echo "$output" >&2
+    exit 1
+  fi
+  echo "exception probes: red as expected: ${message}"
 }
 
 # Checks the lint gate itself: every file in $PROBES becomes src/lib.rs of a throwaway crate
