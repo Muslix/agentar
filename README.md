@@ -12,7 +12,12 @@ on public agent trajectories only. Why measuring comes first, and the thresholds
 
 Needs Rust stable (see `rust-toolchain.toml`) and a C linker (`cc`). `scripts/ci.sh` runs
 every check that CI runs; `scripts/ci.sh static`, `tests` or `acceptance` runs one part.
-`scripts/ci.sh static` also checks licenses, advisories and sources of every dependency with
+`scripts/ci.sh static` runs clippy with the lints of `[workspace.lints]` in `Cargo.toml` and
+the limits in `clippy.toml`: the pedantic group; outside tests no `unwrap`, `expect`, `panic`,
+indexing or arithmetic that can overflow; small functions; clock and environment read only at
+the edge. A lint exception is `#[expect(…, reason = "…")]` on an item, never `#[allow]` and
+never for a whole crate or module. The probes in `scripts/lint-probes/` show each rule
+catching its case. `scripts/ci.sh static` also checks licenses, advisories and sources of every dependency with
 cargo-deny and `deny.toml` ([ADR 0004](docs/adr/0004-dependency-gate-with-cargo-deny.md)).
 `scripts/ci.sh tests` measures coverage with cargo-llvm-cov and fails unless every line runs in
 a test; the report goes to `coverage/lcov.info`
