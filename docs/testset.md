@@ -1,0 +1,94 @@
+# Public test set `public-agents`
+
+A public set of real agent trajectories that anybody can download and measure. The repo
+holds only the list `bench/testsets/public-agents.csv`; the files go to
+`testdata/public-agents/` (git-ignored) with `bench fetch public-agents` (LP-9).
+
+Retrieved 2026-12-03 through the Hugging Face API (`/api/datasets?search=…`,
+`/api/datasets/<id>`, `/api/datasets/<id>/tree/main?recursive=true`) and the dataset cards.
+Every URL is pinned to a commit of the dataset repository, so the bytes cannot change
+under the same URL.
+
+## Selection
+
+| Short name | Dataset (revision) | License | Format | Files | Agent |
+| --- | --- | --- | --- | --- | --- |
+| `claude-code-mimo` | [choucsan/mimo-claude-code-traces-1k][1] (`39cc3fc`) | MIT | `claude-code-session-jsonl`: one file per session, one event per line | 984 | Claude Code-style harness, model `mimo-v2.5-pro` |
+| `openhands-swe-bench-lite` | [OpenHands/openhands-evaluation-outputs][2] (`aa89778`) | MIT | `openhands-eval-output-jsonl`: one line per task with the full event history | 3 | OpenHands CodeActAgent on SWE-bench Lite (three runs: function calling, non-function calling, older v1.9) |
+| `deepswe-kimi-k2` | [SWE-Factory/DeepSWE-Agent-Kimi-K2-Trajectories-2.8K][3] (`2a2175e`) | MIT | `chat-messages-jsonl`: one line per trajectory, `{"messages": [...]}` | 1 | DeepSWE agent, model Kimi K2 |
+
+Three different formats, all plain JSONL as published (no Parquet, no conversion on our
+side). The total is between 300 and 800 MB; sizes per format and in total come from the
+list itself:
+
+```sh
+awk -F, 'NR>1 {s[$5]+=$6; t+=$6} END {for (f in s) print f, s[f]; print "total", t}' \
+  bench/testsets/public-agents.csv
+```
+
+### Columns of the list
+
+`path,url,source,license,format,size_bytes,sha256,retrieved_at`
+
+- `path`: target path below `testdata/public-agents/`; `<short name>/<path in the dataset>`,
+  so files with the same name (`output.jsonl`) do not collide.
+- `url`: direct download URL, pinned to the dataset revision.
+- `source`: the dataset page.
+- `license`: SPDX identifier from the dataset card.
+- `format`: one of the three format names above.
+- `size_bytes`, `sha256`: from the Hugging Face file tree (the LFS object id is the SHA-256
+  of the file); for the files of `claude-code-mimo`, which are not stored in LFS, the
+  SHA-256 was computed after a download. `bench fetch` still writes and checks its own
+  lock file (LP-9).
+- `retrieved_at`: date the entry was checked.
+
+`scripts/ci.sh docs` checks the list: header, field count, unique relative paths, https
+URLs, allowed licenses, size, SHA-256, date and the 300 to 800 MB total.
+
+## Why these sources
+
+- **`claude-code-mimo`** is the closest public data to real Claude Code transcripts: the
+  same event envelope (`type`, `uuid`, `parentUuid`, `sessionId`, `timestamp`, `message`,
+  `toolUseResult`, …), `tool_use` and `tool_result` blocks, one session per file. Limits:
+  the card says the traces were converted and that `uuid`, `parentUuid`, `requestId`,
+  `cwd`, `version` and `gitBranch` are generated deterministically, so these fields are more
+  regular than in real logs. The files contain no image blocks, every file ends with a newline
+  and none contains a CR. The smallest part of the set by bytes, but many short files, which
+  tests per-file overhead and dictionaries.
+- **`openhands-swe-bench-lite`** are evaluation outputs written by OpenHands itself, not
+  converted for training: very long lines (one task with its whole history, tool calls,
+  command outputs and `metadata` including `llm_config` repeated on every line). Three runs
+  with different agent versions and models give variation in the same format.
+- **`deepswe-kimi-k2`** is the common chat-messages format (`system`, `user`, `assistant`
+  roles) used by many SWE agent datasets. The system prompt with the tool descriptions is
+  repeated on every line, which is the main redundancy in Claude Code transcripts as well.
+  Tool outputs are `user` messages.
+
+None of the three contains base64 images, so this set says nothing about images in
+transcripts; that has to be checked on private data (LP-15).
+
+## Candidates not selected
+
+- **Parquet only** (not real logs for bit-exactness, would count only for size):
+  `nebius/SWE-agent-trajectories`, `nebius/SWE-rebench-openhands-trajectories`,
+  `nebius/SWE-rebench-leaderboard-trajectories`, `SWE-bench/SWE-smith-trajectories`,
+  `nvidia/SWE-Zero-openhands-trajectories`, `nvidia/SWE-Hero-openhands-trajectories`,
+  `SWE-Gym/OpenHands-SFT-Trajectories`, `SWE-Gym/OpenHands-Sampled-Trajectories`. They
+  are licensed CC-BY-4.0 or MIT and could be added later as a size-only set, but they are
+  table exports, so a byte-exact round trip on them proves nothing about logs.
+- **License does not clearly allow it:** datasets with no license or `other`
+  (for example `nlile/misc-merged-claude-code-traces-v1`, `lukakuma/web-trajectories-*`)
+  and non-commercial share-alike sets (`search-swe/trajectories`, CC-BY-NC-SA-4.0).
+- **Too large:** the other OpenHands runs in the same dataset, in particular two single
+  files of 640 MB and 2.2 GB; three runs already cover the format.
+
+## Using the data
+
+The datasets are MIT-licensed, which allows downloading, copying and measuring. The
+trajectories contain text from public GitHub repositories (SWE-bench tasks) and model
+outputs. Nothing from these files goes into the repo, reports or logs: `bench` prints
+numbers only.
+
+[1]: https://huggingface.co/datasets/choucsan/mimo-claude-code-traces-1k
+[2]: https://huggingface.co/datasets/OpenHands/openhands-evaluation-outputs
+[3]: https://huggingface.co/datasets/SWE-Factory/DeepSWE-Agent-Kimi-K2-Trajectories-2.8K
