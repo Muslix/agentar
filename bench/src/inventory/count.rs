@@ -79,6 +79,8 @@ impl Stats {
 
 #[cfg(test)]
 mod tests {
+    use proptest::prelude::*;
+
     use super::*;
 
     fn stats(bytes: &[u8]) -> Stats {
@@ -203,6 +205,41 @@ mod tests {
         let one = self::stats(b"abc");
         assert_eq!(one.line_length_percentile(50), Some(3));
         assert_eq!(one.line_length_percentile(99), Some(3));
+    }
+
+    /// One line: any bytes except the newline.
+    fn line() -> impl Strategy<Value = Vec<u8>> {
+        let byte = any::<u8>().prop_filter("a line holds no newline", |&byte| byte != b'\n');
+        prop::collection::vec(byte, 0..40)
+    }
+
+    proptest! {
+        /// Round trip: lines joined into a file come back from the count, however the reads
+        /// split the bytes. Their number, every length and the bytes of the file.
+        #[test]
+        fn lines_come_back_from_the_count(
+            lines in prop::collection::vec(line(), 0..20),
+            final_newline: bool,
+            step in 1..50_usize,
+        ) {
+            // Without a final newline, an empty last line is no line: that file is the same as
+            // the one with the line before it ending in a newline.
+            prop_assume!(final_newline || lines.last().is_none_or(|last| !last.is_empty()));
+            let mut file = lines.join(&b'\n');
+            if final_newline && !lines.is_empty() {
+                file.push(b'\n');
+            }
+            let mut counted = Stats::default();
+            let mut trickle = Trickle { bytes: &file, step, interrupted: false };
+            counted.add_file(&mut trickle).expect("interrupted reads are retried");
+
+            let mut expected: Vec<u64> = lines.iter().map(|line| line.len() as u64).collect();
+            expected.sort_unstable();
+            prop_assert_eq!(lengths(&counted), expected);
+            prop_assert_eq!(counted.lines, lines.len() as u64);
+            prop_assert_eq!(counted.bytes, file.len() as u64);
+            prop_assert_eq!(counted.files, 1);
+        }
     }
 
     #[test]

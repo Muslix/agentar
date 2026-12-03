@@ -11,10 +11,15 @@ on public agent trajectories only. Why measuring comes first, and the thresholds
 ## Development
 
 Needs Rust stable (see `rust-toolchain.toml`) and a C linker (`cc`). `scripts/ci.sh` runs
-every check that CI runs; `scripts/ci.sh static` or `scripts/ci.sh tests` runs one part.
-`scripts/ci.sh tests` measures coverage with cargo-llvm-cov (installed on first use) and fails
-unless every line runs in a test; the report goes to `coverage/lcov.info`
-([ADR 0002](docs/adr/0002-line-coverage-gate.md)).
+every check that CI runs; `scripts/ci.sh static`, `tests` or `acceptance` runs one part.
+`scripts/ci.sh static` also checks licenses, advisories and sources of every dependency with
+cargo-deny and `deny.toml` ([ADR 0004](docs/adr/0004-dependency-gate-with-cargo-deny.md)).
+`scripts/ci.sh tests` measures coverage with cargo-llvm-cov and fails unless every line runs in
+a test; the report goes to `coverage/lcov.info`
+([ADR 0002](docs/adr/0002-line-coverage-gate.md)). Both tools are installed at a fixed version
+on first use. `scripts/ci.sh acceptance` runs the release build on the invented fixtures and
+compares its output with the golden files in `bench/tests/golden/`
+([ADR 0005](docs/adr/0005-property-tests-golden-files-and-acceptance.md)).
 The benchmark tool: `cargo run -p bench -- --help`. `cargo run -p bench -- inventory <dir>`
 counts files, lines, bytes and line lengths per source (one subdirectory each) as a Markdown
 table, or as JSON with `--json`; it prints numbers and source names only
