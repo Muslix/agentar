@@ -46,7 +46,17 @@ case "$mode" in
     ;;
   all | docs | static | tests | acceptance)
     [ "$#" -eq 0 ] || usage
-    echo "ci.sh ${mode}: placeholder, nothing to check yet (LP-4)"
+    if [ "$mode" = docs ] || [ "$mode" = all ]; then
+      # Agent instructions are local only and must never be committed to this public repo.
+      tracked="$(git ls-files -- CLAUDE.md CLAUDE.local.md .claude)"
+      if [ -n "$tracked" ]; then
+        echo "local-only agent files are tracked, remove them with 'git rm --cached':" >&2
+        echo "$tracked" >&2
+        exit 1
+      fi
+      echo "docs: no agent files tracked"
+    fi
+    echo "ci.sh ${mode}: placeholder, nothing else to check yet (LP-4)"
     ;;
   *) usage ;;
 esac
