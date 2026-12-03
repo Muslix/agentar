@@ -1,0 +1,8 @@
+# Lint exceptions: how many `#[expect(<lint>, reason = "…")]` each lint may have in non-test
+# code, checked by `scripts/ci.sh static` (ADR 0006). One line per lint, `<lint> <count>`, for
+# example `clippy::too_many_lines 1`; a lint that is not listed allows none.
+#
+# The counts only go down. One exception more is red: split the function or fix the cause
+# instead of raising a count. One less is red too: lower the count here in the same pull
+# request. The one planned raise is `clippy::disallowed_methods`, one per read of the clock or
+# the environment in the edge module of a binary, named in the pull request.

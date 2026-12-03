@@ -1,0 +1,59 @@
+//! Golden files: the exact output of the built `bench` on fixed input, byte for byte.
+//!
+//! Every file in `tests/golden/` is the standard output of one command, run from the
+//! repository root; `scripts/ci.sh acceptance` compares the release binary with the same files.
+//! When an output changes on purpose, write the file again with that command and review the
+//! diff in the pull request:
+//!
+//! ```text
+//! cargo run -q -p bench -- --help > bench/tests/golden/help.stdout
+//! cargo run -q -p bench -- inventory bench/fixtures/ > bench/tests/golden/inventory-table.stdout
+//! cargo run -q -p bench -- inventory bench/fixtures/ --json > bench/tests/golden/inventory-json.stdout
+//! ```
+// Cargo builds this file for tests only; the attribute tells clippy, so helpers may unwrap,
+// expect, panic and index like the tests themselves (clippy.toml).
+#![cfg(test)]
+
+use std::fs;
+use std::process::Command;
+
+const ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/..");
+const GOLDEN: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/golden");
+
+/// Runs `bench` with `args` from the repository root and compares its standard output with the
+/// golden file `name`. The run must succeed and print nothing to standard error.
+fn assert_golden(name: &str, args: &[&str]) {
+    let out = Command::new(env!("CARGO_BIN_EXE_bench"))
+        .args(args)
+        .current_dir(ROOT)
+        .output()
+        .expect("the bench binary starts");
+    assert!(out.status.success(), "bench {args:?}: {out:?}");
+    assert!(out.stderr.is_empty(), "bench {args:?}: {out:?}");
+    let expected = fs::read(format!("{GOLDEN}/{name}")).expect("the golden file exists");
+    assert!(
+        out.stdout == expected,
+        "bench {args:?} differs from tests/golden/{name}; if that is intended, write the file \
+         again (see the top of tests/golden.rs)\n--- expected\n{}\n--- actual\n{}",
+        String::from_utf8_lossy(&expected),
+        String::from_utf8_lossy(&out.stdout),
+    );
+}
+
+#[test]
+fn help() {
+    assert_golden("help.stdout", &["--help"]);
+}
+
+#[test]
+fn inventory_table() {
+    assert_golden("inventory-table.stdout", &["inventory", "bench/fixtures/"]);
+}
+
+#[test]
+fn inventory_json() {
+    assert_golden(
+        "inventory-json.stdout",
+        &["inventory", "bench/fixtures/", "--json"],
+    );
+}

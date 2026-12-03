@@ -3,24 +3,537 @@
 #
 # Usage: scripts/ci.sh [all|docs|static|tests|acceptance|changes [<base>]|gate <result>...]
 #   all         (default) docs, static, tests, acceptance in this order
-#   docs        light checks without a Rust build (Markdown, CLAUDE.md, ADRs, EditorConfig)
-#   static      formatting, lints, dependency and license policy
-#   tests       all tests with coverage; reports go to coverage/
-#   acceptance  end-to-end run of the command line tool
+#   docs        light checks without a Rust build (no local-only agent files tracked,
+#               every coverage exclusion has a reason)
+#   static      formatting (cargo fmt), the lint gate (cargo clippy with the lints of
+#               [workspace.lints] and the limits of clippy.toml, warnings are errors; no lint
+#               exception for a whole crate or module; the count of `#[expect(…)]` per lint in
+#               non-test code matches scripts/lint-exceptions.txt; the probes show each rule
+#               catching its case; ADR 0006) and the dependency gate (cargo deny: licenses, advisories,
+#               duplicates, sources; ADR 0004)
+#   tests       all tests of the workspace under cargo-llvm-cov: red below 100 % of lines,
+#               report in coverage/lcov.info (ADR 0002)
+#   acceptance  builds bench in release mode, runs it on the invented fixtures and compares
+#               every output byte for byte with its golden file (ADR 0005)
 #   changes     path filter for the `changes` job: prints code=true|false
 #   gate        gate job: green if every result is success or skipped
 #
-# Placeholder until the scaffold item (LP-4) fills in docs, static, tests and acceptance.
 # The jobs in .github/workflows/ci.yml call exactly these modes; agents cannot change the
-# workflow, so new checks belong here.
+# workflow, so new checks belong here. CARGO_TARGET_DIR is left alone on purpose: local
+# setups may share one target directory via cargo config, GitHub Actions uses ./target.
 if [ -z "${BASH_VERSION:-}" ]; then exec bash "$0" "$@"; fi
 set -euo pipefail
 
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
+# Pinned cargo tools, installed by `cargo install --locked` when missing or another version.
+LLVM_COV_VERSION="0.9.2" # ADR 0002
+DENY_VERSION="0.22.3"    # ADR 0004
+
+# Golden files: the exact output of bench on fixed input, also read by bench/tests/golden.rs.
+GOLDEN="bench/tests/golden"
+
+# Lint probes: small sources that must raise exactly the lints marked in them, see
+# check_lint_probes.
+PROBES="scripts/lint-probes"
+
+# An inner attribute (`#![…]`) that allows or expects a lint for a whole crate or module.
+# clippy's allow_attributes sees outer attributes only, so this check does it.
+INNER_LINT_ATTRIBUTE='#!\[(.*[^[:alnum:]_])?(allow|expect)[[:space:]]*\('
+
+# Lint exceptions: how many `#[expect(…)]` each lint may have in non-test code. The counts
+# only go down (ADR 0006), see check_lint_exceptions.
+EXCEPTIONS="scripts/lint-exceptions.txt"
+
+# Exception probes: sources with a list of what check_exceptions must count in them, see
+# check_exception_probes.
+EXCEPTION_PROBES="scripts/exception-probes"
+
 usage() {
   echo "usage: scripts/ci.sh [all|docs|static|tests|acceptance|changes [<base>]|gate <result>...]" >&2
   exit 2
+}
+
+step() { printf '\n==> %s\n' "$*"; }
+
+check_docs() {
+  step "docs: local-only agent files"
+  # Agent instructions are local only and must never be committed to this public repo.
+  local tracked
+  tracked="$(git ls-files -- CLAUDE.md CLAUDE.local.md .claude)"
+  if [ -n "$tracked" ]; then
+    echo "local-only agent files are tracked, remove them with 'git rm --cached':" >&2
+    echo "$tracked" >&2
+    exit 1
+  fi
+  echo "docs: no agent files tracked"
+
+  step "docs: test set lists"
+  local list
+  for list in bench/testsets/*.csv; do
+    [ -e "$list" ] || continue
+    check_testset "$list"
+  done
+
+  step "docs: coverage exclusions have a reason"
+  # Code may only leave the coverage build (cfg(coverage), cfg!(coverage), coverage(off))
+  # with `// reason: <why>` in the same line (ADR 0002).
+  local bare
+  bare="$(git grep -n -E \
+    '(#!?\[|cfg!\()(.*[^[:alnum:]_])?coverage(_nightly)?[[:space:]]*[(),]' -- '*.rs' |
+    grep -v -E '// reason: [^[:space:]]' || true)"
+  if [ -n "$bare" ]; then
+    echo "coverage exclusions without '// reason: <why>' in the same line:" >&2
+    echo "$bare" >&2
+    exit 1
+  fi
+  echo "docs: no coverage exclusion without a reason"
+}
+
+check_static() {
+  step "static: cargo fmt --check"
+  cargo fmt --all --check
+  # The probes belong to no crate, so cargo fmt does not see them.
+  rustfmt --edition 2024 --check "$PROBES"/*.rs "$EXCEPTION_PROBES"/*.rs
+  check_lint_scope
+  check_lint_exceptions
+  check_exception_probes
+  step "static: cargo clippy (warnings are errors)"
+  cargo clippy --workspace --all-targets --locked -- -D warnings
+  check_lint_probes
+  install_tool cargo-deny "$DENY_VERSION"
+  step "static: cargo deny (licenses, advisories, duplicates, sources; see deny.toml)"
+  cargo deny --locked check
+}
+
+# The lints apply everywhere: every crate inherits [workspace.lints], and no lint is allowed
+# or expected for a whole crate or module. Exceptions are `#[expect(…, reason = "…")]` on items.
+check_lint_scope() {
+  step "static: every crate inherits the workspace lints"
+  local manifest missing=""
+  while IFS= read -r manifest; do
+    awk '/^\[/ { section = $0 }
+      section == "[lints]" && /^workspace[[:space:]]*=[[:space:]]*true/ { found = 1 }
+      END { exit !found }' "$manifest" || missing+="${manifest}"$'\n'
+  done < <(git ls-files -- '*/Cargo.toml')
+  if [ -n "$missing" ]; then
+    echo "crates without '[lints]' 'workspace = true' in their Cargo.toml:" >&2
+    printf '%s' "$missing" >&2
+    exit 1
+  fi
+  echo "static: every crate inherits the workspace lints"
+
+  step "static: no lint exception for a whole crate or module"
+  local inner
+  inner="$(git grep -n -E "$INNER_LINT_ATTRIBUTE" -- '*.rs' ":!${PROBES}/" || true)"
+  if [ -n "$inner" ]; then
+    echo "#![allow(…)] or #![expect(…)] found; put #[expect(…, reason = \"…\")] on the item:" >&2
+    echo "$inner" >&2
+    exit 1
+  fi
+  echo "static: no #![allow] or #![expect]"
+}
+
+# The lint exceptions in non-test code must match $EXCEPTIONS lint by lint. One more is red: fix
+# the code instead. One less is red too: lower the count, so a freed exception cannot be taken
+# again unnoticed (ADR 0006).
+check_lint_exceptions() {
+  step "static: lint exceptions in non-test code, counted per lint against ${EXCEPTIONS}"
+  local files=() file
+  while IFS= read -r -d '' file; do files+=("$file"); done \
+    < <(git ls-files -z -- '*.rs' ":!${PROBES}/" ":!${EXCEPTION_PROBES}/")
+  # A failing git ls-files does not stop the script here; no file at all would pass silently.
+  if [ "${#files[@]}" -eq 0 ]; then
+    echo "static: no Rust files found to count lint exceptions in" >&2
+    exit 1
+  fi
+  check_exceptions "$EXCEPTIONS" "${files[@]}" || {
+    echo "static: lint exceptions differ from ${EXCEPTIONS}, see above (ADR 0006)" >&2
+    exit 1
+  }
+}
+
+# check_exceptions <list> <file>...: counts the lint exceptions in <file>... and compares them
+# with <list>. Prints the result, differences to standard error; returns 1 when they differ.
+check_exceptions() {
+  local list="$1" result status=0
+  shift
+  result="$(count_expects "$@" | compare_exceptions "$list")" || status=$?
+  if [ "$status" -ne 0 ]; then
+    echo "$result" >&2
+    return 1
+  fi
+  echo "$result"
+}
+
+# count_expects <file>...: prints `<file>:<line>: <lint>` for every lint named in an `expect(…)`
+# of an attribute outside test code: `#[expect(…)]` and `#![expect(…)]`, also inside
+# `cfg_attr(…)` and over several lines. For an inner attribute that allows a lint
+# (`#![allow(…)]`, also inside `cfg_attr`) it prints `allow:<lint>`, which no list may hold:
+# clippy checks outer attributes only. Each line is lexed first: strings, raw strings and char
+# literals keep only their quotes, comments go; strings and block comments may span lines.
+# Test code, as clippy sees it: a file with `#![cfg(test)]`, and the item after a line
+# `#[cfg(test)]` or `#[test]` (code formatted by rustfmt). That item ends at the first line
+# where the brackets opened since the attribute are closed again and that ends with `;`, `}`
+# or `,` (not a `,` in a `where` clause), or at a bracket that closes more than the item
+# opened, whose line is read as code again. The lints of an `expect(` end where `reason = "…"` or
+# the closing parenthesis starts. /dev/null keeps awk off standard input when no file is given.
+count_expects() {
+  awk '
+    # code(text): the line without comments; strings, raw strings and char literals keep only
+    # their quotes. A string or block comment left open goes on in the next line.
+    function code(text,   out, i, c, two, quote) {
+      out = ""
+      quote = "\047"
+      for (i = 1; i <= length(text); i++) {
+        c = substr(text, i, 1)
+        two = substr(text, i, 2)
+        if (comment > 0) {
+          if (two == "*/") { comment--; i++ } else if (two == "/*") { comment++; i++ }
+        } else if (in_string == 1) {
+          if (c == "\\") i++
+          else if (c == "\"") { in_string = 0; out = out c }
+        } else if (in_string == 2) {
+          if (c == "\"" && substr(text, i + 1, length(hashes)) == hashes) {
+            in_string = 0
+            out = out c
+            i += length(hashes)
+          }
+        } else if (two == "//") {
+          break
+        } else if (two == "/*") {
+          comment = 1
+          i++
+        } else if (c == "\"") {
+          in_string = 1
+          out = out c
+        } else if (substr(text, i - 1, 1) !~ /[[:alnum:]_]/ && match(substr(text, i), /^[bc]?r#*"/)) {
+          hashes = substr(text, i, RLENGTH - 1)
+          sub(/^[bc]?r/, "", hashes)
+          in_string = 2
+          out = out "\""
+          i += RLENGTH - 1
+        } else if (c == quote && match(substr(text, i), \
+            "^" quote "(\\\\.[^" quote "]*|[^" quote "\\\\])" quote)) {
+          out = out quote quote
+          i += RLENGTH - 1
+        } else {
+          out = out c
+        }
+      }
+      sub(/[[:space:]]+$/, "", out)
+      return out
+    }
+    # report(attribute, keyword, prefix): prints the lints of each `<keyword>(` in attribute.
+    function report(attribute, keyword, prefix,   lints, n, part, k) {
+      while (match(attribute, "(^|[^[:alnum:]_:])" keyword "[[:space:]]*[(]")) {
+        attribute = substr(attribute, RSTART + RLENGTH)
+        lints = attribute
+        if (match(lints, /[)"]/)) lints = substr(lints, 1, RSTART - 1)
+        n = split(lints, part, ",")
+        for (k = 1; k <= n; k++) {
+          gsub(/[[:space:]]+/, "", part[k])
+          if (part[k] != "" && part[k] !~ /^reason=/) print FILENAME ":" start ": " prefix part[k]
+        }
+      }
+    }
+    FNR == 1 { test_file = 0; in_test = 0; depth = 0; in_string = 0; comment = 0 }
+    test_file { next }
+    /^#!\[cfg\(test\)\]/ { test_file = 1; next }
+    { line = code($0) }
+    in_test {
+      for (i = 1; i <= length(line) && test_depth >= 0; i++) {
+        c = substr(line, i, 1)
+        if (c ~ /[({[]/) test_depth++
+        else if (c ~ /[])}]/) test_depth--
+      }
+      if (test_depth < 0) {
+        in_test = 0
+      } else {
+        if (test_depth == 0 && line ~ /^[[:space:]]*where$/) in_where = 1
+        if (test_depth == 0 && (line ~ /[;}]$/ || (line ~ /,$/ && !in_where))) in_test = 0
+        next
+      }
+    }
+    line ~ /^[[:space:]]*#\[(cfg\(test\)|test)\]$/ {
+      in_test = 1
+      test_depth = 0
+      in_where = 0
+      next
+    }
+    {
+      rest = line
+      while (rest != "") {
+        if (depth == 0) {
+          if (!match(rest, /#!?\[/)) break
+          inner = RLENGTH == 3
+          rest = substr(rest, RSTART + RLENGTH - 1)
+          attribute = ""
+          start = FNR
+        }
+        for (i = 1; i <= length(rest); i++) {
+          c = substr(rest, i, 1)
+          if (c == "[") depth++
+          else if (c == "]" && --depth == 0) break
+        }
+        attribute = attribute " " substr(rest, 1, i)
+        rest = substr(rest, i + 1)
+        if (depth == 0) {
+          report(attribute, "expect", "")
+          if (inner) report(attribute, "allow", "allow:")
+        }
+      }
+    }' /dev/null "$@"
+}
+
+# compare_exceptions <list>: compares the lines of count_expects on standard input with <list>:
+# `<lint> <count>` per line, `#` starts a comment, a lint that is not listed allows none, and an
+# inner allow (`allow:<lint>`) is never allowed. Prints the result; returns 1 when a count
+# differs, an inner allow is found or a line of <list> is malformed.
+compare_exceptions() {
+  awk -v list="$1" '
+    FILENAME == list {
+      sub(/#.*/, "")
+      if (NF == 0) next
+      if (NF != 2 || $2 !~ /^[0-9]+$/ || ($1 in allowed) || $1 ~ /^allow:/) {
+        print list ":" FNR ": write `<lint> <count>`, one line per lint (an inner allow cannot be listed)"
+        bad = 1
+        next
+      }
+      allowed[$1] = $2 + 0
+      next
+    }
+    {
+      found[$NF]++
+      where[$NF] = where[$NF] "\n  " $0
+    }
+    END {
+      for (lint in found) if (!(lint in allowed)) allowed[lint] = 0
+      for (lint in allowed) {
+        count = found[lint] + 0
+        total += count
+        if (lint ~ /^allow:/) {
+          printf "%s: an inner attribute allows it for a whole crate or module; put #[expect(…, reason = \"…\")] on the item instead%s\n",
+            lint, where[lint]
+          bad = 1
+        } else if (count > allowed[lint]) {
+          printf "%s: %d exceptions, %d allowed: split the function or fix the cause instead%s\n",
+            lint, count, allowed[lint], where[lint]
+          bad = 1
+        } else if (count < allowed[lint]) {
+          printf "%s: %d exceptions, %d allowed: lower its count in %s to %d\n",
+            lint, count, allowed[lint], list, count
+          bad = 1
+        }
+      }
+      if (!bad) printf "static: %d lint exceptions in non-test code, as listed in %s\n", total, list
+      exit bad
+    }' "$1" -
+}
+
+# Checks the exception count itself: the probes in $EXCEPTION_PROBES hold exactly what their
+# list exceptions.txt names; one `#[expect(…)]` more is red, one less is red with the hint to
+# lower the list, a malformed list is red, and an inner allow is red and cannot be listed.
+check_exception_probes() {
+  step "static: exception probes, the count catches one more and one less (${EXCEPTION_PROBES}/)"
+  local list="${EXCEPTION_PROBES}/exceptions.txt" tmp
+  tmp="$(mktemp -d)"
+  # Expanded now: $tmp is local to this function.
+  trap "rm -rf '${tmp}'" EXIT
+  if ! check_exceptions "$list" "$EXCEPTION_PROBES"/*.rs; then
+    echo "exception probes: the count differs from ${list}, see above" >&2
+    exit 1
+  fi
+  cp "$EXCEPTION_PROBES"/*.rs "$tmp/"
+  printf '\n#[expect(clippy::unwrap_used, reason = "one more")]\npub fn one_more() {}\n' \
+    >>"$tmp/counted.rs"
+  expect_red "$list" "clippy::unwrap_used: 2 exceptions, 1 allowed: split" "$tmp"/*.rs
+  awk '!done && /^#\[expect\(clippy::unwrap_used,/ { done = 1; next } 1' \
+    "$EXCEPTION_PROBES/counted.rs" >"$tmp/counted.rs"
+  expect_red "$list" "clippy::unwrap_used: 0 exceptions, 1 allowed: lower its count" "$tmp"/*.rs
+  { cat "$list"; echo "clippy::panic one"; } >"$tmp/malformed.txt"
+  expect_red "$tmp/malformed.txt" "write \`<lint> <count>\`" "$EXCEPTION_PROBES"/*.rs
+  # An inner attribute that allows a lint over several lines, as rustfmt writes a long one.
+  printf '%s\n' '#![cfg_attr(' '    not(test),' \
+    '    allow(clippy::unwrap_used, reason = "an inner allow over several lines")' ')]' \
+    >"$tmp/inner_allow.rs"
+  expect_red "$list" "allow:clippy::unwrap_used: an inner attribute allows it" \
+    "$EXCEPTION_PROBES"/*.rs "$tmp/inner_allow.rs"
+  { cat "$list"; echo "allow:clippy::unwrap_used 1"; } >"$tmp/allow.txt"
+  expect_red "$tmp/allow.txt" "an inner allow cannot be listed" "$EXCEPTION_PROBES"/*.rs
+  rm -rf "$tmp"
+  trap - EXIT
+}
+
+# expect_red <list> <message> <file>...: check_exceptions on <file>... with <list> must be red
+# and print <message>.
+expect_red() {
+  local list="$1" message="$2" output
+  shift 2
+  if output="$(check_exceptions "$list" "$@" 2>&1)"; then
+    echo "exception probes: went unnoticed, expected: ${message}" >&2
+    exit 1
+  fi
+  if ! grep -q -F -- "$message" <<<"$output"; then
+    echo "exception probes: expected '${message}', got:" >&2
+    echo "$output" >&2
+    exit 1
+  fi
+  echo "exception probes: red as expected: ${message}"
+}
+
+# Checks the lint gate itself: every file in $PROBES becomes src/lib.rs of a throwaway crate
+# that inherits the lint tables of Cargo.toml and clippy.toml, and is linted like the workspace
+# (all targets, so its tests too). Each `// lint: <code>` comment in a probe marks one
+# diagnostic it must raise; every marked code must be raised exactly that often, other codes
+# do not count. A probe without marks must raise nothing. `inner_lint_attribute` is the code of
+# the check for `#![allow]` and `#![expect]` above.
+check_lint_probes() {
+  step "static: lint probes, each rule catches its case (${PROBES}/)"
+  local ws probe failed=0
+  ws="$(mktemp -d)"
+  # Expanded now: $ws is local to this function.
+  trap "rm -rf '${ws}'" EXIT
+  probe_workspace "$ws"
+  for probe in "$PROBES"/*.rs; do
+    cp "$probe" "$ws/probe/src/lib.rs"
+    check_probe "$ws" "$probe" || failed=1
+  done
+  rm -rf "$ws"
+  trap - EXIT
+  if [ "$failed" -ne 0 ]; then
+    echo "static: a lint probe did not raise what it marks, see above" >&2
+    exit 1
+  fi
+}
+
+# probe_workspace <dir>: writes a workspace with the [workspace.package] and [workspace.lints]
+# tables of Cargo.toml, clippy.toml, rust-toolchain.toml and the crate `probe` inheriting them.
+probe_workspace() {
+  local ws="$1"
+  {
+    printf '[workspace]\nmembers = ["probe"]\nresolver = "3"\n\n'
+    awk '/^\[/ { keep = /^\[workspace\.(package|lints)/ } keep' Cargo.toml
+  } >"${ws}/Cargo.toml"
+  cp clippy.toml rust-toolchain.toml "${ws}/"
+  mkdir -p "${ws}/probe/src"
+  printf '%s\n' '[package]' 'name = "lint-probe"' 'version = "0.0.0"' \
+    'edition.workspace = true' 'rust-version.workspace = true' 'publish = false' '' \
+    '[lints]' 'workspace = true' >"${ws}/probe/Cargo.toml"
+}
+
+# check_probe <workspace> <probe>: lints the probe copied into <workspace> and compares the
+# raised codes with the marked ones. Prints the result; returns 1 when they differ.
+check_probe() {
+  local ws="$1" probe="$2" status=0 raised marked code want got
+  (cd "$ws" && cargo clippy --offline --all-targets --message-format=json -- -D warnings) \
+    >"${ws}/clippy.json" 2>"${ws}/clippy.stderr" || status=$?
+  raised="$(raised_codes "${ws}/clippy.json" "$probe")"
+  marked="$(sed -n 's|.*// lint: \([[:alnum:]_:]*\).*|\1|p' "$probe" | sort)"
+  if [ -z "$marked" ]; then
+    if [ "$status" -eq 0 ] && [ -z "$raised" ]; then
+      echo "lint probe ${probe}: clean"
+      return 0
+    fi
+    echo "lint probe ${probe}: must be clean, raised: ${raised:-(none)}" >&2
+    cat "${ws}/clippy.stderr" >&2
+    return 1
+  fi
+  for code in $(uniq <<<"$marked"); do
+    want="$(grep -c -x -F "$code" <<<"$marked")"
+    got="$(grep -c -x -F "$code" <<<"$raised" || true)"
+    if [ "$want" -ne "$got" ]; then
+      echo "lint probe ${probe}: ${code} raised ${got} times, marked ${want} times" >&2
+      echo "raised:" ${raised:-(none)} >&2
+      grep -q '"reason":"compiler-message"' "${ws}/clippy.json" || cat "${ws}/clippy.stderr" >&2
+      return 1
+    fi
+  done
+  echo "lint probe ${probe}: raised" $(uniq -c <<<"$marked" | awk '{ print $2 "×" $1 }')
+}
+
+# raised_codes <clippy.json> <probe>: the code of every diagnostic, one per line, sorted. The
+# lib and its test build report the same diagnostic as the same JSON line, counted once.
+raised_codes() {
+  {
+    grep '"reason":"compiler-message"' "$1" | sort -u |
+      grep -o '"code":{"code":"[^"]*"' | sed 's/.*:"//; s/"$//'
+    grep -E "$INNER_LINT_ATTRIBUTE" "$2" | sed 's/.*/inner_lint_attribute/'
+  } | sort || true
+}
+
+# install_tool <crate> <version>: installs the cargo subcommand <crate> at exactly <version>
+# unless it is there already.
+install_tool() {
+  local crate="$1" version="$2" installed
+  installed="$(cargo "${crate#cargo-}" --version 2>/dev/null || true)"
+  if [ "$installed" != "${crate} ${version}" ]; then
+    step "install ${crate} ${version}"
+    cargo install --locked --version "$version" "$crate"
+  fi
+}
+
+check_tests() {
+  install_tool cargo-llvm-cov "$LLVM_COV_VERSION"
+  step "tests: cargo llvm-cov (all tests, report in coverage/lcov.info)"
+  # The report is written before the gate decides, so CI uploads it even when red. Files are
+  # excluded only with --ignore-filename-regex here, reason in the same line; none so far.
+  mkdir -p coverage
+  cargo llvm-cov --workspace --locked --lcov --output-path coverage/lcov.info
+  step "tests: coverage gate (100 % of lines)"
+  cargo llvm-cov report --show-missing-lines --fail-under-lines 100 || {
+    echo "tests: coverage gate red: every line must run in a test, see above (ADR 0002)" >&2
+    exit 1
+  }
+}
+
+# expect_output <golden> <args>...: runs the bench binary $bin with <args> and compares its
+# standard output byte for byte with the file <golden>. Red when bench fails, writes to
+# standard error or prints anything else. Scratch files go to $out.
+expect_output() {
+  local golden="$1" status=0
+  shift
+  "$bin" "$@" >"$out/stdout" 2>"$out/stderr" || status=$?
+  if [ "$status" -ne 0 ] || [ -s "$out/stderr" ]; then
+    echo "acceptance: bench $* exited with status ${status}, standard error:" >&2
+    cat "$out/stderr" >&2
+    return 1
+  fi
+  if ! diff -u "$golden" "$out/stdout" >&2; then
+    echo "acceptance: output of bench $* differs from ${golden} (-expected +actual)" >&2
+    return 1
+  fi
+  echo "acceptance: bench $* matches ${golden}"
+}
+
+check_acceptance() {
+  step "acceptance: cargo build --release (bench)"
+  # Cargo names the binary it built, so a target directory from cargo config is found too.
+  local bin out
+  bin="$(cargo build --release --locked -p bench --bin bench \
+    --message-format=json-render-diagnostics |
+    sed -n 's/.*"executable":"\([^"]*\)".*/\1/p')"
+  if [ ! -x "$bin" ]; then
+    echo "acceptance: cargo did not name a bench binary" >&2
+    exit 1
+  fi
+  out="$(mktemp -d)"
+  # Expanded now: $out is local to this function.
+  trap "rm -rf '${out}'" EXIT
+
+  step "acceptance: bench on the invented fixtures, compared with ${GOLDEN}/"
+  expect_output "${GOLDEN}/help.stdout" --help
+  expect_output "${GOLDEN}/inventory-table.stdout" inventory bench/fixtures/
+  expect_output "${GOLDEN}/inventory-json.stdout" inventory bench/fixtures/ --json
+
+  step "acceptance: a wrong output is red"
+  # Checks the check: a golden file with one byte more than bench prints must fail.
+  { cat "${GOLDEN}/inventory-table.stdout"; printf '\n'; } >"$out/wrong"
+  if expect_output "$out/wrong" inventory bench/fixtures/ 2>/dev/null; then
+    echo "acceptance: a wrong golden file went unnoticed" >&2
+    exit 1
+  fi
+  echo "acceptance: a wrong output is caught"
 }
 
 # Test set lists (bench/testsets/*.csv): fixed header, eight fields, pinned https URL, SPDX
@@ -70,23 +583,16 @@ case "$mode" in
     [ "$failed" -eq 0 ] && echo "gate: green"
     exit "$failed"
     ;;
-  all | docs | static | tests | acceptance)
+  all)
     [ "$#" -eq 0 ] || usage
-    if [ "$mode" = docs ] || [ "$mode" = all ]; then
-      # Agent instructions are local only and must never be committed to this public repo.
-      tracked="$(git ls-files -- CLAUDE.md CLAUDE.local.md .claude)"
-      if [ -n "$tracked" ]; then
-        echo "local-only agent files are tracked, remove them with 'git rm --cached':" >&2
-        echo "$tracked" >&2
-        exit 1
-      fi
-      echo "docs: no agent files tracked"
-      for list in bench/testsets/*.csv; do
-        [ -e "$list" ] || continue
-        check_testset "$list"
-      done
-    fi
-    echo "ci.sh ${mode}: placeholder, nothing else to check yet (LP-4)"
+    check_docs
+    check_static
+    check_tests
+    check_acceptance
+    ;;
+  docs | static | tests | acceptance)
+    [ "$#" -eq 0 ] || usage
+    "check_${mode}"
     ;;
   *) usage ;;
 esac

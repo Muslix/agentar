@@ -5,7 +5,33 @@ lines and search the archive without unpacking it. Every file comes back bit for
 
 **Status: experimental.** Nothing to use yet. Phase 0 measures whether the idea is worth
 building: against `zstd -19 --long`, zstd with a trained dictionary, `xz`, OpenZL and clp-s,
-on public agent trajectories only.
+on public agent trajectories only. Why measuring comes first, and the thresholds for going on:
+[ADR 0001](docs/adr/0001-measure-before-building.md).
+
+## Development
+
+Needs Rust stable (see `rust-toolchain.toml`) and a C linker (`cc`). `scripts/ci.sh` runs
+every check that CI runs; `scripts/ci.sh static`, `tests` or `acceptance` runs one part.
+`scripts/ci.sh static` runs clippy with the lints of `[workspace.lints]` in `Cargo.toml` and
+the limits in `clippy.toml`: the pedantic group; outside tests no `unwrap`, `expect`, `panic`,
+indexing or arithmetic that can overflow; small functions; clock and environment read only at
+the edge. A lint exception is `#[expect(…, reason = "…")]` on an item, never `#[allow]` and
+never for a whole crate or module. `scripts/lint-exceptions.txt` says how many such exceptions
+each lint may have outside test code; one more or one less is red, so the counts only go down.
+The probes in `scripts/lint-probes/` and `scripts/exception-probes/` show each rule catching
+its case ([ADR 0006](docs/adr/0006-lint-gate.md)). `scripts/ci.sh static` also checks
+licenses, advisories and sources of every dependency with cargo-deny and `deny.toml`
+([ADR 0004](docs/adr/0004-dependency-gate-with-cargo-deny.md)).
+`scripts/ci.sh tests` measures coverage with cargo-llvm-cov and fails unless every line runs in
+a test; the report goes to `coverage/lcov.info`
+([ADR 0002](docs/adr/0002-line-coverage-gate.md)). Both tools are installed at a fixed version
+on first use. `scripts/ci.sh acceptance` runs the release build on the invented fixtures and
+compares its output with the golden files in `bench/tests/golden/`
+([ADR 0005](docs/adr/0005-property-tests-golden-files-and-acceptance.md)).
+The benchmark tool: `cargo run -p bench -- --help`. `cargo run -p bench -- inventory <dir>`
+counts files, lines, bytes and line lengths per source (one subdirectory each) as a Markdown
+table, or as JSON with `--json`; it prints numbers and source names only
+([ADR 0003](docs/adr/0003-bench-output-tables-and-json.md)).
 
 ## License
 

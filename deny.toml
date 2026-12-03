@@ -1,0 +1,41 @@
+# cargo-deny: licenses, advisories, duplicate versions and sources of every crate in the
+# workspace graph, dev and build dependencies included. Run by `scripts/ci.sh static`
+# (ADR 0004). Keys not set here keep the cargo-deny defaults.
+
+[advisories]
+# Vulnerabilities are always errors. Unmaintained and unsound crates are errors too, also
+# deep in the tree. To accept one, add `{ id = "RUSTSEC-…", reason = "…" }` to `ignore`.
+unmaintained = "all"
+unsound = "all"
+yanked = "deny"
+ignore = []
+
+[licenses]
+# Only permissive licenses compatible with "MIT OR Apache-2.0" (docs/dependencies.md). A crate
+# with a choice of licenses passes when one of them is in the list.
+allow = [
+  "Apache-2.0",
+  "BSD-2-Clause",
+  "BSD-3-Clause",
+  "ISC",
+  "MIT",
+  "Unicode-3.0",
+  "Zlib",
+]
+# The list is the policy, not the current tree: an allowed license that no crate uses is fine.
+unused-allowed-license = "allow"
+# Test-only and build-time crates are code we run too.
+include-dev = true
+include-build = true
+
+[bans]
+# One version per crate, and every dependency with a version requirement.
+multiple-versions = "deny"
+wildcards = "deny"
+
+[sources]
+# crates.io only: no other registry, no git dependencies.
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []

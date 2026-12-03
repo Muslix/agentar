@@ -1,0 +1,35 @@
+# Third-party dependencies
+
+Every direct dependency of the workspace: what it is for, where it comes from and its license.
+Exact versions of all crates, transitive ones included, are pinned in `Cargo.lock`, and every
+check in `scripts/ci.sh` runs with `--locked`.
+
+Only permissive licenses compatible with "MIT OR Apache-2.0" are allowed: MIT, Apache-2.0,
+BSD-2-Clause, BSD-3-Clause, ISC, Zlib and Unicode-3.0. This holds for transitive and
+dev-dependencies too, and `scripts/ci.sh static` enforces it with cargo-deny and `deny.toml`
+([ADR 0004](adr/0004-dependency-gate-with-cargo-deny.md)). Tools used only for measuring run in
+the benchmark Docker image and are never linked or vendored.
+
+| Crate | Used by | Purpose | License | Source |
+| --- | --- | --- | --- | --- |
+| `clap` 4.6 (feature `derive`) | `bench` | command line parsing, help texts and errors | MIT OR Apache-2.0 | <https://crates.io/crates/clap> |
+| `serde` 1.0 (feature `derive`) | `bench` | derives serialization for the JSON output ([ADR 0003](adr/0003-bench-output-tables-and-json.md)) | MIT OR Apache-2.0 | <https://crates.io/crates/serde> |
+| `serde_json` 1.0 | `bench` | writes the JSON output (`--json`), escapes names correctly | MIT OR Apache-2.0 | <https://crates.io/crates/serde_json> |
+| `proptest` 1.11 (no default features, feature `std`) | `bench` (tests only) | property tests for round trips ([ADR 0005](adr/0005-property-tests-golden-files-and-acceptance.md)) | MIT OR Apache-2.0 | <https://crates.io/crates/proptest> |
+
+`proptest` 1.11 is the newest version that builds with the workspace's `rust-version` (1.85).
+It brings `rand`, `rand_chacha`, `rand_core`, `rand_xorshift`, `regex-syntax`, `num-traits`,
+`bitflags`, `unarray`, `ppv-lite86`, `zerocopy`, `getrandom`, `libc`, `cfg-if` and `autocfg`
+(MIT and/or Apache-2.0; `zerocopy` also offers BSD-2-Clause) and, only for UEFI and WASI
+targets, `r-efi`, `wasip2` and `wit-bindgen` (each offers MIT or Apache-2.0 among its
+choices).
+
+## Tools
+
+Command line tools that `scripts/ci.sh` installs at a fixed version. They are run, never linked
+into agentar.
+
+| Tool | Used by | Purpose | License | Source |
+| --- | --- | --- | --- | --- |
+| `cargo-llvm-cov` 0.9.2 | `scripts/ci.sh tests` | line coverage and its 100 % gate ([ADR 0002](adr/0002-line-coverage-gate.md)) | Apache-2.0 OR MIT | <https://crates.io/crates/cargo-llvm-cov> |
+| `cargo-deny` 0.22.3 | `scripts/ci.sh static` | licenses, advisories, duplicate versions and sources of all crates ([ADR 0004](adr/0004-dependency-gate-with-cargo-deny.md)) | MIT OR Apache-2.0 | <https://crates.io/crates/cargo-deny> |
