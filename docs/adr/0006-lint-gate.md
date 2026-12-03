@@ -44,10 +44,13 @@ exception.
    lower the count in the same pull request. The list starts empty.
    - **Test code** is not counted, as clippy sees it: a file with `#![cfg(test)]` (every file
      under `<crate>/tests/` starts with it), and the item after a line `#[cfg(test)]` or
-     `#[test]`. That item ends at its first line at the attribute's indentation that starts
-     with `}` or ends with `;`, `}` or `,` (a field, a variant or a match arm), or before the
-     first line indented less. Test code has its own allowances, and an exception there never
-     reaches a user.
+     `#[test]`. That item ends at the first line where the brackets it opened are closed
+     again and that ends with `;`, `}` or `,` (a field, a variant or a match arm; not a `,` in
+     a `where` clause), or at a bracket that closes more than the item opened. Test code has
+     its own allowances, and an exception there never reaches a user.
+   - An inner attribute that allows a lint (`#![allow(…)]`, also inside `cfg_attr` over
+     several lines) is red as `allow:<lint>`, which the list cannot hold: clippy's
+     `allow_attributes` checks outer attributes only.
    - The probes in `scripts/exception-probes/` hold each placement once, with the expected
      counts; `ci.sh` checks that they match, that one `#[expect]` more is red and that one less
      is red with the hint.
@@ -71,18 +74,19 @@ a new `unwrap`); raising a limit in `clippy.toml` for a single function (see 3).
 - A pull request that adds an exception changes `scripts/lint-exceptions.txt` and says why;
   one that removes an exception lowers the count. `ci.sh static` lists the place of every
   exception when a count is exceeded.
-- The count reads source text, not the syntax tree. It relies on rustfmt's layout (`cargo fmt
-  --check` runs first) for where a test item ends, and it drops string contents and line
-  comments line by line; block comments and strings over several lines are not parsed. Where
-  it errs:
+- The count reads source text with a small lexer, not the syntax tree. The lexer knows
+  strings, raw strings, char literals and comments, also over several lines, so brackets and
+  attributes in them neither count nor move the end of a test item. The count relies on
+  rustfmt putting `#[cfg(test)]` and `#[test]` on a line of their own (`cargo fmt --check`
+  runs first). Where it errs:
   - **Counts more** (red, so visible in review): an `#[expect]` above `#[cfg(test)]` on a test
-    item (put `#[cfg(test)]` first); `expect(` inside a `/* … */` block comment or on a later
-    line of a string over several lines; a line inside a test item indented less than its
-    attribute (such as a line of a string over several lines), which ends the test region
-    early, so the rest of that item is counted.
-  - **Counts less** (an exception can pass unnoticed): a line that is only `#[cfg(test)]` or
-    `#[test]` inside a block comment or a string over several lines opens a test region, and
-    the code after it up to the end of that region is not counted. Review has to catch such a
-    line; a parser on the syntax tree would not have this gap (see the rejected alternative).
+    item (put `#[cfg(test)]` first); a test item with generic parameters over several lines,
+    because angle brackets are not counted and a line ending in `,` inside `<…>` ends the item
+    early, so the rest of it is counted.
+  - **Counts less** (an exception can pass unnoticed): no case is known for code that compiles
+    and is formatted by rustfmt. The lexer is not a full Rust lexer: a literal it does not know
+    could hide a bracket or open a string, and the end of a test item would move. Review has to
+    catch that; a parser on the syntax tree would not have this gap (see the rejected
+    alternative).
 - New lints, limits or banned calls get a probe in `scripts/lint-probes/`; a new placement
   the count must know gets a case in `scripts/exception-probes/`.
