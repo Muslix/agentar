@@ -7,9 +7,9 @@
 #               every coverage exclusion has a reason)
 #   static      formatting (cargo fmt), the lint gate (cargo clippy with the lints of
 #               [workspace.lints] and the limits of clippy.toml, warnings are errors; no lint
-#               exception for a whole crate or module; the `#[expect(…)]` per lint in non-test
-#               code match scripts/lint-exceptions.txt; the probes show each rule catching its
-#               case; ADR 0006) and the dependency gate (cargo deny: licenses, advisories,
+#               exception for a whole crate or module; the count of `#[expect(…)]` per lint in
+#               non-test code matches scripts/lint-exceptions.txt; the probes show each rule
+#               catching its case; ADR 0006) and the dependency gate (cargo deny: licenses, advisories,
 #               duplicates, sources; ADR 0004)
 #   tests       all tests of the workspace under cargo-llvm-cov: red below 100 % of lines,
 #               report in coverage/lcov.info (ADR 0002)
@@ -42,7 +42,7 @@ PROBES="scripts/lint-probes"
 INNER_LINT_ATTRIBUTE='#!\[(.*[^[:alnum:]_])?(allow|expect)[[:space:]]*\('
 
 # Lint exceptions: how many `#[expect(…)]` each lint may have in non-test code. The counts
-# only go down (ADR 0006), see check_exceptions.
+# only go down (ADR 0006), see check_lint_exceptions.
 EXCEPTIONS="scripts/lint-exceptions.txt"
 
 # Exception probes: sources with a list of what check_exceptions must count in them, see
