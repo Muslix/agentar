@@ -9,9 +9,9 @@ use crate::run::{
 use crate::table;
 
 /// The paragraph under the title.
-const INTRO: &str = "Made by `bench report` from the `values.json` next to this file, which \
-                     `bench run` wrote. How each value is measured: `docs/measuring.md` in the \
-                     agentar repository.\n";
+const INTRO: &str = "Made by `bench report`, which `bench run` also runs at its end, from the \
+                     `values.json` next to this file. How each value is measured: \
+                     `docs/measuring.md` in the agentar repository.\n";
 
 /// What the columns of the tables mean.
 const COLUMNS: &str = "\n## Columns\n\n\

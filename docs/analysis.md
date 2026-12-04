@@ -12,6 +12,13 @@ cargo run --release -p bench -- analyze testdata/public-agents/          # Markd
 cargo run --release -p bench -- analyze testdata/public-agents/ --json   # byte counts
 ```
 
+`bench run <testset>` writes both into `results/<date>-<testset>/analysis.md` and
+`analysis.json`, next to its measurement, so `scripts/bench-image.sh --run <testset>` analyses
+and measures in the image with one command ([measuring.md](measuring.md),
+[ADR 0016](adr/0016-one-command-per-step-in-the-image.md)). In the image, `bench analyze` runs
+alone as `docker run --rm --network none --volume "$PWD:/work:ro" agentar-bench bench analyze
+testdata/<testset>`.
+
 ## Classes
 
 Every byte of every line lands in exactly one class; the shares of a column add up to 100 %

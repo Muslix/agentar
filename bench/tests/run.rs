@@ -239,16 +239,52 @@ fn check_fixture_run(info: &Value, mode: &str, run: &Value) {
     assert_eq!(run["search_count"], count, "{tool} {mode}");
 }
 
-/// Numbers only: no file name and no line content of the fixtures in the results.
+/// Numbers only: no file name and no line content of the fixtures in the results. The
+/// analysis names its sources, the directories of the test set, as `bench analyze` does.
 fn assert_numbers_only(results: &Path) {
-    for file in ["values.json", "values.md"] {
+    let files = [
+        "values.json",
+        "values.md",
+        "report.md",
+        "analysis.json",
+        "analysis.md",
+    ];
+    for file in files {
         let text = fs::read_to_string(results.join(file)).unwrap();
         // The fixture directory `archive/`, not the option `--single-file-archive` of clp-s.
-        let names = ["agent-a", "session-0", "session-1", "trace-1", "archive/"];
-        for secret in names.into_iter().chain(["\"type\""]) {
+        let sources: &[&str] = if file.starts_with("analysis") {
+            &[]
+        } else {
+            &["agent-a", "agent-b"]
+        };
+        let names = ["session-0", "session-1", "trace-1", "archive/", "\"type\""];
+        for secret in sources.iter().chain(&names) {
             assert!(!text.contains(secret), "{secret} in {file}");
         }
     }
+}
+
+/// The analysis is that of `bench analyze` on the fixtures, and the report that of
+/// `bench report` on the values.
+fn assert_analysis_and_report(root: &Root, results: &Path) {
+    let analysis = |file: &str| fs::read_to_string(results.join(file)).unwrap();
+    assert_eq!(
+        analysis("analysis.md"),
+        include_str!("golden/analyze-table.stdout")
+    );
+    assert_eq!(
+        analysis("analysis.json"),
+        include_str!("golden/analyze-json.stdout")
+    );
+    let written = analysis("report.md");
+    let out = Command::new(env!("CARGO_BIN_EXE_bench"))
+        .arg("report")
+        .arg(results)
+        .current_dir(&root.0)
+        .output()
+        .expect("the bench binary starts");
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(text(&out.stdout), written);
 }
 
 #[test]
@@ -267,6 +303,7 @@ fn fixtures_with_the_built_in_tools() {
         .join(results.file_name().unwrap());
     assert!(!work.exists(), "the scratch directory is removed");
     assert_numbers_only(&results);
+    assert_analysis_and_report(&root, &results);
 
     let values = root.values("fixtures");
     assert_eq!(values["format"], 1);
@@ -358,6 +395,7 @@ fn a_failing_tool_fails_the_run_and_the_results_stay() {
         text(&out.stdout),
         fs::read_to_string(results.join("values.md")).unwrap()
     );
+    assert_numbers_only(&results);
     let values = root.values("fixtures");
     for (tool, mode, run) in runs(&values) {
         if tool.starts_with("zstd") {

@@ -8,9 +8,10 @@ looks the way it does: [ADR 0010](adr/0010-benchmark-image-with-pinned-tools.md)
 these tools: [competitors](competitors.md) and [measuring](measuring.md).
 
 ```sh
-scripts/bench-image.sh                 # builds the image agentar-bench (Docker, no root)
-scripts/bench-image.sh --selftest      # builds it and round-trips invented JSONL with every tool
-scripts/bench-image.sh --run <testset> # builds it and runs bench run <testset> in it
+scripts/bench-image.sh                   # builds the image agentar-bench (Docker, no root)
+scripts/bench-image.sh --selftest        # builds it and round-trips invented JSONL with every tool
+scripts/bench-image.sh --fetch <testset> # builds it and runs bench fetch <testset> in it, with network
+scripts/bench-image.sh --run <testset>   # builds it and runs bench run <testset> in it, without network
 ```
 
 The first build compiles OpenZL and xgboost and takes several minutes; later builds come from
@@ -33,6 +34,8 @@ license: they are run, never linked into agentar or copied into this repository.
 | OpenZL submodule xgboost | v3.1.0 | commit `ccb511768e13d1670c10be07dea89d0edca138f3`, recorded by the OpenZL commit; its submodules dmlc-core `8986b0598df709117570984571476c3614f55724` and gputreeshap `40eae8c4c45974705f8053e4d3d05b88e3cfaefd` | <https://github.com/dmlc/xgboost/tree/ccb511768e13d1670c10be07dea89d0edca138f3> | Apache-2.0 |
 | clp-s (package clp-core) | 0.14.1-1 | release package `clp-core_0.14.1-1_amd64.deb`, SHA-256 `b04653c8e4ccc6fcdbda37e1d8f626e2d0e9af2b8b54fa6dc00c629871a47a7f` | <https://github.com/y-scope/clp/releases/tag/v0.14.1> | Apache-2.0 (bundles its own shared libraries) |
 | GNU time | 1.9-0.2 | Debian package version, from the snapshot; `/usr/bin/time -f %M` reports the peak memory in KiB | <https://snapshot.debian.org/package/time/1.9-0.2/> | GPL-3.0-or-later |
+| curl | 8.14.1-2+deb13u7 | Debian package version, from the snapshot; downloads the test sets for `bench fetch` ([ADR 0011](adr/0011-bench-fetch-with-curl-and-a-lock-file.md), [ADR 0016](adr/0016-one-command-per-step-in-the-image.md)) | <https://snapshot.debian.org/package/curl/8.14.1-2%2Bdeb13u7/> | curl (MIT-style) |
+| ca-certificates | 20250419+deb13u1 | Debian package version, from the snapshot; the CA certificates curl checks HTTPS against | <https://snapshot.debian.org/package/ca-certificates/20250419%2Bdeb13u1/> | MPL-2.0 (certificates), GPL-2.0-or-later (scripts) |
 
 `bench` is built in its own stage from the files git tracks (the build context), with the Rust
 of a pinned image on the same Debian release:
@@ -43,7 +46,8 @@ of a pinned image on the same Debian release:
 
 Only the build stages have a compiler: `build-essential`, `cmake`, `git`, `curl` and
 `ca-certificates` from the same snapshot. The image itself has the tools above and their
-runtime libraries.
+runtime libraries; curl and the CA certificates are in it at the versions above, for
+`bench fetch`.
 
 To change a version: change its `ARG` in `bench/Dockerfile` and its row here in the same pull
 request, run `scripts/bench-image.sh --selftest`, and replace the result below.

@@ -8,7 +8,7 @@ mod render;
 
 use std::fs::{self, File};
 use std::io::{self, BufReader};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use classify::{Context, Counts, Seen};
 use formats::Formats;
@@ -38,10 +38,32 @@ pub fn run(args: &Args) -> io::Result<String> {
                 .map_err(|err| io::Error::new(err.kind(), format!("{}: {err}", path.display())))?;
             Formats::parse(&text).map_err(|err| format!("{}: {err}", path.display()))
         }
-    }
-    .map_err(|err| io::Error::new(io::ErrorKind::InvalidData, err))?;
-    let listed = sources::list(&args.dir)
-        .map_err(|err| io::Error::new(err.kind(), format!("{}: {err}", args.dir.display())))?;
+    };
+    let (sources, total) = count(&args.dir, formats)?;
+    Ok(if args.json {
+        render::json(&sources, &total)?
+    } else {
+        render::table(&sources, &total)
+    })
+}
+
+/// The analysis of `dir` with the built-in formats, as `bench analyze <dir> --json` and
+/// `bench analyze <dir>` print it: the JSON and the Markdown table, for `bench run`.
+pub fn both(dir: &Path) -> io::Result<(String, String)> {
+    let (sources, total) = count(dir, Formats::parse(formats::BUILT_IN))?;
+    let json = render::json(&sources, &total)?;
+    Ok((json, render::table(&sources, &total)))
+}
+
+/// The counts of every source of `dir`, and of all of them together, with the tool output
+/// fields of `formats`, or its error.
+fn count(
+    dir: &Path,
+    formats: Result<Formats, String>,
+) -> io::Result<(Vec<(String, Counts)>, Counts)> {
+    let formats = formats.map_err(|err| io::Error::new(io::ErrorKind::InvalidData, err))?;
+    let listed = sources::list(dir)
+        .map_err(|err| io::Error::new(err.kind(), format!("{}: {err}", dir.display())))?;
     let mut context = Context {
         formats,
         seen: Seen::default(),
@@ -63,9 +85,5 @@ pub fn run(args: &Args) -> io::Result<String> {
     for (_, counts) in &sources {
         total.merge(counts);
     }
-    Ok(if args.json {
-        render::json(&sources, &total)?
-    } else {
-        render::table(&sources, &total)
-    })
+    Ok((sources, total))
 }

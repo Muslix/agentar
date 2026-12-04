@@ -1,24 +1,41 @@
 # Measuring: `bench run` and `bench report`
 
-`bench run <testset>` measures every tool of a list on a test set and writes the numbers that
-every later table and report is made from
+`bench run <testset>` analyses a test set, measures every tool of a list on it and writes the
+numbers that every later table and report is made from
 ([ADR 0013](adr/0013-bench-run-measures-in-the-image.md),
-[ADR 0014](adr/0014-json-equality-and-search-in-bench-run.md)). It runs in the benchmark image,
-where the tools are at fixed versions ([tools.md](tools.md)):
+[ADR 0014](adr/0014-json-equality-and-search-in-bench-run.md),
+[ADR 0016](adr/0016-one-command-per-step-in-the-image.md)). Both steps run in the benchmark
+image, where the tools are at fixed versions ([tools.md](tools.md)); only Docker, git and GNU
+tar are needed on the machine:
 
 ```sh
-cargo run --release -p bench -- fetch public-agents   # the test set, into testdata/public-agents/
-scripts/bench-image.sh --run public-agents            # builds the image, runs bench run in it
-cargo run --release -p bench -- report results/<date>-public-agents   # writes report.md there
+scripts/bench-image.sh --fetch public-agents   # the test set, into testdata/public-agents/
+scripts/bench-image.sh --run public-agents     # analysis, values and report in results/<date>-public-agents/
 ```
 
-`scripts/bench-image.sh --run <testset>` builds the image with `bench` in it and runs
-`bench run <testset>` without network, as the calling user, with the repository as working
-directory and `testdata/` read-only. `bench run` reads `testdata/<testset>/`, works in
-`results/raw/<date>-<testset>/` (git-ignored, removed at the end) and writes
-`results/<date>-<testset>/values.json` and `values.md`; a second run on the same day replaces
-them. It prints the Markdown table, and it fails when a run failed or an input file is no
-longer what it was before the run (the results are written then too).
+`scripts/bench-image.sh --fetch <testset>` runs `bench fetch <testset>` in the image, with
+network, the repository read-only and only `testdata/` and `bench/testsets/` writable
+([testset.md](testset.md#downloading-and-checking)). `scripts/bench-image.sh --run <testset>`
+builds the image with `bench` in it and runs `bench run <testset>` without network, as the
+calling user, with the repository as working directory and `testdata/` read-only.
+
+`bench run` reads `testdata/<testset>/`, works in `results/raw/<date>-<testset>/`
+(git-ignored, removed at the end) and writes into `results/<date>-<testset>/`:
+
+| File | What |
+| --- | --- |
+| `analysis.json`, `analysis.md` | the structure analysis of the test set, exactly what `bench analyze testdata/<testset> --json` and `bench analyze testdata/<testset>` print ([analysis.md](analysis.md)), with the built-in formats |
+| `values.json`, `values.md` | the measurement (below) |
+| `report.md` | the report of `bench report` on that `values.json` ([Report](#report-bench-report)) |
+
+A second run on the same day replaces them. It prints the Markdown table of `values.md`, and it
+fails when a run failed or an input file is no longer what it was before the run (the results
+are written then too).
+
+When the whole test set takes too long, measure its fixed subset `public-agents-subset`
+(about 100 MB, [testset.md](testset.md#fixed-subset)) the same way:
+`scripts/bench-image.sh --fetch public-agents-subset`, then
+`scripts/bench-image.sh --run public-agents-subset`.
 
 The output holds numbers, tool names, versions and commands only, never a file name or line
 content, so it can run on private logs and be posted.
@@ -215,15 +232,17 @@ commands, split and changed inputs, and one row per run with the ratio
 `(original bytes - failed bytes) / total bytes`, the matches and the failed files.
 
 `scripts/ci.sh tests` runs `bench run` on the fixtures with stand-ins for the tools, and
-`scripts/ci.sh acceptance` does the same with the release build and checks `values.json`
-and `values.md`.
+`scripts/ci.sh acceptance` does the same with the release build and checks `values.json`,
+`values.md` and that the analysis is that of `bench analyze` on the fixtures.
 
 ## Report: `bench report`
 
 `bench report results/<date>-<testset>` reads the `values.json` of one run and writes
 `report.md` next to it, and prints it
-([ADR 0015](adr/0015-bench-report-from-values-json.md)). It needs no tools and no test set, so
-it runs anywhere, in the image too. Every number in it is from `values.json`, read with the
+([ADR 0015](adr/0015-bench-report-from-values-json.md)). `bench run` does the same at its end,
+so it is needed only to write a report again, for example from a `values.json` measured
+elsewhere. It needs no tools and no test set, so it runs anywhere, in the image too
+(`docker run --rm --volume "$PWD:/work" agentar-bench bench report results/<date>-<testset>`). Every number in it is from `values.json`, read with the
 same types `bench run` writes it with; a `values.json` of another `format` is refused. Like
 `values.json`, it holds numbers, tool names and versions only, and it does not rate: no
 go or no-go, that is the phase 0 report.
@@ -256,5 +275,5 @@ run without numbers. Memory is in MiB with one decimal and ratios have two decim
 rounded half up; times are in seconds with three decimals, rounded as Rust's `{:.3}` does.
 
 `scripts/ci.sh tests` and `scripts/ci.sh acceptance` check that the invented values give
-exactly `report.md`, and the acceptance also runs `bench report` on the results of its
-`bench run` on the fixtures.
+exactly `report.md`, and the acceptance also checks that `bench report` on the results of its
+`bench run` on the fixtures writes the same `report.md` as `bench run` did.

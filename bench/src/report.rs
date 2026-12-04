@@ -23,8 +23,14 @@ pub fn run(args: &Args) -> Result<String, String> {
     let source = args.dir.join("values.json");
     let text = fs::read_to_string(&source).map_err(|err| at(&source, &err))?;
     let values = read(&text).map_err(|err| at(&source, &err))?;
-    let report = render::markdown(&values);
-    let target = args.dir.join("report.md");
+    write(&args.dir, &values)
+}
+
+/// Writes the report of `values` to `report.md` in `dir` and returns it; `bench run` calls it
+/// at its end too.
+pub fn write(dir: &Path, values: &Values) -> Result<String, String> {
+    let report = render::markdown(values);
+    let target = dir.join("report.md");
     fs::write(&target, &report).map_err(|err| at(&target, &err))?;
     Ok(report)
 }

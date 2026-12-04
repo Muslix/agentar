@@ -1,6 +1,6 @@
 # bench report: invented, 2026-12-04
 
-Made by `bench report` from the `values.json` next to this file, which `bench run` wrote. How each value is measured: `docs/measuring.md` in the agentar repository.
+Made by `bench report`, which `bench run` also runs at its end, from the `values.json` next to this file. How each value is measured: `docs/measuring.md` in the agentar repository.
 
 ## Machine
 

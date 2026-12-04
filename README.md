@@ -46,23 +46,27 @@ timestamps, UUIDs, other values, lines not JSON) and prints the shares per sourc
 output fields per log format are in `bench/formats.json`
 ([docs/analysis.md](docs/analysis.md),
 [ADR 0012](docs/adr/0012-bench-analyze-byte-classes.md)).
-`scripts/bench-image.sh --run public-agents` runs `bench run` in the image: every tool of
+Measuring needs Docker only: `scripts/bench-image.sh --fetch public-agents` runs
+`bench fetch` in the image, which downloads the public test set with `curl` into
+`testdata/public-agents/` and checks every file against the SHA-256 in the committed lock file
+`bench/testsets/public-agents.lock`; changed files are reported, never replaced
+([docs/testset.md](docs/testset.md),
+[ADR 0011](docs/adr/0011-bench-fetch-with-curl-and-a-lock-file.md)).
+`scripts/bench-image.sh --run public-agents` then runs `bench run` in the image without
+network: it writes the analysis of the test set, and every tool of
 `bench/tools.json` (`zstd -19 --long=31`, `xz -9e`, zstd with dictionaries trained on 80 % of
 the files, OpenZL, clp-s) packs the test set as one tar and file by file, and
 `results/<date>-<testset>/` gets `values.json` and `values.md` with size, times, peak memory,
 search time and bit-exactness: byte-identical, only JSON-equal, or neither
 ([docs/measuring.md](docs/measuring.md),
 [ADR 0013](docs/adr/0013-bench-run-measures-in-the-image.md),
-[ADR 0014](docs/adr/0014-json-equality-and-search-in-bench-run.md)).
-`cargo run -p bench -- report results/<date>-<testset>` turns that `values.json` into
-`report.md`: machine, tool versions, and per mode the size, the ratio against
-`zstd -19 --long=31` on the same files, times, peak memory and bit-exactness of every tool
+[ADR 0014](docs/adr/0014-json-equality-and-search-in-bench-run.md),
+[ADR 0016](docs/adr/0016-one-command-per-step-in-the-image.md)). `public-agents-subset` is a
+fixed subset of about 100 MB for a shorter run.
+At its end it writes `report.md` as `bench report results/<date>-<testset>` does: machine,
+tool versions, and per mode the size, the ratio against `zstd -19 --long=31` on the same
+files, times, peak memory and bit-exactness of every tool
 ([ADR 0015](docs/adr/0015-bench-report-from-values-json.md)).
-`cargo run -p bench -- fetch public-agents` downloads the public test set with `curl` into
-`testdata/public-agents/` and checks every file against the SHA-256 in the committed lock file
-`bench/testsets/public-agents.lock`; changed files are reported, never replaced
-([docs/testset.md](docs/testset.md),
-[ADR 0011](docs/adr/0011-bench-fetch-with-curl-and-a-lock-file.md)).
 Checks of the repository itself are subcommands of the crate `xtask`, run by
 `scripts/ci.sh docs`: `cargo run -p xtask -- help` lists them; `check-adr-numbers` fails when
 two ADRs share a number ([ADR 0007](docs/adr/0007-xtask.md)); `check-editorconfig` fails when

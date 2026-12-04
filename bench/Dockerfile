@@ -2,8 +2,9 @@
 # Benchmark image: every external tool the benchmark measures, at a fixed version, built only
 # from pinned sources (ADR 0010, versions and sources in docs/tools.md), and `bench` itself
 # (ADR 0013). Build it with `scripts/bench-image.sh`; `--selftest` also runs bench/selftest.sh in
-# it, `--run <testset>` runs `bench run`. The build context is the files git tracks; only the
-# stage `bench-build` reads it. Test sets and results are mounted at run time.
+# it, `--fetch <testset>` runs `bench fetch`, `--run <testset>` runs `bench run` (ADR 0016). The
+# build context is the files git tracks; only the stage `bench-build` reads it. Test sets and
+# results are mounted at run time.
 #
 # Pinned: the base image by digest, Debian packages through snapshot.debian.org at the date of
 # that image, zstd and clp-s by release file and SHA-256, OpenZL by commit (its submodules are
@@ -92,15 +93,19 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
     RUSTUP_TOOLCHAIN="${RUST_VERSION}" cargo build --release --locked -p bench \
  && install -D -m 0755 target/release/bench /out/bench
 
-# The image: the tools and nothing to build with. xz and GNU time come from Debian at fixed
-# versions; GNU time (`/usr/bin/time -f %M`) reports the peak memory of a command.
+# The image: the tools and nothing to build with. xz, GNU time, curl and the CA certificates come
+# from Debian at fixed versions; GNU time (`/usr/bin/time -f %M`) reports the peak memory of a
+# command, curl downloads the test sets for `bench fetch` (ADR 0011, ADR 0016).
 FROM base AS bench
 ARG XZ_VERSION=5.8.1-1+deb13u2
 ARG TIME_VERSION=1.9-0.2
+ARG CURL_VERSION=8.14.1-2+deb13u7
+ARG CA_CERTIFICATES_VERSION=20250419+deb13u1
 COPY --from=clp /out/clp-core.deb /tmp/clp-core.deb
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
-      "xz-utils=${XZ_VERSION}" "time=${TIME_VERSION}" libstdc++6 /tmp/clp-core.deb \
+      "xz-utils=${XZ_VERSION}" "time=${TIME_VERSION}" "curl=${CURL_VERSION}" \
+      "ca-certificates=${CA_CERTIFICATES_VERSION}" libstdc++6 /tmp/clp-core.deb \
  && rm -rf /var/lib/apt/lists/* /tmp/clp-core.deb
 COPY --from=zstd /out/zstd /usr/local/bin/zstd
 COPY --from=openzl /out/zli /usr/local/bin/zli

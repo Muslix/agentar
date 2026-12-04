@@ -24,8 +24,9 @@
 #               every output byte for byte with its golden file (ADR 0005); runs bench fetch
 #               on the fixtures as a test set that is in place already, without network
 #               (ADR 0011); runs bench run on the fixtures with stand-ins for the tools and
-#               checks values.json and values.md (ADR 0013); runs bench report on invented
-#               values, compared with its golden file, and on the results of that run (ADR 0015)
+#               checks values.json, values.md and the analysis next to them (ADR 0013,
+#               ADR 0016); runs bench report on invented values, compared with its golden
+#               file, and on the results of that run (ADR 0015)
 #   changes     path filter for the `changes` job (xtask changes, ADR 0008): prints only the
 #               line code=false when nothing but documentation changed since <base> (README.md,
 #               LICENSE-*, Markdown below docs/), else code=true; always code=true without
@@ -68,6 +69,13 @@ EXCEPTION_PROBES="scripts/exception-probes"
 # check_bench_image.
 IMAGE_PROBES="scripts/bench-image-probes"
 
+# The fixed subset of a test set (ADR 0016): bench/testsets/<set>-subset.csv holds the rows of
+# <set>.csv taken in the order of the SHA-256 of the seed, a newline and the path, each kept
+# while the total stays at most the limit (a file that would cross it is skipped), listed in
+# path order. See subset_of.
+SUBSET_SEED="agentar-subset-1"
+SUBSET_MAX_BYTES=100000000
+
 # Runs of the built-in list of bench run (bench/tools.json), checked by the acceptance: two per
 # tool, one for clp-s, which runs file by file only.
 RUNS=15
@@ -92,10 +100,22 @@ check_docs() {
   echo "docs: no agent files tracked"
 
   step "docs: test set lists"
-  local list
+  local list full
   for list in bench/testsets/*.csv; do
     [ -e "$list" ] || continue
-    check_testset "$list"
+    case "$list" in
+      *-subset.csv)
+        full="${list%-subset.csv}.csv"
+        check_testset "$list" 1
+        if ! subset_of "$full" | diff -u - "$list" >&2; then
+          echo "docs: ${list} is not the subset of ${full} (seed ${SUBSET_SEED}, at most" \
+            "${SUBSET_MAX_BYTES} bytes), see above (-expected +actual)" >&2
+          exit 1
+        fi
+        echo "docs: ${list} is the subset of ${full}"
+        ;;
+      *) check_testset "$list" 300000000 ;;
+    esac
   done
 
   step "docs: coverage exclusions have a reason"
@@ -619,23 +639,29 @@ check_bench_image() {
   expect_fake_run "$tmp" 1 "selftest: GNU time reported no peak memory" \
     FAKE_CHANGE=time bash bench/selftest.sh
 
-  # The build script builds with the tracked files as context, runs the self-test or bench run
-  # only when asked, and runs them without network as the calling user.
+  # The build script builds with the tracked files as context and runs the self-test, bench
+  # fetch or bench run only when asked, as the calling user. Only bench fetch has network, and
+  # it may write only to testdata/ and bench/testsets/ (ADR 0016).
   local build="docker build --file bench/Dockerfile --tag agentar-bench -"
-  local user="--rm --network none --user $(id -u):$(id -g)"
+  local user="--rm --user $(id -u):$(id -g)"
+  local offline="--rm --network none --user $(id -u):$(id -g)"
   expect_fake_run "$tmp" 0 "" scripts/bench-image.sh
   expect_docker_calls "$tmp" "$build"
   expect_fake_run "$tmp" 0 "" scripts/bench-image.sh --selftest
   expect_docker_calls "$tmp" "$build" \
-    "docker run ${user} --volume ${PWD}/bench/selftest.sh:/selftest.sh:ro agentar-bench bash /selftest.sh"
+    "docker run ${offline} --volume ${PWD}/bench/selftest.sh:/selftest.sh:ro agentar-bench bash /selftest.sh"
+  expect_fake_run "$tmp" 0 "" scripts/bench-image.sh --fetch public-agents
+  expect_docker_calls "$tmp" "$build" \
+    "docker run ${user} --volume ${PWD}:/work:ro --volume ${PWD}/testdata:/work/testdata --volume ${PWD}/bench/testsets:/work/bench/testsets agentar-bench bench fetch public-agents"
   expect_fake_run "$tmp" 0 "" scripts/bench-image.sh --run public-agents
   expect_docker_calls "$tmp" "$build" \
-    "docker run ${user} --volume ${PWD}:/work --volume ${PWD}/testdata:/work/testdata:ro agentar-bench bench run public-agents"
+    "docker run ${offline} --volume ${PWD}:/work --volume ${PWD}/testdata:/work/testdata:ro agentar-bench bench run public-agents"
   local wrong
-  for wrong in "--selftest --other" "--run" "--run a b" "--other"; do
+  for wrong in "--selftest --other" "--fetch" "--fetch a b" "--run" "--run a b" "--other"; do
     # Word splitting on purpose: each case is a list of arguments.
     # shellcheck disable=SC2086
-    expect_fake_run "$tmp" 2 "usage: scripts/bench-image.sh [--selftest | --run <testset>]" \
+    expect_fake_run "$tmp" 2 \
+      "usage: scripts/bench-image.sh [--selftest | --fetch <testset> | --run <testset>]" \
       scripts/bench-image.sh $wrong
     expect_docker_calls "$tmp"
   done
@@ -745,8 +771,10 @@ check_acceptance() {
 # with the stand-ins in $IMAGE_PROBES for zstd, xz, zli, clp-s, dpkg-query and GNU time first on
 # PATH; they pack by copying (ADR 0013, ADR 0014). It must succeed without a word on standard
 # error, print exactly the values.md it wrote, write a values.json with format 1 and $RUNS runs
-# that each got every file back, and name no fixture file in either. Then the check of
-# values.json is checked: a run in which xz changes a byte must be red. Scratch files go to $out.
+# that each got every file back, write the analysis of bench analyze (the golden files) next to
+# them (ADR 0016), and name no fixture file in any of them (the analysis names its sources, the
+# directories, as bench analyze does). Then the check of values.json is checked: a run in which
+# xz changes a byte must be red. Scratch files go to $out.
 check_run_acceptance() {
   step "acceptance: bench run on the invented fixtures, with stand-ins for the tools"
   local root="$out/run" tool results
@@ -762,13 +790,21 @@ check_run_acceptance() {
     exit 1
   fi
   check_run_values "${results[0]}/values.json"
+  if ! diff -u "${GOLDEN}/analyze-table.stdout" "${results[0]}/analysis.md" >&2 ||
+    ! diff -u "${GOLDEN}/analyze-json.stdout" "${results[0]}/analysis.json" >&2; then
+    echo "acceptance: the analysis of bench run fixtures is not that of bench analyze" >&2
+    exit 1
+  fi
   # `archive/` is a fixture directory; clp-s has an option `--single-file-archive`.
   if grep -E 'agent-a|agent-b|session-|trace-|archive/' \
-    "${results[0]}/values.json" "${results[0]}/values.md" >&2; then
+    "${results[0]}/values.json" "${results[0]}/values.md" "${results[0]}/report.md" >&2 ||
+    grep -E 'session-|trace-|archive/|"type"' \
+      "${results[0]}/analysis.json" "${results[0]}/analysis.md" >&2; then
     echo "acceptance: a fixture name is in the results of bench run, see above" >&2
     exit 1
   fi
-  echo "acceptance: bench run fixtures wrote values.json and values.md, every file came back"
+  echo "acceptance: bench run fixtures wrote the analysis, values.json, values.md and" \
+    "report.md, every file came back"
 
   check_report_acceptance "${results[0]}"
 
@@ -783,8 +819,9 @@ check_run_acceptance() {
 
 # check_report_acceptance <dir>: bench report with the release binary $bin. On a copy of the
 # invented values in $GOLDEN it must print and write exactly the golden report.md. On <dir>, the
-# results of bench run on the fixtures, it must print the report.md it wrote, compare with both
-# baselines of the built-in list and name no fixture file. Scratch files go to $out.
+# results of bench run on the fixtures, it must print and write the report.md bench run wrote,
+# compare with both baselines of the built-in list and name no fixture file. Scratch files go
+# to $out.
 check_report_acceptance() {
   local dir="$1"
   step "acceptance: bench report on invented values, compared with ${GOLDEN}/report.md"
@@ -797,8 +834,13 @@ check_report_acceptance() {
   fi
 
   step "acceptance: bench report on the results of bench run fixtures"
-  # bench writes report.md before expect_output compares it with what bench printed.
-  expect_output "${dir}/report.md" report "$dir"
+  # bench run wrote report.md; bench report must print and write the same.
+  cp "${dir}/report.md" "$out/run-report.md"
+  expect_output "$out/run-report.md" report "$dir"
+  if ! diff -u "$out/run-report.md" "${dir}/report.md" >&2; then
+    echo "acceptance: bench report wrote another report than bench run" >&2
+    exit 1
+  fi
   local baselines='Baseline of `vs baseline`: `zstd -19 --long=31` (files: all), `zstd -19 --long=31 (measure split)` (files: measure).'
   if ! grep -qxF "$baselines" "${dir}/report.md"; then
     echo "acceptance: the report of bench run fixtures does not name both baselines" >&2
@@ -896,10 +938,22 @@ expect_fetch() {
   echo "acceptance: bench fetch fixtures ended with status ${status} as expected"
 }
 
-# Test set lists (bench/testsets/*.csv): fixed header, eight fields, pinned https URL, SPDX
-# license, size, SHA-256, date, unique relative paths, total between 300 and 800 MB.
+# subset_of <list>: the subset of the test set list <list> with $SUBSET_SEED and
+# $SUBSET_MAX_BYTES, header first, as bench/testsets/<set>-subset.csv must hold it.
+subset_of() {
+  local row
+  head -n 1 "$1"
+  tail -n +2 "$1" | while IFS= read -r row; do
+    printf '%s %s\n' "$(printf '%s\n%s' "$SUBSET_SEED" "${row%%,*}" | sha256sum | cut -c1-64)" "$row"
+  done | LC_ALL=C sort | cut -d' ' -f2- |
+    awk -F, -v max="$SUBSET_MAX_BYTES" 'total + $6 <= max { total += $6; print }' | LC_ALL=C sort
+}
+
+# check_testset <list> <min bytes>: a test set list (bench/testsets/*.csv): fixed header, eight
+# fields, pinned https URL, SPDX license, size, SHA-256, date, unique relative paths, total
+# between <min bytes> and 800 MB.
 check_testset() {
-  awk -F, -v list="$1" '
+  awk -F, -v list="$1" -v min="$2" '
     function bad(msg) { printf "%s:%d: %s\n", list, NR, msg > "/dev/stderr"; failed = 1 }
     NR == 1 {
       if ($0 != "path,url,source,license,format,size_bytes,sha256,retrieved_at") bad("unexpected header")
@@ -916,7 +970,7 @@ check_testset() {
     $8 !~ /^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]$/ { bad("bad date") }
     { total += $6 }
     END {
-      if (total < 300000000 || total > 800000000) bad("total size " total " bytes outside 300-800 MB")
+      if (total < min || total > 800000000) bad("total size " total " bytes outside " min "-800000000")
       if (failed) exit 1
       printf "docs: %s ok (%d files)\n", list, NR - 1
     }' "$1"

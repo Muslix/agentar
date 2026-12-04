@@ -1,6 +1,8 @@
-//! `bench run`: measures every tool of the list on a test set, the files as one tar archive
-//! and file by file, checks that every file comes back (byte for byte, or else as the same JSON
-//! records), and writes `results/<date>-<testset>/values.json` and `values.md`.
+//! `bench run`: analyses a test set as `bench analyze` does, measures every tool of the list on
+//! it, the files as one tar archive and file by file, checks that every file comes back (byte
+//! for byte, or else as the same JSON records), and writes `results/<date>-<testset>/` with
+//! `analysis.json`, `analysis.md`, `values.json`, `values.md` and the `report.md` of
+//! `bench report`: one directory, one date.
 
 mod equal;
 mod exec;
@@ -24,7 +26,7 @@ pub use render::{
 };
 pub use tools::{Files, Mode};
 
-use crate::{sources, testset};
+use crate::{analyze, report, sources, testset};
 
 /// Arguments of `bench run`.
 #[derive(Debug, Clone, PartialEq, Eq, clap::Args)]
@@ -50,6 +52,7 @@ pub fn run(args: &Args) -> Result<String, String> {
     testset::check_name(name)?;
     let dir = Path::new("testdata").join(name);
     let inputs = at(&dir, inputs(&dir))?;
+    let analysis = at(&dir, analyze::both(&dir))?;
     let date = exec::today();
     let results = Path::new("results").join(format!("{date}-{name}"));
     let work = Path::new("results/raw").join(format!("{date}-{name}"));
@@ -87,7 +90,8 @@ pub fn run(args: &Args) -> Result<String, String> {
     let _ = fs::remove_dir_all(&work);
     values.inputs_changed = changed(&inputs);
     let table = render::markdown(&values);
-    at(&results, write(&results, &values, &table))?;
+    at(&results, write(&results, &values, &table, &analysis))?;
+    report::write(&results, &values)?;
     verdict(&values, inputs.len(), &results, table)
 }
 
@@ -165,10 +169,18 @@ fn scratch(work: &Path) -> io::Result<()> {
     fs::create_dir_all(work)
 }
 
-/// Writes `values.json` and `values.md` into `results`, replacing earlier ones.
-fn write(results: &Path, values: &Values, table: &str) -> io::Result<()> {
+/// Writes `values.json`, `values.md` and the analysis (JSON and table) into `results`,
+/// replacing earlier ones.
+fn write(
+    results: &Path,
+    values: &Values,
+    table: &str,
+    (analysis_json, analysis_table): &(String, String),
+) -> io::Result<()> {
     let json = render::json(values)?;
     fs::create_dir_all(results)?;
+    fs::write(results.join("analysis.json"), analysis_json)?;
+    fs::write(results.join("analysis.md"), analysis_table)?;
     fs::write(results.join("values.json"), json)?;
     fs::write(results.join("values.md"), table)
 }

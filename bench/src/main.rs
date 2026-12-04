@@ -32,8 +32,9 @@ struct Cli {
 enum Command {
     /// Download a public test set and check every file against its checksum list
     ///
-    /// Run from the repository root. Reads the list bench/testsets/<TESTSET>.csv and puts every
-    /// file it names into testdata/<TESTSET>/, downloaded with curl. A file that is there
+    /// Run from the repository root, in the benchmark image (scripts/bench-image.sh --fetch
+    /// <TESTSET>) or with curl on PATH. Reads the list bench/testsets/<TESTSET>.csv and puts
+    /// every file it names into testdata/<TESTSET>/, downloaded with curl. A file that is there
     /// already is only checked, never replaced; a download is kept only when its SHA-256 matches.
     ///
     /// The first run writes the SHA-256 of every file to bench/testsets/<TESTSET>.lock
@@ -65,7 +66,7 @@ enum Command {
     /// Run every compressor on a test set and measure size, time, memory and bit-exactness
     ///
     /// Run from the repository root, in the benchmark image (scripts/bench-image.sh --run
-    /// <TESTSET>), where the tools are. Measures every tool of the list on the files in
+    /// <TESTSET>), where the tools are. First analyses the test set as `bench analyze` does. Measures every tool of the list on the files in
     /// testdata/<TESTSET>/, once as one tar archive (files in path order, fixed metadata) and
     /// once file by file, or in the one mode its entry names. Tools that train a dictionary
     /// train on 80 % of the files and are measured on the other 20 %, split by path with a
@@ -77,6 +78,8 @@ enum Command {
     /// own is counted as failed, and the other files are still measured.
     ///
     /// Writes results/<DATE>-<TESTSET>/values.json and values.md and prints the Markdown table.
+    /// Next to them it writes analysis.json and analysis.md, what `bench analyze --json` and
+    /// `bench analyze` print for testdata/<TESTSET>/, and report.md, what `bench report` writes.
     /// Numbers, tool names and commands only, never file names or line content. Fails when a
     /// tool fails; the results are written then too.
     Run(run::Args),
@@ -90,8 +93,9 @@ enum Command {
     /// (zstd -19 --long=31), compared in the same mode on the same files; on the measure split
     /// it is the first tool with the same pack and unpack commands that trains nothing.
     ///
-    /// Prints the report too. Every number is from values.json; numbers, tool names and
-    /// versions only, never file names or line content. No rating, no go or no-go.
+    /// `bench run` writes the same report at its end. Prints the report too. Every number is
+    /// from values.json; numbers, tool names and versions only, never file names or line
+    /// content. No rating, no go or no-go.
     Report(report::Args),
 }
 
