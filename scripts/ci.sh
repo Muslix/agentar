@@ -3,8 +3,10 @@
 #
 # Usage: scripts/ci.sh [all|docs|static|tests|acceptance|changes [<base>]|gate <result>...]
 #   all         (default) docs, static, tests, acceptance in this order
-#   docs        light checks without a Rust build (no local-only agent files tracked,
-#               every coverage exclusion has a reason)
+#   docs        light checks: no local-only agent files tracked, test set lists, every
+#               coverage exclusion has a reason, no ADR number used twice (xtask
+#               check-adr-numbers). The only Rust build is xtask, which has no dependencies
+#               (ADR 0007)
 #   static      formatting (cargo fmt), the lint gate (cargo clippy with the lints of
 #               [workspace.lints] and the limits of clippy.toml, warnings are errors; no lint
 #               exception for a whole crate or module; the count of `#[expect(…)]` per lint in
@@ -88,6 +90,39 @@ check_docs() {
     exit 1
   fi
   echo "docs: no coverage exclusion without a reason"
+
+  step "docs: ADR numbers (xtask check-adr-numbers)"
+  xtask check-adr-numbers
+  check_adr_numbers_probe
+}
+
+# xtask <command> [<arg>...]: runs a check of the crate xtask, built on first use. It has no
+# dependencies, so the build takes seconds even without a Rust cache (ADR 0007).
+xtask() {
+  cargo run --locked --quiet -p xtask -- "$@"
+}
+
+# Checks the check: two ADRs with the same number must be red, naming both files.
+check_adr_numbers_probe() {
+  step "docs: a duplicate ADR number is red"
+  local tmp output message="ADR number 0001 is used by 0001-first.md, 0001-second.md"
+  tmp="$(mktemp -d)"
+  # Expanded now: $tmp is local to this function.
+  trap "rm -rf '${tmp}'" EXIT
+  : >"${tmp}/0001-first.md"
+  : >"${tmp}/0001-second.md"
+  if output="$(xtask check-adr-numbers "$tmp" 2>&1)"; then
+    echo "docs: a duplicate ADR number went unnoticed" >&2
+    exit 1
+  fi
+  if ! grep -q -F -- "$message" <<<"$output"; then
+    echo "docs: expected '${message}', got:" >&2
+    echo "$output" >&2
+    exit 1
+  fi
+  rm -rf "$tmp"
+  trap - EXIT
+  echo "docs: a duplicate ADR number is caught"
 }
 
 check_static() {
