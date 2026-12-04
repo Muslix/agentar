@@ -115,6 +115,7 @@ fn help_lists_the_commands() {
         assert!(out.status.success(), "{spelling}");
         let help = text(&out.stdout);
         assert!(help.contains("Usage: xtask <COMMAND>"), "{spelling}");
+        assert!(help.contains("\n  changes [BASE]  "), "{spelling}");
         assert!(help.contains("\n  check-adr-numbers [DIR]  "), "{spelling}");
         assert!(
             help.contains("\n  check-editorconfig [DIR]  "),
@@ -131,6 +132,10 @@ fn a_wrong_command_line_prints_help_and_fails() {
     for (args, message) in [
         (&[][..], "xtask: no command given\n"),
         (&["pack"][..], "xtask: unknown command 'pack'\n"),
+        (
+            &["changes", "a", "b"][..],
+            "xtask: too many arguments for 'changes'\n",
+        ),
         (
             &["check-adr-numbers", "a", "b"][..],
             "xtask: too many arguments for 'check-adr-numbers'\n",
@@ -427,4 +432,150 @@ fn the_markdown_links_of_this_repository_lead_somewhere() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
     let out = xtask(&root, &["check-links"]);
     assert!(out.status.success(), "{}", text(&out.stderr));
+}
+
+/// Commits what is staged in `dir`, with an author of its own.
+fn commit(dir: &Path, message: &str) {
+    git(
+        dir,
+        &[
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.invalid",
+            "commit",
+            "--quiet",
+            "--allow-empty",
+            "--message",
+            message,
+        ],
+    );
+}
+
+/// Writes `files` into `dir` (appending a line to those that exist) and commits all of them.
+fn change(dir: &Path, files: &[&str]) {
+    for path in files {
+        let path = dir.join(path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let mut content = fs::read(&path).unwrap_or_default();
+        content.extend_from_slice(b"changed\n");
+        fs::write(path, content).unwrap();
+    }
+    git(dir, &["add", "--all"]);
+    commit(dir, "change");
+}
+
+/// A git repository with one commit on the branch `base` and the branch `topic` checked out on
+/// top of it with a commit that changes `files`.
+fn topic(test: &str, files: &[&str]) -> PathBuf {
+    let dir = scratch(test);
+    git(&dir, &["init", "--quiet"]);
+    change(&dir, &["README.md", "docs/notes.md", "src/main.rs"]);
+    git(&dir, &["branch", "base"]);
+    git(&dir, &["checkout", "--quiet", "-b", "topic"]);
+    change(&dir, files);
+    dir
+}
+
+/// Runs `xtask changes` with `args` in `dir`: it must succeed and print exactly `code=<code>`
+/// to standard output. Gives what it printed to standard error.
+fn changes(dir: &Path, args: &[&str], code: bool) -> String {
+    let out = xtask(dir, &[&["changes"][..], args].concat());
+    let stderr = text(&out.stderr);
+    assert!(out.status.success(), "{stderr}");
+    assert_eq!(text(&out.stdout), format!("code={code}\n"), "{stderr}");
+    stderr
+}
+
+#[test]
+fn a_documentation_only_change_skips_the_heavy_checks() {
+    let dir = topic(
+        "changes-docs",
+        &[
+            "README.md",
+            "LICENSE-MIT",
+            "docs/notes.md",
+            "docs/adr/0001-a.md",
+        ],
+    );
+    assert_eq!(
+        changes(&dir, &["base"], false),
+        "xtask changes: 4 file(s) changed since base, documentation only: \
+         the heavy checks are skipped\n"
+    );
+}
+
+#[test]
+fn a_code_change_runs_every_check() {
+    let dir = topic("changes-code", &["docs/notes.md", "src/main.rs"]);
+    assert_eq!(
+        changes(&dir, &["base"], true),
+        "xtask changes: 2 file(s) changed since base, src/main.rs is not documentation: \
+         every check runs\n"
+    );
+}
+
+#[test]
+fn a_code_file_moved_into_docs_runs_every_check() {
+    let dir = topic("changes-moved", &[]);
+    git(&dir, &["mv", "src/main.rs", "docs/main.md"]);
+    commit(&dir, "move");
+    assert_eq!(
+        changes(&dir, &["base"], true),
+        "xtask changes: 2 file(s) changed since base, src/main.rs is not documentation: \
+         every check runs\n"
+    );
+}
+
+#[test]
+fn only_the_changes_of_the_branch_count() {
+    let dir = topic("changes-diverged", &["docs/notes.md"]);
+    // The base goes on with code after the branch left it.
+    git(&dir, &["checkout", "--quiet", "base"]);
+    change(&dir, &["src/main.rs"]);
+    git(&dir, &["checkout", "--quiet", "topic"]);
+    assert_eq!(
+        changes(&dir, &["base"], false),
+        "xtask changes: 1 file(s) changed since base, documentation only: \
+         the heavy checks are skipped\n"
+    );
+}
+
+#[test]
+fn no_change_runs_every_check() {
+    let dir = topic("changes-none", &[]);
+    assert_eq!(
+        changes(&dir, &["base"], true),
+        "xtask changes: nothing changed since base: every check runs\n"
+    );
+}
+
+#[test]
+fn a_missing_base_runs_every_check() {
+    let dir = topic("changes-no-base", &["docs/notes.md"]);
+    // A push to main: the workflow passes an empty base.
+    for args in [&[][..], &[""][..]] {
+        assert_eq!(
+            changes(&dir, args, true),
+            "xtask changes: no base given: every check runs\n"
+        );
+    }
+}
+
+#[test]
+fn an_unknown_base_runs_every_check() {
+    let dir = topic("changes-unknown-base", &["docs/notes.md"]);
+    let stderr = changes(&dir, &["origin/gone"], true);
+    assert!(
+        stderr.starts_with(
+            "xtask changes: git diff --name-only --no-renames -z --end-of-options \
+             origin/gone...HEAD -- failed: "
+        ),
+        "{stderr}"
+    );
+    assert!(stderr.ends_with(": every check runs\n"), "{stderr}");
+    // A base that looks like an option stays a revision.
+    let stderr = changes(&dir, &["--output=written"], true);
+    assert!(stderr.ends_with(": every check runs\n"), "{stderr}");
+    assert!(!dir.join("written...HEAD").exists());
 }
