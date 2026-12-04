@@ -187,7 +187,7 @@ zstd -q -d -c --long=31 "$work/file.zst" | grep -F -c 'pattern'
 
 The two searches answer different questions: `grep -F` matches the raw line bytes, including
 keys and text that is still escaped, while the KQL query matches decoded values. `bench run`
-compares only the time of the two; the counts may differ. How `bench run` calls each tool, and
+records the time and the count of both; the counts may differ, so only the times compare. How `bench run` calls each tool, and
 how it tells byte-identical from JSON-equal files: [measuring](measuring.md).
 
 Appending means another `clp-s c` call into the same archive directory, which adds a second

@@ -10,9 +10,9 @@
 
 ## Tools
 
-| tool    | version |  bit-exact | threads |   files |               train |         pack |    unpack |                        search |
-| :------ | ------: | ---------: | ------: | ------: | ------------------: | -----------: | --------: | ----------------------------: |
-| zstd -D |      v1 | json-equal |       1 | measure | `zstd --train \| x` | `zstd "$IN"` | `zstd -d` | `zstd -dc "$IN" \| grep -c x` |
+| tool    | version | bit-exact | threads |   files |               train |         pack |    unpack |                        search |
+| :------ | ------: | --------: | ------: | ------: | ------------------: | -----------: | --------: | ----------------------------: |
+| zstd -D |      v1 |        no |       1 | measure | `zstd --train \| x` | `zstd "$IN"` | `zstd -d` | `zstd -dc "$IN" \| grep -c x` |
 
 ## Split
 
@@ -20,7 +20,7 @@ Seed `agentar-split-1`, 20 % measured: train files 2 (30 bytes), measure files 1
 
 ## Runs
 
-| tool    |     mode |   files | original bytes | dictionary bytes | total bytes | ratio | train s | pack s | unpack s | pack peak MiB | unpack peak MiB | search s |                               identical | JSON-equal |
-| :------ | -------: | ------: | -------------: | ---------------: | ----------: | ----: | ------: | -----: | -------: | ------------: | --------------: | -------: | --------------------------------------: | ---------: |
-| zstd -D |      tar | measure |           3000 |              100 |        1000 |  3.00 |   0.500 |  1.250 |    0.062 |           1.5 |             1.0 |    0.250 |                                     1/2 |          1 |
-| zstd -D | per-file |     all |           3000 |                  |             |       |         |        |          |               |                 |          | failed: pack: ended with exit status: 1 |            |
+| tool    |     mode |   files | original bytes | dictionary bytes | total bytes | ratio | train s | pack s | unpack s | pack peak MiB | unpack peak MiB | search s | matches |                               identical | JSON-equal |                                failed |
+| :------ | -------: | ------: | -------------: | ---------------: | ----------: | ----: | ------: | -----: | -------: | ------------: | --------------: | -------: | ------: | --------------------------------------: | ---------: | ------------------------------------: |
+| zstd -D |      tar | measure |           3000 |              100 |        1000 |  2.50 |   0.500 |  1.250 |    0.062 |           1.5 |             1.0 |    0.250 |       7 |                                     1/3 |          1 | 1 (unpack: ended with exit status: 2) |
+| zstd -D | per-file |     all |           3000 |                  |             |       |         |        |          |               |                 |          |         | failed: pack: ended with exit status: 1 |            |                                       |

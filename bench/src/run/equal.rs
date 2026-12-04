@@ -6,8 +6,9 @@
 //! both lines parse as JSON and give the same value. Values compare as `serde_json` reads them:
 //! object keys in any order (a key given twice keeps its last value), strings after decoding
 //! escapes, integers exactly up to 64 bits, other numbers as 64-bit floats (`1.50` equals
-//! `1.5`, `1e5` equals `100000.0`, `-1` does not equal `18446744073709551615`). Line endings and
-//! a missing final newline do not count.
+//! `1.5`, `1e5` equals `100000.0`, `-1` does not equal `18446744073709551615`). A carriage
+//! return before the newline and a missing final newline do not count where both lines parse
+//! as JSON; lines that do not must be byte-identical, including those.
 
 use std::io::{self, BufRead};
 
@@ -91,6 +92,8 @@ mod tests {
             ("{\"i\":1}\n{\"i\":2}\n", "{\"i\":1}\n"),
             ("{\"a\":1}\n", "{\"a\":\"1\"}\n"),
             ("not json\n", "not  json\n"),
+            ("not json\r\n", "not json\n"),
+            ("not json", "not json\n"),
             ("{\"a\":1}\n", "{\"a\":1}\nx"),
             ("{\"a\":1}\n", ""),
         ];

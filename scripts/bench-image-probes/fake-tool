@@ -2,7 +2,7 @@
 # Stand-in for the tools of the benchmark image, so scripts/ci.sh can check bench/selftest.sh and
 # scripts/bench-image.sh without Docker. It is linked under the name of each tool it replaces
 # (zstd, xz, zli, clp-s, dpkg-query, time, docker) and packs by copying bytes; without -o, zstd
-# writes to standard output. `clp-s s` finds nothing.
+# writes to standard output. `clp-s s --count` counts the lines that hold the pattern of its query.
 #   FAKE_CHANGE=<tool>  <tool> adds a byte to what it unpacks; GNU time reports no peak memory
 #   FAKE_FAIL=<tool>    <tool> fails when it unpacks
 #   FAKE_LOG=<file>     docker appends its arguments to <file>, reads a build context on
@@ -98,7 +98,14 @@ case "${tool}:${operands[0]}" in
     mkdir -p "${operands[2]}"
     emit "$archive" >"${operands[2]}/archive_0_1.jsonl"
     ;;
-  clp-s:s) ;;
+  clp-s:s)
+    # Like `clp-s s --count <archive> '*: "*<pattern>*"'`: the lines with <pattern> as JSON,
+    # nothing when there is none.
+    pattern="${operands[2]#\*: \"\*}"
+    pattern="${pattern%\*\"}"
+    count="$(grep -c -F -e "$pattern" "${operands[1]}" || true)"
+    if [ "$count" -gt 0 ]; then printf '{"archive_id":"archive","count":%s}\n' "$count"; fi
+    ;;
   *)
     echo "${tool}: unexpected arguments" >&2
     exit 2

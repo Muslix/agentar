@@ -78,44 +78,42 @@ pub struct ToolInfo {
 }
 
 /// Whether a tool gave every file back: byte for byte, only as the same JSON records, or not.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+/// Ordered from best to worst.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum BitExact {
     /// Every file byte-identical in every measured run.
     Yes,
     /// Every file byte-identical or JSON-equal, at least one only JSON-equal.
     JsonEqual,
-    /// At least one file neither.
+    /// At least one file neither, or not back at all: its pack or unpack failed.
     No,
 }
 
 impl BitExact {
-    /// The verdict over the measured runs of one tool; `None` when no run was measured.
+    /// The worst verdict over the runs of one tool. A run that failed in pack or unpack lost
+    /// its files; a run that failed before (version, training, tar) or in the search tells
+    /// nothing. `None` when no run tells anything.
     pub fn of(runs: &[Run]) -> Option<Self> {
-        let measured: Vec<(usize, &Measured)> = runs
-            .iter()
+        runs.iter()
             .filter_map(|run| match &run.outcome {
-                Outcome::Measured(measured) => Some((run.file_count, measured)),
-                Outcome::Failed { .. } => None,
+                Outcome::Measured(measured) => Some(Self::of_run(run.file_count, measured)),
+                Outcome::Failed { lost, .. } => lost.then_some(Self::No),
             })
-            .collect();
-        let all = |back: fn(&Measured) -> usize| {
-            measured
-                .iter()
-                .all(|&(count, measured)| back(measured) == count)
-        };
-        if measured.is_empty() {
-            None
-        } else if all(|measured| measured.files_identical) {
-            Some(Self::Yes)
-        } else if all(|measured| {
-            measured
-                .files_identical
-                .saturating_add(measured.files_json_equal)
-        }) {
-            Some(Self::JsonEqual)
+            .max()
+    }
+
+    /// The verdict of one measured run of `count` files.
+    fn of_run(count: usize, measured: &Measured) -> Self {
+        let back = measured
+            .files_identical
+            .saturating_add(measured.files_json_equal);
+        if measured.files_identical == count {
+            Self::Yes
+        } else if back == count {
+            Self::JsonEqual
         } else {
-            Some(Self::No)
+            Self::No
         }
     }
 
@@ -147,11 +145,17 @@ pub struct Run {
 #[serde(untagged)]
 pub enum Outcome {
     Measured(Measured),
-    Failed { error: String },
+    Failed {
+        error: String,
+        /// Packing or unpacking failed, so the files did not come back (see [`BitExact`]).
+        #[serde(skip)]
+        lost: bool,
+    },
 }
 
 /// The numbers of a run. Times are wall-clock seconds, memory is the peak resident set in KiB
-/// as GNU time reports it; per file, times are summed and the peak is the largest.
+/// as GNU time reports it; per file, times and match counts are summed and the peak is the
+/// largest. Sizes, times and searches cover the files that did not fail.
 #[derive(Debug, Default, PartialEq, Serialize)]
 pub struct Measured {
     pub packed_bytes: u64,
@@ -167,10 +171,18 @@ pub struct Measured {
     /// The search on the packed output, `None` for a tool without one.
     pub search_seconds: Option<f64>,
     pub search_peak_kib: Option<u64>,
+    /// The number of matches the search wrote to `$OUT`.
+    pub search_count: Option<u64>,
     /// Files whose SHA-256 after unpacking is the one of the original.
     pub files_identical: usize,
     /// Files that came back different but with the same JSON records (see `equal`).
     pub files_json_equal: usize,
+    /// Files whose pack or unpack failed (file by file only): they did not come back.
+    pub files_failed: usize,
+    /// The original bytes of the failed files, left out of every size.
+    pub failed_bytes: u64,
+    /// Why the first of them failed.
+    pub failure: Option<String>,
 }
 
 /// Pretty-printed `values.json`, with a final newline.
@@ -293,8 +305,10 @@ fn runs(runs: &[Run]) -> String {
         "pack peak MiB",
         "unpack peak MiB",
         "search s",
+        "matches",
         "identical",
         "JSON-equal",
+        "failed",
     ]);
     table::markdown(&header, &rows)
 }
@@ -310,23 +324,38 @@ fn run_row(run: &Run) -> Vec<String> {
         Outcome::Measured(measured) => row.extend([
             measured.dictionary_bytes.to_string(),
             measured.total_bytes.to_string(),
-            ratio(run.original_bytes, measured.total_bytes),
+            ratio(
+                run.original_bytes.saturating_sub(measured.failed_bytes),
+                measured.total_bytes,
+            ),
             measured.train_seconds.map_or_else(String::new, seconds),
             seconds(measured.pack_seconds),
             seconds(measured.unpack_seconds),
             tenths(measured.pack_peak_kib, 1024),
             tenths(measured.unpack_peak_kib, 1024),
             measured.search_seconds.map_or_else(String::new, seconds),
+            measured
+                .search_count
+                .map_or_else(String::new, |count| count.to_string()),
             format!("{}/{}", measured.files_identical, run.file_count),
             measured.files_json_equal.to_string(),
+            failed(measured),
         ]),
-        Outcome::Failed { error } => {
-            row.extend(std::iter::repeat_n(String::new(), 9));
+        Outcome::Failed { error, .. } => {
+            row.extend(std::iter::repeat_n(String::new(), 10));
             row.push(format!("failed: {}", table::cell(error)));
-            row.push(String::new());
+            row.extend([String::new(), String::new()]);
         }
     }
     row
+}
+
+/// The failed files and why the first failed.
+fn failed(measured: &Measured) -> String {
+    match &measured.failure {
+        Some(failure) => format!("{} ({})", measured.files_failed, table::cell(failure)),
+        None => measured.files_failed.to_string(),
+    }
 }
 
 fn seconds(value: f64) -> String {
@@ -406,8 +435,12 @@ mod tests {
             unpack_peak_kib: 1024,
             search_seconds: Some(0.25),
             search_peak_kib: Some(512),
+            search_count: Some(7),
             files_identical: 1,
             files_json_equal: 1,
+            files_failed: 1,
+            failed_bytes: 500,
+            failure: Some("unpack: ended with exit status: 2".to_owned()),
         }
     }
 
@@ -426,7 +459,7 @@ mod tests {
             tools: vec![ToolInfo {
                 name: "zstd -D".to_owned(),
                 version: Some("v1".to_owned()),
-                bit_exact: Some(BitExact::JsonEqual),
+                bit_exact: Some(BitExact::No),
                 threads: 1,
                 files: Files::Measure,
                 modes: Mode::both(),
@@ -440,7 +473,7 @@ mod tests {
                     tool: "zstd -D".to_owned(),
                     mode: Mode::Tar,
                     files: Files::Measure,
-                    file_count: 2,
+                    file_count: 3,
                     original_bytes: 3000,
                     threads: 1,
                     outcome: Outcome::Measured(measured()),
@@ -454,6 +487,7 @@ mod tests {
                     threads: 1,
                     outcome: Outcome::Failed {
                         error: "pack: ended with exit status: 1".to_owned(),
+                        lost: true,
                     },
                 },
             ],
@@ -490,6 +524,10 @@ mod tests {
         values.tools[0].search = None;
         values.runs[0].outcome = Outcome::Measured(Measured {
             search_seconds: None,
+            search_count: None,
+            files_failed: 0,
+            failed_bytes: 0,
+            failure: None,
             ..measured()
         });
         let table = markdown(&values);
@@ -501,46 +539,58 @@ mod tests {
         );
         assert!(table.contains("| `zstd -d` |        |\n"), "{table}");
         assert!(
-            table.contains("|          |                                     1/2 |          1 |\n"),
+            table.contains("|          |         |                                     1/3 |          1 |      0 |\n"),
             "{table}"
         );
         assert!(
-            table.ends_with("| failed: pack: ended with exit status: 1 |            |\n"),
+            table.ends_with("| failed: pack: ended with exit status: 1 |            |        |\n"),
             "{table}"
         );
     }
 
     #[test]
     fn the_verdict_of_a_tool() {
-        let run = |identical: Option<usize>, json_equal: usize| Run {
+        let back = |identical: usize, json_equal: usize, failed: usize| {
+            Outcome::Measured(Measured {
+                files_identical: identical,
+                files_json_equal: json_equal,
+                files_failed: failed,
+                ..Measured::default()
+            })
+        };
+        let failed = |lost: bool| Outcome::Failed {
+            error: "e".to_owned(),
+            lost,
+        };
+        let run = |outcome: Outcome| Run {
             tool: "t".to_owned(),
             mode: Mode::Tar,
             files: Files::All,
             file_count: 2,
             original_bytes: 10,
             threads: 1,
-            outcome: identical.map_or_else(
-                || Outcome::Failed {
-                    error: "pack".to_owned(),
-                },
-                |files_identical| {
-                    Outcome::Measured(Measured {
-                        files_identical,
-                        files_json_equal: json_equal,
-                        ..Measured::default()
-                    })
-                },
-            ),
+            outcome,
         };
         let cases = [
             (vec![], None),
-            (vec![run(None, 0)], None),
-            (vec![run(Some(2), 0), run(None, 0)], Some(BitExact::Yes)),
+            (vec![run(failed(false))], None),
             (
-                vec![run(Some(2), 0), run(Some(1), 1)],
+                vec![run(back(2, 0, 0)), run(failed(false))],
+                Some(BitExact::Yes),
+            ),
+            (
+                vec![run(back(2, 0, 0)), run(back(1, 1, 0))],
                 Some(BitExact::JsonEqual),
             ),
-            (vec![run(Some(0), 2), run(Some(1), 0)], Some(BitExact::No)),
+            (
+                vec![run(back(0, 2, 0)), run(back(1, 0, 0))],
+                Some(BitExact::No),
+            ),
+            (
+                vec![run(back(2, 0, 0)), run(failed(true))],
+                Some(BitExact::No),
+            ),
+            (vec![run(back(1, 0, 1))], Some(BitExact::No)),
         ];
         for (runs, verdict) in cases {
             assert_eq!(BitExact::of(&runs), verdict, "{runs:?}");
@@ -560,7 +610,6 @@ mod tests {
         assert_eq!(parsed["runs"][0]["total_bytes"], 1000);
         assert_eq!(parsed["runs"][0]["train_peak_kib"], 2048);
         assert_eq!(parsed["runs"][0]["files_json_equal"], 1);
-        assert_eq!(parsed["tools"][0]["bit_exact"], "json-equal");
         assert_eq!(
             parsed["tools"][0]["modes"],
             serde_json::json!(["tar", "per-file"])
@@ -571,6 +620,17 @@ mod tests {
             "pack: ended with exit status: 1"
         );
         assert!(parsed["runs"][1].get("total_bytes").is_none());
+    }
+
+    #[test]
+    fn json_has_the_counts_and_the_verdict() {
+        let text = json(&values()).expect("serializable");
+        let parsed: serde_json::Value = serde_json::from_str(&text).expect("JSON");
+        assert_eq!(parsed["runs"][0]["files_failed"], 1);
+        assert_eq!(parsed["runs"][0]["failed_bytes"], 500);
+        assert_eq!(parsed["runs"][0]["search_count"], 7);
+        assert_eq!(parsed["tools"][0]["bit_exact"], "no");
+        assert!(parsed["runs"][1].get("lost").is_none());
     }
 
     #[test]

@@ -20,7 +20,7 @@
     {
       "name": "zstd -D",
       "version": "v1",
-      "bit_exact": "json-equal",
+      "bit_exact": "no",
       "threads": 1,
       "files": "measure",
       "modes": [
@@ -38,7 +38,7 @@
       "tool": "zstd -D",
       "mode": "tar",
       "files": "measure",
-      "file_count": 2,
+      "file_count": 3,
       "original_bytes": 3000,
       "threads": 1,
       "packed_bytes": 900,
@@ -52,8 +52,12 @@
       "unpack_peak_kib": 1024,
       "search_seconds": 0.25,
       "search_peak_kib": 512,
+      "search_count": 7,
       "files_identical": 1,
-      "files_json_equal": 1
+      "files_json_equal": 1,
+      "files_failed": 1,
+      "failed_bytes": 500,
+      "failure": "unpack: ended with exit status: 2"
     },
     {
       "tool": "zstd -D",

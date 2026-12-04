@@ -7,7 +7,7 @@
       "files": "all",
       "pack": "zstd -q -19 --long=31 -T\"$THREADS\" \"$IN\" -o \"$OUT\"",
       "unpack": "zstd -q -d --long=31 \"$IN\" -o \"$OUT\"",
-      "search": "zstd -q -d -c --long=31 \"$IN\" | grep -F -c error || test $? -eq 1"
+      "search": "rm -f \"$OUT.failed\"; { zstd -q -d -c --long=31 \"$IN\" || : > \"$OUT.failed\"; } | { grep -F -c error; test $? -le 1; } > \"$OUT\" && test ! -e \"$OUT.failed\""
     },
     {
       "name": "xz -9e",
@@ -70,7 +70,7 @@
       ],
       "pack": "rm -rf \"$OUT.d\" && clp-s c --single-file-archive --compression-level 19 \"$OUT.d\" \"$IN\" && mv \"$OUT.d\"/* \"$OUT\" && rmdir \"$OUT.d\"",
       "unpack": "rm -rf \"$OUT.d\" && clp-s x --ordered \"$IN\" \"$OUT.d\" && mv \"$OUT.d\"/*.jsonl \"$OUT\" && rmdir \"$OUT.d\"",
-      "search": "clp-s s --count \"$IN\" '*: \"*error*\"'"
+      "search": "clp-s s --count \"$IN\" '*: \"*error*\"' > \"$OUT.json\" && awk -F'\"count\":' 'NF > 1 { n += $2 } END { print n + 0 }' \"$OUT.json\" > \"$OUT\""
     }
   ]
 }

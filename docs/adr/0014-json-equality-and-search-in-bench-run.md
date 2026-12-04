@@ -27,7 +27,17 @@ and use every core unless told otherwise.
   runs file by file only.
 - **Search per tool.** An entry may have a `search` command, run on the packed output after
   unpacking and measured like the other steps. The pattern is fixed in the commands: `error`,
-  as `grep -F` after `zstd -d` and as the KQL query `*: "*error*"` in clp-s.
+  as `grep -F` after `zstd -d` and as the KQL query `*: "*error*"` in clp-s. The command writes
+  the number of matches to `$OUT`, a file, and `bench run` keeps it as `search_count`: a
+  search whose output goes to `/dev/null` may stop early (GNU `grep -c` does), and the count
+  shows that the whole archive was read. Rejected: `set -o pipefail` for the zstd pipe (not in
+  every `sh`); the command marks a failed `zstd` in a file instead.
+- **A failed file is a result.** In per-file mode a file that fails to pack or unpack is
+  counted (`files_failed`, `failed_bytes`, the first `failure`) and the other files are still
+  measured; sizes, times and the ratio are those of the remaining files. Such a file, or a
+  failed pack or unpack in tar mode, makes the verdict `no`. Rejected: failing the whole run on
+  the first file (one odd line in a large set would hide every number of the tool, and the
+  verdict would come from the other mode only).
 - **OpenZL**: `serial` (generic) and `lz` trained on the training split with one thread and
   at most 300 seconds (`--max-time-secs`); its trained compressor is not needed to unpack, so
   the dictionary size is 0. The `zstd` profile is left out: its dictionary training ignores
@@ -43,3 +53,5 @@ and use every core unless told otherwise.
 - The time limit makes the `lz` result depend on the speed of the machine; the limit is in
   the command, so `values.json` shows it.
 - Comparing JSON reads a differing file twice more; for bit-exact tools nothing changes.
+- A run with failed files compares fewer bytes than the others; the report must show
+  `files_failed` next to its ratio.
