@@ -6,7 +6,7 @@ use super::streams::Counts;
 
 /// Label of the row that sums up all sources in the table.
 const TOTAL: &str = "**total**";
-const HEADER: [&str; 14] = [
+const HEADER: [&str; 18] = [
     "source",
     "files",
     "bit-exact files",
@@ -17,6 +17,10 @@ const HEADER: [&str; 14] = [
     "skeleton bytes",
     "value bytes",
     "fallback bytes",
+    "timestamps",
+    "uuids",
+    "code bytes",
+    "code saved bytes",
     "long strings",
     "stored strings",
     "store bytes",
@@ -69,6 +73,10 @@ fn row(label: String, counts: &Counts) -> Vec<String> {
         counts.skeleton_bytes,
         counts.value_bytes,
         counts.fallback_bytes,
+        counts.timestamps,
+        counts.uuids,
+        counts.code_bytes,
+        counts.code_saved_bytes,
         counts.long_strings,
         counts.stored_strings,
         counts.store_bytes,

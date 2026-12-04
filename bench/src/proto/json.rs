@@ -40,9 +40,9 @@ pub fn split(line: &[u8]) -> Option<Split<'_>> {
 
 /// Fills the holes of a skeleton made by [`split`]: `value(path)` gives the next value of a
 /// path. `None` when a value is missing or the skeleton is not one that [`split`] makes.
-pub fn fill<'v>(
+pub fn fill<V: AsRef<[u8]>>(
     skeleton: &[u8],
-    mut value: impl FnMut(&[u8]) -> Option<&'v [u8]>,
+    mut value: impl FnMut(&[u8]) -> Option<V>,
 ) -> Option<Vec<u8>> {
     let mut out = Vec::with_capacity(skeleton.len());
     let mut path = Vec::new();
@@ -52,7 +52,7 @@ pub fn fill<'v>(
     while let Some((&byte, tail)) = rest.split_first() {
         rest = tail;
         match byte {
-            HOLE => out.extend_from_slice(value(&path)?),
+            HOLE => out.extend_from_slice(value(&path)?.as_ref()),
             b'"' => {
                 // Outside of values, the only strings are keys.
                 let len = string_len(rest)?;

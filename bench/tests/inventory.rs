@@ -2,7 +2,7 @@
 //!
 //! `bench/fixtures/` holds three sources: `agent-a` (two transcript files, one of them in a
 //! subdirectory and without a newline after its last line), `agent-b` (one trace file) and
-//! `agent-c` (one file of edge cases for the field-stream prototype, see `proto.rs`).
+//! `agent-c` (two files of edge cases for the field-stream prototype, see `proto.rs`).
 //! Directories that git cannot hold (empty ones, symbolic links) are made per test. The exact
 //! output on these fixtures is compared with golden files in `golden.rs`.
 // Cargo builds this file for tests only; the attribute tells clippy, so helpers may unwrap,
