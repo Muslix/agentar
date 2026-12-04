@@ -45,12 +45,20 @@ content, so it can run on private logs and be posted.
 The built-in list is [`bench/tools.json`](../bench/tools.json); `--tools <FILE>` reads another
 file with the same layout. The commands are those of [competitors](competitors.md); the last
 three entries are the field-stream prototype of this repository (`bench proto`, see
-[Prototype](#prototype)).
+[Prototype](#prototype)). brotli, bsc, PPMd and zpaq are strong text compressors that know
+nothing about JSON: reference points for the size
+([ADR 0023](adr/0023-stronger-text-compressors-in-the-bar.md)). zpaq unpacks as slowly as it
+packs and is the slowest entry, so a run of the built-in list on the whole set takes long;
+measure the subset, or the whole set with a shorter list.
 
 | Tool | Files | What it is |
 | --- | --- | --- |
 | `zstd -19 --long=31` | all | the bar to beat; also searched (`zstd -d` piped into `grep`) |
 | `xz -9e` | all | the strongest common byte compressor |
+| `brotli -q 11 --large_window=30` | all | LZ77 with context-modelled literals, window of 1 GiB |
+| `bsc -b1024 -e2` | all | block sorting (BWT), blocks up to 1 GiB, adaptive coder |
+| `7z -m0=PPMd -mx=9` | all | PPM of order 32 with 192 MB of model memory (7-Zip) |
+| `zpaq -m5` | all | context mixing, zpaq's strongest built-in method |
 | `zstd -19 --long=31 (measure split)` | measure | the same as the first, on the files the dictionaries are measured on |
 | `zstd -19 --long=31 -D 110 KiB` | measure | with a dictionary of 110 KiB (the zstd default) |
 | `zstd -19 --long=31 -D 1 MiB` | measure | with a dictionary of 1 MiB |
@@ -68,8 +76,11 @@ OpenZL's `zstd` profile is not in the list: its dictionary training ignores the 
 did not finish within minutes on a few MB of invented samples with one thread; zstd
 dictionaries are measured with zstd itself. clp-s compresses each file into a fresh archive
 directory and moves the single archive file to `$OUT`; unpacking writes one file per archive,
-which is moved to `$OUT`. `zli` and clp-s take no thread option for packing; their `threads`
-of 1 says only that they were not told to use more.
+which is moved to `$OUT`. 7-Zip and zpaq write archives with the file in them: the 7-Zip entry
+reads the one file back to standard output; zpaq wants archive names ending in `.zpaq`, so the
+entry renames the archive and, to unpack, links it under such a name and moves the one file it
+extracts to `$OUT`. `zli`, clp-s and brotli take no thread option; their `threads` of 1 says only
+that they were not told to use more. bsc is built without OpenMP, so it runs in one thread.
 
 Each entry has these fields; the commands run with `sh -c` and find their paths in
 environment variables:

@@ -1,4 +1,4 @@
-# Competitors: OpenZL, clp-s, zstd dictionaries, Parquet/DuckDB
+# Competitors: OpenZL, clp-s, zstd dictionaries, text compressors, Parquet/DuckDB
 
 What the strongest alternatives can do with JSONL agent logs, and the exact commands the
 benchmark (`bench run`, LP-11 and LP-12) uses to measure them. This page contains no
@@ -28,6 +28,11 @@ was checked by hand on invented one-line JSONL files, see [Round-trip check](#ro
 - **zstd with a trained dictionary is bit-exact and appendable** (concatenated frames
   decompress to the concatenated input), but cannot search. Dictionaries help mostly for
   small inputs, so they matter for a block-based archive, not for whole large files.
+- **brotli, bsc, PPMd, zpaq and paq8px are the upper bound of what general text models do**
+  (a large LZ window, block sorting, PPM, context mixing). They are bit-exact byte
+  compressors without search; zpaq can append to an archive. They are reference points for
+  the size, not competitors for an archive of agent logs, see
+  [Stronger text compressors](#stronger-text-compressors).
 - **Parquet/DuckDB is neither bit-exact nor appendable**; it is listed only to explain why
   it is not a competitor for archives.
 
@@ -38,6 +43,11 @@ was checked by hand on invented one-line JSONL files, see [Round-trip check](#ro
 | zstd | BSD-3-Clause or GPL-2.0 (dual) | v1.6.0 (2026-11-23), to be pinned in the benchmark image (LP-8); commands also checked with 1.5.7 | yes (byte compressor) | yes: concatenated frames | no | [zstd](#zstd-with-a-trained-dictionary) | [1], [2] (2026-12-03) |
 | OpenZL (`zli`) | BSD-3-Clause | v0.3.0 (2026-09-29), commit `32246b48` | yes (byte compressor) | no: concatenated frames fail | no | [OpenZL](#openzl) | [3], [4], [5], [6] (2026-12-03) |
 | clp-s (CLP for JSON logs) | Apache-2.0 | v0.14.1 (2026-10-27) | **no** (see findings) | yes: each call adds a new archive to the archive directory | **yes**: KQL queries, `--count`, `--min`/`--max`, time ranges | [clp-s](#clp-s) | [7], [8] (2026-12-03) |
+| brotli | MIT | 1.1.0 (Debian 1.1.0-2+deb13u1) | yes (byte compressor) | no | no | [text compressors](#stronger-text-compressors) | [11] (2026-12-04) |
+| bsc (libbsc) | Apache-2.0 | 3.4.1 (2026-11-19), commit `6542faaf` | yes (byte compressor) | no | no | [text compressors](#stronger-text-compressors) | [12] (2026-12-04) |
+| 7-Zip with PPMd | LGPL-2.1-or-later | 25.01 (Debian 25.01+dfsg-1~deb13u2) | yes (byte compressor) | as new files in a `.7z` archive | no | [text compressors](#stronger-text-compressors) | [13] (2026-12-04) |
+| zpaq | public domain, MIT (libzpaq) | 7.15 (Debian 7.15+repack-1) | yes (byte compressor) | yes: journaling, each `add` appends a version | no | [text compressors](#stronger-text-compressors) | [14] (2026-12-04) |
+| paq8px | GPL-2.0-or-later (measuring only) | v217 (2026-09-28), commit `c84f576f` | yes (byte compressor) | no | no | [text compressors](#stronger-text-compressors) | [15] (2026-12-04) |
 | Parquet via DuckDB | Apache-2.0 (format), MIT (DuckDB) | Parquet format 2.14.0, DuckDB v2.0.1 | no: values are re-serialized | no: files are immutable | yes, by column (SQL), on the converted data | [Parquet/DuckDB](#parquet-and-duckdb) | [9], [10] (2026-12-03) |
 
 ## zstd with a trained dictionary
@@ -195,6 +205,53 @@ archive; `clp-s s` then searches both, and `clp-s x` writes one output file per 
 For several input files `clp-s x` writes all records into one file per archive, so bench
 compresses each input file into its own archive directory to compare file by file.
 
+## Stronger text compressors
+
+Retrieved 2026-12-04 ([ADR 0023](adr/0023-stronger-text-compressors-in-the-bar.md)). These
+tools know nothing about JSON; they show how far a strong model of the bytes alone gets, which
+is the bar for the prototypes that model text (context mixing, a language model). All of them
+return every file byte for byte (self-test in [tools](tools.md#self-test)) and none can search
+without unpacking everything; zpaq and paq8px unpack as slowly as they pack, so a search there
+costs a full decode.
+
+- **brotli** is LZ77 with context modelling of the literals and a built-in dictionary of web
+  text. `--large_window=30` raises the largest window from 16 MiB (`-w 24`) to 1 GiB, which
+  the decoder of the same tool accepts; the stream is then no longer standard RFC 7932. [11]
+- **bsc** sorts blocks (Burrows-Wheeler transform) and codes them with QLFC; `-b1024` makes
+  blocks of up to 1 GiB, so a set below that size is one block, and `-e2` is the adaptive coder,
+  which the tool calls its best compression. [12]
+- **PPMd** (7-Zip, `-m0=PPMd -mx=9`) predicts each byte from the longest context seen before,
+  up to order 32, with 192 MB of model memory. [13]
+- **zpaq** `-m5` is context mixing with its strongest built-in model; an archive is a journal,
+  so new data is appended as a new version without repacking. [14]
+- **paq8px** is the strongest open context-mixing compressor in this list, with models for text,
+  JSON-like structure and many binary formats, and very slow. It is in the image but not in the
+  built-in list; it is measured on a small fixed sample only. GPL: run, never linked or copied. [15]
+
+Commands as in [`bench/tools.json`](../bench/tools.json) (`$IN` the input, `$OUT` the output,
+one thread):
+
+```sh
+brotli -c -q 11 --large_window=30 "$IN" > "$OUT"
+brotli -d -c "$IN" > "$OUT"
+
+bsc e "$IN" "$OUT" -b1024 -e2
+bsc d "$IN" "$OUT"
+
+# 7-Zip writes a .7z archive with the file in it and reads the one file back to stdout.
+7z a -t7z -m0=PPMd -mx=9 -mmt=1 -bso0 -bsp0 "$OUT.7z" "$IN" && mv "$OUT.7z" "$OUT"
+7z e -so -bsp0 "$IN" > "$OUT"
+
+# zpaq wants archive names ending in .zpaq and stores the path it was given.
+zpaq a "$OUT.zpaq" "$IN" -m5 -t1 && mv "$OUT.zpaq" "$OUT"
+ln "$IN" "$OUT.zpaq" && zpaq x "$OUT.zpaq" -to "$OUT.d" -t1 &&
+  find "$OUT.d" -type f -exec mv {} "$OUT" \;
+
+# Not in the built-in list (a sample only):
+paq8px -8 "$IN" "$OUT"
+paq8px -d "$IN" "$OUT"
+```
+
 ## Parquet and DuckDB
 
 One line each, for completeness:
@@ -257,7 +314,7 @@ by default).
 
 ## Sources
 
-All retrieved 2026-12-03.
+Sources 1 to 10 retrieved 2026-12-03, 11 to 15 on 2026-12-04.
 
 1. zstd releases and license: <https://github.com/facebook/zstd/releases/tag/v1.6.0>,
    <https://github.com/facebook/zstd/blob/v1.6.0/LICENSE>
@@ -281,3 +338,12 @@ All retrieved 2026-12-03.
    `clp-s c|x|s --help`: <https://github.com/y-scope/clp/releases/tag/v0.14.1>
 9. Parquet format: <https://github.com/apache/parquet-format/releases/tag/apache-parquet-format-2.14.0>
 10. DuckDB CLI v2.0.1: <https://github.com/duckdb/duckdb/releases/tag/v2.0.1>
+11. brotli 1.1.0 (`--large_window`, license):
+    <https://github.com/google/brotli/releases/tag/v1.1.0> and `brotli --help`
+12. libbsc 3.4.1 (options, license): <https://github.com/IlyaGrebnov/libbsc/releases/tag/v3.4.1>
+    and the usage of `bsc`
+13. 7-Zip 25.01 (PPMd parameters of `-mx`, license): <https://www.7-zip.org/> and
+    <https://snapshot.debian.org/package/7zip/25.01%2Bdfsg-1~deb13u2/>
+14. zpaq 7.15 (methods, journaling, license): <https://mattmahoney.net/dc/zpaq.html>
+15. paq8px v217 (levels, license): <https://github.com/hxim/paq8px/releases/tag/v217> and
+    `paq8px -help`
