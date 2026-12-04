@@ -26,7 +26,7 @@ const SYSTEM_PATH: &str = "/usr/bin:/bin";
 /// The tools of the benchmark image that the built-in list calls, as stand-ins.
 const TOOLS: &[&str] = &["zstd", "xz", "zli", "clp-s", "dpkg-query"];
 /// The runs of the built-in list: two per tool, one for clp-s, which runs file by file only.
-const BUILT_IN_RUNS: usize = 17;
+const BUILT_IN_RUNS: usize = 15;
 
 /// A scratch repository root, removed when the test ends.
 struct Root(PathBuf);
@@ -293,10 +293,7 @@ fn check_fixture_tools(values: &Value) {
         .map(|tool| &tool["version"])
         .collect();
     let (zstd, xz, zli) = ("zstd fake v0.0.0", "xz fake v0.0.0", "zli fake v0.0.0");
-    assert_eq!(
-        versions,
-        [zstd, xz, zstd, zstd, zstd, zli, zli, zli, "0.0-fake"]
-    );
+    assert_eq!(versions, [zstd, xz, zstd, zstd, zstd, zli, zli, "0.0-fake"]);
     for info in values["tools"].as_array().unwrap() {
         assert_eq!(info["bit_exact"], "yes", "{info}");
     }

@@ -48,7 +48,9 @@ unpack=0
 while [ "$#" -gt 0 ]; do
   case "$1" in
     -o | -O) outputs+=("$2") && shift 2 ;;
-    -D | -l | -v | --profile | --compressor | --compression-level) shift 2 ;;
+    -D | -l | -v | --profile | --compressor | --compression-level | --threads | --max-time-secs)
+      shift 2
+      ;;
     -d) unpack=1 && shift ;;
     x | decompress) unpack=1 && operands+=("$1") && shift ;;
     -*) shift ;;

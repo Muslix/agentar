@@ -56,18 +56,9 @@
       "version": "zli --version",
       "threads": 1,
       "files": "measure",
-      "train": "zli train -v 1 -f --profile lz \"$SAMPLES\" -o \"$DICT.zli\" && : > \"$DICT\"",
+      "train": "zli train -v 1 -f --threads \"$THREADS\" --max-time-secs 300 --profile lz \"$SAMPLES\" -o \"$DICT.zli\" && : > \"$DICT\"",
       "pack": "zli compress -v 1 -f --compressor \"$DICT.zli\" \"$IN\" -o \"$OUT\"",
       "unpack": "zli decompress -v 1 -f \"$IN\" -o \"$OUT\""
-    },
-    {
-      "name": "zli --profile zstd (trained) -D",
-      "version": "zli --version",
-      "threads": 1,
-      "files": "measure",
-      "train": "zli train -v 1 -f --profile zstd \"$SAMPLES\" -o \"$DICT.zli\" -O \"$DICT\"",
-      "pack": "zli compress -v 1 -f --compressor \"$DICT.zli\" -D \"$DICT\" \"$IN\" -o \"$OUT\"",
-      "unpack": "zli decompress -v 1 -f -D \"$DICT\" \"$IN\" -o \"$OUT\""
     },
     {
       "name": "clp-s --compression-level 19",

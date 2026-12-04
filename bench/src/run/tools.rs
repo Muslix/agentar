@@ -170,7 +170,6 @@ mod tests {
                 "zstd -19 --long=31 -D 1 MiB",
                 "zli --profile serial -l 9",
                 "zli --profile lz (trained)",
-                "zli --profile zstd (trained) -D",
                 "clp-s --compression-level 19",
             ]
         );
