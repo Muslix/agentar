@@ -1,0 +1,90 @@
+# syntax=docker/dockerfile:1
+# Benchmark image: every external tool the benchmark measures, at a fixed version, built only
+# from pinned sources (ADR 0010, versions and sources in docs/tools.md). Build it with `scripts/bench-image.sh`; `--selftest` also runs
+# bench/selftest.sh in it. The build needs no context: the repository is mounted at run time.
+#
+# Pinned: the base image by digest, Debian packages through snapshot.debian.org at the date of
+# that image, zstd and clp-s by release file and SHA-256, OpenZL by commit (its submodules are
+# pinned by that commit). A new version means changing the ARG here and docs/tools.md together.
+
+# Debian 13 (trixie), slim, as published on 2026-11-23.
+ARG DEBIAN=debian:trixie-20261123-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
+# The Debian snapshot the base image was built from (see its /etc/apt/sources.list.d).
+ARG SNAPSHOT=20261123T000000Z
+
+FROM ${DEBIAN} AS base
+ARG SNAPSHOT
+# Every apt-get reads the archive as it was on $SNAPSHOT, so a rebuild gets the same packages.
+RUN printf '%s\n' \
+      'Types: deb' \
+      "URIs: http://snapshot.debian.org/archive/debian/${SNAPSHOT}" \
+      'Suites: trixie trixie-updates' \
+      'Components: main' \
+      'Signed-By: /usr/share/keyrings/debian-archive-keyring.pgp' \
+      '' \
+      'Types: deb' \
+      "URIs: http://snapshot.debian.org/archive/debian-security/${SNAPSHOT}" \
+      'Suites: trixie-security' \
+      'Components: main' \
+      'Signed-By: /usr/share/keyrings/debian-archive-keyring.pgp' \
+      >/etc/apt/sources.list.d/debian.sources \
+ && echo 'Acquire::Check-Valid-Until "false";' >/etc/apt/apt.conf.d/10snapshot
+
+# Compilers and download tools, only for the build stages below; their versions are fixed by
+# the snapshot.
+FROM base AS build
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends \
+      build-essential ca-certificates cmake curl git \
+ && rm -rf /var/lib/apt/lists/*
+WORKDIR /src
+
+# zstd from the release tarball; `zstd-release` includes the dictionary builder (`--train`).
+FROM build AS zstd
+ARG ZSTD_VERSION=1.6.0
+ARG ZSTD_SHA256=2ba599ae2a257976278e7e71e998433a387bfd18aa7b78678229fd5d84f5e9b8
+RUN curl -fsSL -o zstd.tar.gz \
+      "https://github.com/facebook/zstd/releases/download/v${ZSTD_VERSION}/zstd-${ZSTD_VERSION}.tar.gz" \
+ && printf '%s  %s\n' "${ZSTD_SHA256}" zstd.tar.gz >zstd.tar.gz.sha256 \
+ && sha256sum -c zstd.tar.gz.sha256 \
+ && tar -xzf zstd.tar.gz \
+ && make -C "zstd-${ZSTD_VERSION}/programs" -j"$(nproc)" zstd-release \
+ && install -D -m 0755 "zstd-${ZSTD_VERSION}/programs/zstd" /out/zstd
+
+# OpenZL's command line tool `zli`, built with `make zli` as its README says. The submodules
+# (zstd, lz4, xgboost) are fetched explicitly at the commits OpenZL pins, so the Makefile never
+# falls back to an unpinned download. One layer per step keeps a failed build resumable.
+FROM build AS openzl
+ARG OPENZL_COMMIT=32246b48faee46807f84183dac4db479089f5445
+WORKDIR /src/openzl
+RUN git init -q . \
+ && git fetch -q --depth 1 https://github.com/facebook/openzl.git "${OPENZL_COMMIT}" \
+ && git checkout -q FETCH_HEAD \
+ && git submodule update -q --init --recursive --depth 1 deps/zstd deps/lz4 deps/xgboost
+RUN make -j"$(nproc)" deps/xgboost/lib/libxgboost.a
+RUN make -j"$(nproc)" zli \
+ && install -D -m 0755 zli /out/zli
+
+# clp-s comes in the release package clp-core (glibc >= 2.28, needs only libc6 and libstdc++6).
+FROM build AS clp
+ARG CLP_VERSION=0.14.1
+ARG CLP_SHA256=b04653c8e4ccc6fcdbda37e1d8f626e2d0e9af2b8b54fa6dc00c629871a47a7f
+RUN curl -fsSL -o clp-core.deb \
+      "https://github.com/y-scope/clp/releases/download/v${CLP_VERSION}/clp-core_${CLP_VERSION}-1_amd64.deb" \
+ && printf '%s  %s\n' "${CLP_SHA256}" clp-core.deb >clp-core.deb.sha256 \
+ && sha256sum -c clp-core.deb.sha256 \
+ && install -D -m 0644 clp-core.deb /out/clp-core.deb
+
+# The image: the tools and nothing to build with. xz and GNU time come from Debian at fixed
+# versions; GNU time (`/usr/bin/time -f %M`) reports the peak memory of a command.
+FROM base AS bench
+ARG XZ_VERSION=5.8.1-1+deb13u2
+ARG TIME_VERSION=1.9-0.2
+COPY --from=clp /out/clp-core.deb /tmp/clp-core.deb
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends \
+      "xz-utils=${XZ_VERSION}" "time=${TIME_VERSION}" libstdc++6 /tmp/clp-core.deb \
+ && rm -rf /var/lib/apt/lists/* /tmp/clp-core.deb
+COPY --from=zstd /out/zstd /usr/local/bin/zstd
+COPY --from=openzl /out/zli /usr/local/bin/zli
+WORKDIR /work
