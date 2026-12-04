@@ -1,0 +1,331 @@
+//! `bench proto` on the invented fixtures and on files that git cannot hold, run through the
+//! built binary.
+//!
+//! `bench/fixtures/agent-c/edge-cases.jsonl` holds the lines that break other tools: Unicode
+//! and control escapes, `\/`, integers beyond 64 bits, exponents, `-0.0`, duplicate keys,
+//! whitespace around every token, values that are not objects, and three lines stored
+//! unchanged (an empty line, a plain log line and a line cut off in the middle).
+//! `bench/fixtures/agent-c/timestamps-and-uuids.jsonl` mixes the notations of UUIDs (lower and
+//! upper case, digits only) and RFC 3339 timestamps (`T`, `t` or a space, `Z`, `z` or an
+//! offset, from no fraction to nine digits, a step backwards) with values that look alike but
+//! must stay text: UUIDs in mixed case, with braces, without hyphens or as a URN; timestamps
+//! with ten digits of fraction, a leap second, 29 February of a common year, no zone or an
+//! escape. The exact output on the fixtures is compared with golden files in `golden.rs`. Long
+//! strings shared by files are written by the tests themselves.
+// Cargo builds this file for tests only; the attribute tells clippy, so helpers may unwrap,
+// expect, panic and index like the tests themselves (clippy.toml).
+#![cfg(test)]
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+const FIXTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/fixtures");
+
+fn proto(dir: &Path, json: bool) -> Output {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_bench"));
+    command.arg("proto").arg(dir);
+    if json {
+        command.arg("--json");
+    }
+    command.output().expect("the bench binary starts")
+}
+
+/// The JSON output of a successful run.
+fn json(dir: &Path) -> serde_json::Value {
+    let out = proto(dir, true);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert!(out.stderr.is_empty(), "{out:?}");
+    serde_json::from_slice(&out.stdout).expect("valid JSON")
+}
+
+/// A fresh directory for one test, removed again at the end.
+struct Scratch(PathBuf);
+
+impl Scratch {
+    fn new(test: &str) -> Self {
+        let name = format!("proto-{}-{test}", std::process::id());
+        let path = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
+        let _ = fs::remove_dir_all(&path);
+        fs::create_dir_all(&path).expect("scratch directory");
+        Self(path)
+    }
+
+    fn file(&self, relative: &str, bytes: &[u8]) {
+        let path = self.0.join(relative);
+        fs::create_dir_all(path.parent().expect("a parent")).expect("parent directory");
+        fs::write(&path, bytes).expect("scratch file");
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+#[test]
+fn every_fixture_comes_back_bit_for_bit() {
+    let report = json(Path::new(FIXTURES));
+    let total = &report["total"];
+    assert_eq!(total["files"], 5, "{report}");
+    assert_eq!(total["files_bit_exact"], 5, "{report}");
+    let fallback: Vec<(&str, u64)> = report["sources"]
+        .as_array()
+        .expect("a list")
+        .iter()
+        .map(|row| {
+            let name = row["source"].as_str().expect("a name");
+            (name, row["fallback_lines"].as_u64().expect("a count"))
+        })
+        .collect();
+    // agent-b: the line cut off at the end of its trace.
+    assert_eq!(fallback, [("agent-a", 0), ("agent-b", 1), ("agent-c", 3)]);
+}
+
+#[test]
+fn uuids_and_timestamps_are_coded_only_when_they_come_back_as_written() {
+    let report = json(Path::new(FIXTURES));
+    let coded: Vec<(&str, u64, u64)> = report["sources"]
+        .as_array()
+        .expect("a list")
+        .iter()
+        .map(|row| {
+            let count = |key: &str| row[key].as_u64().expect("a count");
+            let name = row["source"].as_str().expect("a name");
+            (name, count("timestamps"), count("uuids"))
+        })
+        .collect();
+    // agent-a: the session, message and parent UUIDs and the timestamps of its 12 lines.
+    // agent-c: one of each in the edge cases; 9 timestamps and 7 UUIDs of the mixed notations,
+    // while 5 timestamps and 4 UUIDs that only look alike stay text.
+    assert_eq!(
+        coded,
+        [("agent-a", 11, 32), ("agent-b", 0, 0), ("agent-c", 10, 8)]
+    );
+    assert_eq!(report["total"]["files_bit_exact"], 5, "{report}");
+    let saved = report["total"]["code_saved_bytes"]
+        .as_u64()
+        .expect("a count");
+    assert!(saved > 0, "{report}");
+}
+
+#[test]
+fn files_that_git_cannot_hold_come_back_too() {
+    let scratch = Scratch::new("bytes");
+    // CRLF line ends, bytes that are not UTF-8, a byte order mark, no newline at the end.
+    scratch.file("crlf/a.jsonl", b"{\"a\": 1}\r\n[\"x\", 2]\r\n");
+    scratch.file("latin1/b.jsonl", b"{\"name\":\"caf\xe9\"}\n\xff\xfe\n");
+    scratch.file("bom/c.jsonl", b"\xef\xbb\xbf{\"a\":1}\n{\"a\":2}");
+    scratch.file("empty/d.jsonl", b"");
+    let report = json(&scratch.0);
+    let total = &report["total"];
+    assert_eq!(total["files"], 4, "{report}");
+    assert_eq!(total["files_bit_exact"], 4, "{report}");
+    assert_eq!(total["lines"], 6, "{report}");
+    // The line that is not JSON and the line with the byte order mark.
+    assert_eq!(total["fallback_lines"], 2, "{report}");
+}
+
+#[test]
+fn long_strings_are_stored_once_per_source() {
+    // Invented: a system prompt (74 bytes between its quotes) in every file and a tool output
+    // with escapes (93 bytes), in two files of one source and in a second source.
+    let prompt = "You are an example agent. Keep answers short and name every file you read.";
+    let output = r"src/cart.rs:12: warning: unused variable `discount`\n  --> help: prefix it with an underscore";
+    assert_eq!((prompt.len(), output.len()), (74, 93));
+    let scratch = Scratch::new("dedup");
+    let first =
+        format!("{{\"system\":\"{prompt}\",\"n\":1}}\n{{\"system\":\"{prompt}\",\"n\":2}}\n");
+    let second = format!("{{\"system\": \"{prompt}\", \"out\": [\"{output}\"]}}\n");
+    scratch.file("one/a.jsonl", first.as_bytes());
+    scratch.file("one/b.jsonl", second.as_bytes());
+    scratch.file("two/c.jsonl", format!("[\"{prompt}\"]").as_bytes());
+    let report = json(&scratch.0);
+    let numbers = |row: &serde_json::Value| {
+        [
+            "files_bit_exact",
+            "long_strings",
+            "stored_strings",
+            "store_bytes",
+            "dedup_saved_bytes",
+        ]
+        .map(|key| row[key].as_i64().expect("a number"))
+    };
+    // Source one: the prompt three times and the output once, each stored once. A reference
+    // is two bytes; an entry is the string with its quotes and a newline.
+    assert_eq!(
+        numbers(&report["sources"][0]),
+        [2, 4, 2, 77 + 96, 74 * 3 + 93 - (77 + 96)]
+    );
+    // Source two has a store of its own, so its single prompt costs the reference.
+    assert_eq!(numbers(&report["sources"][1]), [1, 1, 1, 77, -3]);
+    assert_eq!(
+        numbers(&report["total"]),
+        [3, 5, 3, 77 + 96 + 77, 74 * 2 - 9]
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn files_in_the_directory_itself_are_the_source_dot_and_links_are_not_followed() {
+    use std::os::unix::fs::symlink;
+
+    let scratch = Scratch::new("layout");
+    scratch.file("top.jsonl", b"{}\n");
+    scratch.file("source/deeper/real.jsonl", b"{\"a\":1}\n");
+    symlink(scratch.0.join("top.jsonl"), scratch.0.join("link.jsonl")).expect("top-level link");
+    symlink(
+        scratch.0.join("top.jsonl"),
+        scratch.0.join("source/link.jsonl"),
+    )
+    .expect("file link");
+    let report = json(&scratch.0);
+    let files: Vec<(&str, u64)> = report["sources"]
+        .as_array()
+        .expect("a list")
+        .iter()
+        .map(|row| {
+            (
+                row["source"].as_str().expect("a name"),
+                row["files"].as_u64().expect("a count"),
+            )
+        })
+        .collect();
+    assert_eq!(files, [(".", 1), ("source", 1)]);
+}
+
+#[test]
+fn output_has_numbers_and_source_names_only() {
+    let report = json(Path::new(FIXTURES));
+    let sources = ["agent-a", "agent-b", "agent-c"];
+    let rows = report["sources"].as_array().expect("a list");
+    for row in rows.iter().chain([&report["total"]]) {
+        for (key, value) in row.as_object().expect("an object") {
+            if key == "source" {
+                assert!(sources.contains(&value.as_str().expect("a name")));
+            } else {
+                assert!(value.is_i64(), "{key}: {value}");
+            }
+        }
+    }
+    let out = proto(Path::new(FIXTURES), false);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let table = String::from_utf8(out.stdout).expect("UTF-8");
+    for line in table.lines().skip(2) {
+        let cells: Vec<&str> = line.split('|').map(str::trim).collect();
+        assert!(sources.contains(&cells[1]) || cells[1] == "**total**");
+        for cell in &cells[2..cells.len() - 1] {
+            let digits = cell.strip_prefix('-').unwrap_or(cell);
+            assert!(digits.chars().all(|c| c.is_ascii_digit()), "{line}");
+        }
+    }
+    for text in [table, report.to_string()] {
+        for name in ["session", "trace", "edge", "jsonl", "type", "assistant"] {
+            assert!(!text.contains(name), "{name}");
+        }
+    }
+}
+
+#[test]
+fn missing_directory_is_an_error() {
+    let scratch = Scratch::new("missing");
+    let missing = scratch.0.join("missing");
+    let out = proto(&missing, false);
+    assert_eq!(out.status.code(), Some(1));
+    assert_eq!(out.stdout, b"");
+    let stderr = String::from_utf8(out.stderr).expect("UTF-8");
+    let expected = format!("bench proto: {}: ", missing.display());
+    assert!(stderr.starts_with(&expected), "{stderr}");
+}
+
+/// Runs `bench proto <args>`.
+fn step(args: &[&Path]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_bench"))
+        .arg("proto")
+        .args(args)
+        .output()
+        .expect("the bench binary starts")
+}
+
+/// `bench proto pack` and `unpack` give every fixture back, alone and with a dictionary that
+/// `bench proto train` wrote from the fixtures; they print nothing.
+#[test]
+fn pack_unpack_and_train_give_every_fixture_back() {
+    let scratch = Scratch::new("pack");
+    let mut fixtures = Vec::new();
+    let mut dirs = vec![PathBuf::from(FIXTURES)];
+    while let Some(dir) = dirs.pop() {
+        for entry in fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                dirs.push(path);
+            } else {
+                fixtures.push(path);
+            }
+        }
+    }
+    fixtures.sort();
+    assert_eq!(fixtures.len(), 5);
+    let samples = scratch.0.join("samples");
+    fs::create_dir_all(&samples).unwrap();
+    for (index, fixture) in fixtures.iter().enumerate() {
+        fs::copy(fixture, samples.join(index.to_string())).unwrap();
+    }
+    let dict = scratch.0.join("dict");
+    let out = step(&[Path::new("train"), &samples, &dict]);
+    assert!(out.status.success() && out.stdout.is_empty(), "{out:?}");
+    assert!(fs::metadata(&dict).unwrap().len() > 0);
+    let (packed, back) = (scratch.0.join("packed"), scratch.0.join("back"));
+    for fixture in &fixtures {
+        for with in [&[][..], &[Path::new("--dict"), &dict][..]] {
+            let pack = [&[Path::new("pack")][..], with, &[fixture, &packed]].concat();
+            let out = step(&pack);
+            assert!(out.status.success() && out.stdout.is_empty(), "{out:?}");
+            let unpack = [&[Path::new("unpack")][..], with, &[&packed, &back]].concat();
+            let out = step(&unpack);
+            assert!(out.status.success() && out.stdout.is_empty(), "{out:?}");
+            assert_eq!(fs::read(&back).unwrap(), fs::read(fixture).unwrap());
+        }
+    }
+}
+
+#[test]
+fn pack_unpack_and_train_fail_on_missing_or_broken_files() {
+    let scratch = Scratch::new("pack-errors");
+    let missing = scratch.0.join("missing");
+    let file = scratch.0.join("file");
+    fs::write(&file, b"not packed").unwrap();
+    let out_file = scratch.0.join("out");
+    let samples = scratch.0.join("samples");
+    fs::create_dir_all(samples.join("dir")).unwrap();
+    let cases: [(&[&Path], &str); 5] = [
+        (&[Path::new("pack"), &missing, &out_file], "No such file"),
+        (
+            &[
+                Path::new("pack"),
+                Path::new("--dict"),
+                &missing,
+                &file,
+                &out_file,
+            ],
+            "No such file",
+        ),
+        (
+            &[Path::new("unpack"), &file, &out_file],
+            "not a packed file of bench proto",
+        ),
+        (&[Path::new("train"), &missing, &out_file], "No such file"),
+        (&[Path::new("train"), &samples, &out_file], "Is a directory"),
+    ];
+    for (args, error) in cases {
+        let out = step(args);
+        assert_eq!(out.status.code(), Some(1), "{out:?}");
+        let stderr = String::from_utf8(out.stderr).unwrap();
+        assert!(
+            stderr.starts_with("bench proto: ") && stderr.contains(error),
+            "{stderr}"
+        );
+        assert!(!out_file.exists());
+    }
+}

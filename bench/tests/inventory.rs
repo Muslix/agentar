@@ -1,7 +1,8 @@
 //! `bench inventory` on invented fixture directories, run through the built binary.
 //!
-//! `bench/fixtures/` holds two sources: `agent-a` (two transcript files, one of them in a
-//! subdirectory and without a newline after its last line) and `agent-b` (one trace file).
+//! `bench/fixtures/` holds three sources: `agent-a` (two transcript files, one of them in a
+//! subdirectory and without a newline after its last line), `agent-b` (one trace file) and
+//! `agent-c` (two files of edge cases for the field-stream prototype, see `proto.rs`).
 //! Directories that git cannot hold (empty ones, symbolic links) are made per test. The exact
 //! output on these fixtures is compared with golden files in `golden.rs`.
 // Cargo builds this file for tests only; the attribute tells clippy, so helpers may unwrap,
@@ -144,7 +145,7 @@ fn symbolic_links_are_not_followed() {
 
 #[test]
 fn output_has_numbers_and_source_names_only() {
-    let sources = ["agent-a", "agent-b"];
+    let sources = ["agent-a", "agent-b", "agent-c"];
     let report = json(Path::new(FIXTURES));
     let rows = report["sources"].as_array().expect("a list");
     for row in rows.iter().chain([&report["total"]]) {
@@ -172,7 +173,7 @@ fn output_has_numbers_and_source_names_only() {
         }
     }
 
-    for name in ["session", "trace", "archive", "jsonl"] {
+    for name in ["session", "trace", "archive", "edge", "jsonl"] {
         assert!(!table.contains(name), "{name}");
         assert!(!report.to_string().contains(name), "{name}");
     }

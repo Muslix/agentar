@@ -1,4 +1,4 @@
-//! Walking a directory of logs: the I/O edge shared by `inventory` and `analyze`.
+//! Walking a directory of logs: the I/O edge of every subcommand that reads one.
 
 use std::fs;
 use std::io;

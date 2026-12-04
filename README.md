@@ -67,6 +67,24 @@ At its end it writes `report.md` as `bench report results/<date>-<testset>` does
 tool versions, and per mode the size, the ratio against `zstd -19 --long=31` on the same
 files, times, peak memory and bit-exactness of every tool
 ([ADR 0015](docs/adr/0015-bench-report-from-values-json.md)).
+`cargo run -p bench -- proto <dir>` runs the field-stream prototype: it splits every JSON line
+into a skeleton and one stream of values per field path, builds every file again from the
+streams and checks its BLAKE3; lines that are not JSON are stored unchanged and counted as
+fallback lines ([ADR 0019](docs/adr/0019-field-streams-on-bytes.md)). A string value with at
+least 64 bytes between its quotes is stored once per source, shared by all its lines and files,
+and its value stream holds a reference; `dedup saved bytes` is what the value streams and the
+store hold less than the value streams alone would, negative when long strings do not repeat
+([ADR 0017](docs/adr/0017-long-strings-stored-once-per-source.md)). A UUID becomes its 16 bytes
+and an RFC 3339 timestamp the difference to the timestamp before it in its path, in a code
+stream per path, but only when the code gives the value back as written; `code saved bytes` is
+what value and code streams hold less than the value streams would without codes
+([ADR 0018](docs/adr/0018-uuids-and-timestamps-as-codes-checked-on-the-way-back.md)).
+Stored strings that are base64 count before and after decoding. `bench proto pack`, `unpack`
+and `train` make it a packer that `bench run` measures next to the other tools: every stream
+compressed with zstd -19 on its own, with or without a trained dictionary, and `values.json`
+gets the counts of the prototype on the test set
+([docs/measuring.md](docs/measuring.md#prototype),
+[ADR 0020](docs/adr/0020-prototype-streams-each-compressed-with-zstd.md)).
 Checks of the repository itself are subcommands of the crate `xtask`, run by
 `scripts/ci.sh docs`: `cargo run -p xtask -- help` lists them; `check-adr-numbers` fails when
 two ADRs share a number ([ADR 0007](docs/adr/0007-xtask.md)); `check-editorconfig` fails when

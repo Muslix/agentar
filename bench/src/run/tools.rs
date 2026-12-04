@@ -1,7 +1,7 @@
 //! The tools `bench run` measures, read from JSON: pure.
 //!
 //! The built-in list is `bench/tools.json`; `bench run --tools <FILE>` reads another file with
-//! the same layout. Later entries (the prototype) are added to the list.
+//! the same layout. The last entries are the field-stream prototype, `bench proto pack`.
 
 use std::collections::BTreeSet;
 
@@ -171,6 +171,9 @@ mod tests {
                 "zli --profile serial -l 9",
                 "zli --profile lz (trained)",
                 "clp-s --compression-level 19",
+                "bench proto, zstd -19 per stream",
+                "bench proto, zstd -19 per stream (measure split)",
+                "bench proto, zstd -19 per stream -D 110 KiB",
             ]
         );
         assert!(tools.iter().all(|tool| tool.threads == 1));
@@ -184,7 +187,7 @@ mod tests {
             ["zstd -19 --long=31", "clp-s --compression-level 19"]
         );
         // clp-s writes the records of all files into one file, so it runs file by file only.
-        let clp = tools.last().expect("clp-s");
+        let clp = tools.get(7).expect("clp-s");
         assert_eq!(clp.modes, [Mode::PerFile]);
         assert_eq!(tools[0].modes, Mode::both());
     }

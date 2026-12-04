@@ -24,3 +24,7 @@ Seed `agentar-split-1`, 20 % measured: train files 2 (30 bytes), measure files 1
 | :------ | -------: | ------: | -------------: | ---------------: | ----------: | ----: | ------: | -----: | -------: | ------------: | --------------: | -------: | ------: | --------------------------------------: | ---------: | ------------------------------------: |
 | zstd -D |      tar | measure |           3000 |              100 |        1000 |  2.50 |   0.500 |  1.250 |    0.062 |           1.5 |             1.0 |    0.250 |       7 |                                     1/3 |          1 | 1 (unpack: ended with exit status: 2) |
 | zstd -D | per-file |     all |           3000 |                  |             |       |         |        |          |               |                 |          |         | failed: pack: ended with exit status: 1 |            |                                       |
+
+## Prototype
+
+`bench proto` on every file: 3 of 400 lines stored unchanged (fallback, 0.75 %), 3 bit-exact files of 3, dedup saved bytes -12, base64 in 2 stored strings: 1200 bytes, 900 bytes as binary.

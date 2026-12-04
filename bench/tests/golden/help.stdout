@@ -10,8 +10,12 @@ Commands:
   analyze    Count where the bytes of the logs are: syntax, repeated strings, base64, tool outputs
   run        Run every compressor on a test set and measure size, time, memory and bit-exactness
   report     Write the report of one run: sizes, ratios against zstd, times, memory, bit-exactness
+  proto      Split JSON lines into field streams and rebuild every file from them, bit for bit
   help       Print this message or the help of the given subcommand(s)
 
 Options:
   -h, --help
           Print help (see a summary with '-h')
+
+  -V, --version
+          Print version

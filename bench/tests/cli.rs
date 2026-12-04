@@ -6,7 +6,7 @@
 use std::process::{Command, Output};
 
 /// Every subcommand; each has its own tests too.
-const SUBCOMMANDS: [&str; 5] = ["fetch", "inventory", "analyze", "run", "report"];
+const SUBCOMMANDS: [&str; 6] = ["fetch", "inventory", "analyze", "run", "report", "proto"];
 
 fn bench(args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_bench"))
@@ -32,7 +32,7 @@ fn listed_commands(help: &str) -> Vec<String> {
 }
 
 #[test]
-fn help_lists_the_five_subcommands() {
+fn help_lists_the_six_subcommands() {
     let out = bench(&["--help"]);
     assert!(out.status.success());
     assert_eq!(listed_commands(&text(&out.stdout)), SUBCOMMANDS);

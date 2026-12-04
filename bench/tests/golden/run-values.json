@@ -68,5 +68,27 @@
       "threads": 1,
       "error": "pack: ended with exit status: 1"
     }
-  ]
+  ],
+  "proto": {
+    "files": 3,
+    "files_bit_exact": 3,
+    "lines": 400,
+    "fallback_lines": 3,
+    "value_streams": 0,
+    "bytes": 0,
+    "skeleton_bytes": 0,
+    "value_bytes": 0,
+    "fallback_bytes": 0,
+    "timestamps": 0,
+    "uuids": 0,
+    "code_bytes": 0,
+    "code_saved_bytes": 0,
+    "long_strings": 0,
+    "stored_strings": 0,
+    "store_bytes": 0,
+    "dedup_saved_bytes": -12,
+    "base64_strings": 2,
+    "base64_bytes": 1200,
+    "base64_binary_bytes": 900
+  }
 }

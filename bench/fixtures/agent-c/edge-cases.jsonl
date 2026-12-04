@@ -1,0 +1,14 @@
+{"type": "session_start", "session": "0b6e2c4a-93d1-4f7e-8a25-6c1d0e9f3b72", "ts": "2026-11-05T08:00:00.000000+00:00", "cwd": "/work/caf\u00e9-app"}
+{"type": "user", "message": {"role": "user", "content": "Fix the \u201csnowman\u201d \u2603 label and the emoji \ud83d\ude00 in the footer."}}
+{"type":"tool_result","tool_use_id":"call_7","content":"src\/footer.rs:12:\tlabel = \"\\u2603\"\r\n\u001b[32mok\u001b[0m\u0000","exit_code":0}
+{"type":"usage","tokens":{"input":18446744073709551615,"output":-9223372036854775808,"cache":123456789012345678901234567890}}
+{"type":"metrics","latency_s":1.50,"rate":1e5,"tiny":1.5E-7,"zero":-0.0,"huge":2E+308,"avogadro":6.02214076e23,"neg_exp":12e-0}
+{"type":"retry","attempt":1,"attempt":2,"meta":{"k":true,"k":null,"k":false},"note":"keys repeat on purpose"}
+{ "type" : "spaced" , "list" : [ 1 ,	2 , [ ] , { } ] , "nested" : [[[["deep"]]]] }
+{"type":"empty","s":"","a":[],"o":{},"text":"Gr\u00fc\u00dfe, \u65e5\u672c, \u0645\u0631\u062d\u0628\u0627"}
+["array", "at", "the", "top", {"level": 1}]
+"a lone string"
+
+2026-11-05 08:00:01 INFO a plain log line between the JSON lines
+{"type":"assistant","message":{"role":"assistant","content":"The output was cut off h
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"Fixed, both labels render now. \u2714"}]}}

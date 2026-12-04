@@ -9,6 +9,8 @@
 //! cargo run -q -p bench -- --help > bench/tests/golden/help.stdout
 //! cargo run -q -p bench -- inventory bench/fixtures/ > bench/tests/golden/inventory-table.stdout
 //! cargo run -q -p bench -- inventory bench/fixtures/ --json > bench/tests/golden/inventory-json.stdout
+//! cargo run -q -p bench -- proto bench/fixtures/ > bench/tests/golden/proto-table.stdout
+//! cargo run -q -p bench -- proto bench/fixtures/ --json > bench/tests/golden/proto-json.stdout
 //! cargo run -q -p bench -- analyze bench/fixtures/ > bench/tests/golden/analyze-table.stdout
 //! cargo run -q -p bench -- analyze bench/fixtures/ --json > bench/tests/golden/analyze-json.stdout
 //! ```
@@ -85,4 +87,14 @@ fn analyze_json() {
         "analyze-json.stdout",
         &["analyze", "bench/fixtures/", "--json"],
     );
+}
+
+#[test]
+fn proto_table() {
+    assert_golden("proto-table.stdout", &["proto", "bench/fixtures/"]);
+}
+
+#[test]
+fn proto_json() {
+    assert_golden("proto-json.stdout", &["proto", "bench/fixtures/", "--json"]);
 }

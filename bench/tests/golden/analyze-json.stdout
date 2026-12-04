@@ -37,24 +37,43 @@
         "other": 558,
         "not_json": 71
       }
+    },
+    {
+      "source": "agent-c",
+      "files": 2,
+      "lines": 24,
+      "lines_not_json": 3,
+      "lines_without_format": 21,
+      "bytes": 2459,
+      "classes": {
+        "keys_and_syntax": 912,
+        "repeated_same_file": 0,
+        "repeated_other_file": 0,
+        "base64": 0,
+        "tool_outputs": 0,
+        "timestamps": 324,
+        "uuids": 324,
+        "other": 747,
+        "not_json": 152
+      }
     }
   ],
   "total": {
-    "files": 3,
-    "lines": 18,
-    "lines_not_json": 1,
-    "lines_without_format": 1,
-    "bytes": 6363,
+    "files": 5,
+    "lines": 42,
+    "lines_not_json": 4,
+    "lines_without_format": 22,
+    "bytes": 8822,
     "classes": {
-      "keys_and_syntax": 2769,
+      "keys_and_syntax": 3681,
       "repeated_same_file": 83,
       "repeated_other_file": 160,
       "base64": 120,
       "tool_outputs": 268,
-      "timestamps": 454,
-      "uuids": 1152,
-      "other": 1286,
-      "not_json": 71
+      "timestamps": 778,
+      "uuids": 1476,
+      "other": 2033,
+      "not_json": 223
     }
   }
 }

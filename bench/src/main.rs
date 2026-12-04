@@ -3,10 +3,12 @@
 //! Phase 0 measures whether a structure-aware packer for agent logs is worth building, see
 //! `docs/adr/0001-measure-before-building.md`: `fetch` loads a test set, `inventory` and
 //! `analyze` look at it, `run` measures the tools on it and `report` writes the report of a run.
+//! `proto` is the field-stream prototype, which `run` also measures.
 
 mod analyze;
 mod fetch;
 mod inventory;
+mod proto;
 mod report;
 mod run;
 mod sources;
@@ -22,7 +24,7 @@ use clap::{Parser, Subcommand};
 ///
 /// Output is numbers only (sizes, ratios, times, counts), never the content of a log line.
 #[derive(Debug, Parser)]
-#[command(name = "bench", arg_required_else_help = true)]
+#[command(name = "bench", version, arg_required_else_help = true)]
 struct Cli {
     #[command(subcommand)]
     command: Command,
@@ -97,6 +99,25 @@ enum Command {
     /// from values.json; numbers, tool names and versions only, never file names or line
     /// content. No rating, no go or no-go.
     Report(report::Args),
+    /// Split JSON lines into field streams and rebuild every file from them, bit for bit
+    ///
+    /// The field-stream prototype. Sources and file order as in `inventory`. Every line that is
+    /// one JSON value is split into its skeleton (brackets, keys in their order, whitespace)
+    /// and its values, which go to one stream per field path, as written: escapes, number
+    /// formats and duplicate keys stay. A line that is not JSON, or would not come back byte
+    /// for byte, is stored unchanged and counted as a fallback line. A UUID becomes 16 bytes and
+    /// an RFC 3339 timestamp the difference to the one before in its path, in a code stream
+    /// per path, only when the code gives the value back as written. Every file is then built
+    /// again from the streams alone and checked against the BLAKE3 of the original; stream
+    /// sizes count one newline per record. Nothing is compressed.
+    ///
+    /// Prints numbers and source names only, never file names or line content. Fails when a
+    /// file does not come back byte for byte.
+    ///
+    /// `bench proto pack`, `unpack` and `train` are the prototype as a packer, which
+    /// `bench run` measures (bench/tools.json): every stream compressed with zstd -19 on its
+    /// own, with or without a dictionary.
+    Proto(proto::Args),
 }
 
 impl Command {
@@ -108,6 +129,7 @@ impl Command {
             Self::Analyze(_) => "analyze",
             Self::Run(_) => "run",
             Self::Report(_) => "report",
+            Self::Proto(_) => "proto",
         }
     }
 }
@@ -120,6 +142,7 @@ fn main() -> ExitCode {
         Command::Analyze(args) => analyze::run(args).map_err(|err| err.to_string()),
         Command::Run(args) => run::run(args),
         Command::Report(args) => report::run(args),
+        Command::Proto(args) => proto::run(args).map_err(|err| err.to_string()),
     };
     match result {
         Ok(output) => {

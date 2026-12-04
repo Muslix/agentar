@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use super::split;
 use super::tools::{Files, Mode};
+use crate::proto::Counts;
 use crate::table;
 
 /// Version of the layout of `values.json`; raised when a field changes its meaning or goes.
@@ -23,6 +24,11 @@ pub struct Values {
     pub inputs_changed: usize,
     pub tools: Vec<ToolInfo>,
     pub runs: Vec<Run>,
+    /// What the field-stream prototype finds in every file of the test set, as
+    /// `bench proto --json` counts it: lines and fallback lines, long strings, dedup and base64.
+    /// Absent in a `values.json` written before it was measured.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub proto: Option<Counts>,
 }
 
 /// The machine the run measured on.
@@ -220,8 +226,30 @@ pub fn markdown(values: &Values) -> String {
             values.inputs_changed
         ),
         runs(&values.runs),
+        values.proto.as_ref().map_or_else(String::new, prototype),
     ]
     .concat()
+}
+
+/// What the prototype found: the share of fallback lines, the dedup and the base64.
+fn prototype(counts: &Counts) -> String {
+    format!(
+        "\n## Prototype\n\n`bench proto` on every file: {} of {} lines stored unchanged \
+         (fallback, {} %), {} bit-exact files of {}, dedup saved bytes {}, base64 in {} stored \
+         strings: {} bytes, {} bytes as binary.\n",
+        counts.fallback_lines,
+        counts.lines,
+        table::hundredths(
+            u128::from(counts.fallback_lines).saturating_mul(100),
+            u128::from(counts.lines)
+        ),
+        counts.files_bit_exact,
+        counts.files,
+        counts.dedup_saved_bytes,
+        counts.base64_strings,
+        counts.base64_bytes,
+        counts.base64_binary_bytes,
+    )
 }
 
 /// Header cells from string literals.
@@ -484,6 +512,17 @@ mod tests {
                     },
                 },
             ],
+            proto: Some(Counts {
+                files: 3,
+                files_bit_exact: 3,
+                lines: 400,
+                fallback_lines: 3,
+                dedup_saved_bytes: -12,
+                base64_strings: 2,
+                base64_bytes: 1200,
+                base64_binary_bytes: 900,
+                ..Counts::default()
+            }),
         }
     }
 
@@ -523,7 +562,9 @@ mod tests {
             failure: None,
             ..measured()
         });
+        values.proto = None;
         let table = markdown(&values);
+        assert!(!table.contains("## Prototype"), "{table}");
         assert!(table.contains("| CPU           | unknown |"), "{table}");
         assert!(table.contains("| memory GiB    | unknown |"), "{table}");
         assert!(
