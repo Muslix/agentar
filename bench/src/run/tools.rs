@@ -165,6 +165,10 @@ mod tests {
             [
                 "zstd -19 --long=31",
                 "xz -9e",
+                "brotli -q 11 --large_window=30",
+                "bsc -b1024 -e2",
+                "7z -m0=PPMd -mx=9",
+                "zpaq -m5",
                 "zstd -19 --long=31 (measure split)",
                 "zstd -19 --long=31 -D 110 KiB",
                 "zstd -19 --long=31 -D 1 MiB",
@@ -187,7 +191,7 @@ mod tests {
             ["zstd -19 --long=31", "clp-s --compression-level 19"]
         );
         // clp-s writes the records of all files into one file, so it runs file by file only.
-        let clp = tools.get(7).expect("clp-s");
+        let clp = tools.get(11).expect("clp-s");
         assert_eq!(clp.modes, [Mode::PerFile]);
         assert_eq!(tools[0].modes, Mode::both());
     }

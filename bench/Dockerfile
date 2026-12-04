@@ -7,8 +7,9 @@
 # results are mounted at run time.
 #
 # Pinned: the base image by digest, Debian packages through snapshot.debian.org at the date of
-# that image, zstd and clp-s by release file and SHA-256, OpenZL by commit (its submodules are
-# pinned by that commit). A new version means changing the ARG here and docs/tools.md together.
+# that image, zstd and clp-s by release file and SHA-256, OpenZL, libbsc and paq8px by commit
+# (OpenZL's submodules are pinned by that commit). A new version means changing the ARG here and
+# docs/tools.md together.
 
 # Debian 13 (trixie), slim, as published on 2026-11-23.
 ARG DEBIAN=debian:trixie-20261123-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
@@ -80,6 +81,34 @@ RUN curl -fsSL -o clp-core.deb \
  && sha256sum -c clp-core.deb.sha256 \
  && install -D -m 0644 clp-core.deb /out/clp-core.deb
 
+# bsc, the command line tool of libbsc (block sorting), built with its CMake file without
+# OpenMP, CUDA and -march=native: one thread, and the same binary on every amd64 machine.
+FROM build AS bsc
+ARG BSC_COMMIT=6542faafd0c235975e77e219c77f8227f770fe91
+WORKDIR /src/libbsc
+RUN git init -q . \
+ && git fetch -q --depth 1 https://github.com/IlyaGrebnov/libbsc.git "${BSC_COMMIT}" \
+ && git checkout -q FETCH_HEAD \
+ && cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBSC_ENABLE_NATIVE_COMPILATION=OFF \
+      -DBSC_ENABLE_OPENMP=OFF -DBSC_ENABLE_CUDA=OFF \
+ && cmake --build build -j"$(nproc)" \
+ && install -D -m 0755 build/bsc /out/bsc
+
+# paq8px (context mixing), built with its CMake file for any amd64 CPU. GPL-3.0: it is only run
+# here to measure an upper bound, never linked into agentar or copied into the repository.
+FROM build AS paq8px
+ARG PAQ8PX_COMMIT=c84f576fc2c522194cd320743708652a154daf6b
+WORKDIR /src/paq8px
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends zlib1g-dev \
+ && rm -rf /var/lib/apt/lists/*
+RUN git init -q . \
+ && git fetch -q --depth 1 https://github.com/hxim/paq8px.git "${PAQ8PX_COMMIT}" \
+ && git checkout -q FETCH_HEAD \
+ && cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DNATIVECPU=OFF \
+ && cmake --build build -j"$(nproc)" \
+ && install -D -m 0755 build/paq8px /out/paq8px
+
 # bench from the repository, with the Rust of the pinned image: RUSTUP_TOOLCHAIN overrides
 # rust-toolchain.toml, which would download the newest stable. Crates come from Cargo.lock; only
 # the workspace manifests and the two crates are copied, so a change to the docs keeps the cache.
@@ -93,21 +122,28 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
     RUSTUP_TOOLCHAIN="${RUST_VERSION}" cargo build --release --locked -p bench \
  && install -D -m 0755 target/release/bench /out/bench
 
-# The image: the tools and nothing to build with. xz, GNU time, curl and the CA certificates come
-# from Debian at fixed versions; GNU time (`/usr/bin/time -f %M`) reports the peak memory of a
-# command, curl downloads the test sets for `bench fetch` (ADR 0011, ADR 0016).
+# The image: the tools and nothing to build with. xz, brotli, 7-Zip (PPMd), zpaq, GNU time, curl
+# and the CA certificates come from Debian at fixed versions; GNU time (`/usr/bin/time -f %M`)
+# reports the peak memory of a command, curl downloads the test sets for `bench fetch`
+# (ADR 0011, ADR 0016).
 FROM base AS bench
 ARG XZ_VERSION=5.8.1-1+deb13u2
+ARG BROTLI_VERSION=1.1.0-2+deb13u1
+ARG SEVENZIP_VERSION=25.01+dfsg-1~deb13u2
+ARG ZPAQ_VERSION=7.15+repack-1
 ARG TIME_VERSION=1.9-0.2
 ARG CURL_VERSION=8.14.1-2+deb13u7
 ARG CA_CERTIFICATES_VERSION=20250419+deb13u1
 COPY --from=clp /out/clp-core.deb /tmp/clp-core.deb
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
-      "xz-utils=${XZ_VERSION}" "time=${TIME_VERSION}" "curl=${CURL_VERSION}" \
+      "xz-utils=${XZ_VERSION}" "brotli=${BROTLI_VERSION}" "7zip=${SEVENZIP_VERSION}" \
+      "zpaq=${ZPAQ_VERSION}" "time=${TIME_VERSION}" "curl=${CURL_VERSION}" \
       "ca-certificates=${CA_CERTIFICATES_VERSION}" libstdc++6 /tmp/clp-core.deb \
  && rm -rf /var/lib/apt/lists/* /tmp/clp-core.deb
 COPY --from=zstd /out/zstd /usr/local/bin/zstd
 COPY --from=openzl /out/zli /usr/local/bin/zli
+COPY --from=bsc /out/bsc /usr/local/bin/bsc
+COPY --from=paq8px /out/paq8px /usr/local/bin/paq8px
 COPY --from=bench-build /out/bench /usr/local/bin/bench
 WORKDIR /work

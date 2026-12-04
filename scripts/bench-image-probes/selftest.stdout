@@ -4,6 +4,11 @@
 | --- | --- |
 | zstd | v0.0.0 |
 | xz (xz-utils) | 0.0-fake |
+| brotli | 0.0-fake |
+| bsc (libbsc) | 0.0.0 |
+| 7-Zip (7zip) | 0.0-fake |
+| zpaq | 0.0-fake |
+| paq8px | v0 |
 | OpenZL (zli) | 0.0.0 |
 | clp-s (clp-core) | 0.0-fake |
 | GNU time | 0.0-fake |
@@ -20,6 +25,16 @@ GNU time reports the peak memory of a command: yes
 | `zstd -19 --long=31 -D <trained>` | formatted.jsonl | identical |
 | `xz -9e` | compact.jsonl | identical |
 | `xz -9e` | formatted.jsonl | identical |
+| `brotli -q 11 --large_window=30` | compact.jsonl | identical |
+| `brotli -q 11 --large_window=30` | formatted.jsonl | identical |
+| `bsc -b1024 -e2` | compact.jsonl | identical |
+| `bsc -b1024 -e2` | formatted.jsonl | identical |
+| `7z -m0=PPMd -mx=9` | compact.jsonl | identical |
+| `7z -m0=PPMd -mx=9` | formatted.jsonl | identical |
+| `zpaq -m5` | compact.jsonl | identical |
+| `zpaq -m5` | formatted.jsonl | identical |
+| `paq8px -8` | compact.jsonl | identical |
+| `paq8px -8` | formatted.jsonl | identical |
 | `zli --profile serial -l 9` | compact.jsonl | identical |
 | `zli --profile serial -l 9` | formatted.jsonl | identical |
 | `zli --profile lz <trained>` | compact.jsonl | identical |

@@ -1,8 +1,8 @@
 //! `bench run` through the built binary, with stand-ins for the tools of the benchmark image.
 //!
 //! Every test makes a scratch repository root with a test set in `testdata/` and a directory
-//! of stand-ins first on `PATH`: `scripts/bench-image-probes/fake-tool` linked as zstd, xz, zli,
-//! clp-s, dpkg-query and GNU time packs by copying and reports a peak of 1024 KiB, so sizes are
+//! of stand-ins first on `PATH`: `scripts/bench-image-probes/fake-tool` linked as zstd, xz,
+//! brotli, bsc, 7z, zpaq, zli, clp-s, dpkg-query and GNU time packs by copying and reports a peak of 1024 KiB, so sizes are
 //! known exactly. Other tests use their own list of tools made of `cp`, `cat`, `tr` and `exit`.
 // Cargo builds this file for tests only; the attribute tells clippy, so helpers may unwrap,
 // expect, panic and index like the tests themselves (clippy.toml).
@@ -26,9 +26,19 @@ const BUILT_IN: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/tools.
 /// Where `sh`, `bash`, `cp`, `cat`, `tr`, `mv` and `grep` are, after the stand-ins.
 const SYSTEM_PATH: &str = "/usr/bin:/bin";
 /// The tools of the benchmark image that the built-in list calls, as stand-ins.
-const TOOLS: &[&str] = &["zstd", "xz", "zli", "clp-s", "dpkg-query"];
+const TOOLS: &[&str] = &[
+    "zstd",
+    "xz",
+    "brotli",
+    "bsc",
+    "7z",
+    "zpaq",
+    "zli",
+    "clp-s",
+    "dpkg-query",
+];
 /// The runs of the built-in list: two per tool, one for clp-s, which runs file by file only.
-const BUILT_IN_RUNS: usize = 21;
+const BUILT_IN_RUNS: usize = 29;
 
 /// A scratch repository root, removed when the test ends.
 struct Root(PathBuf);
@@ -395,11 +405,13 @@ fn check_fixture_tools(values: &Value) {
         .map(|tool| &tool["version"])
         .collect();
     let (zstd, xz, zli) = ("zstd fake v0.0.0", "xz fake v0.0.0", "zli fake v0.0.0");
+    let (brotli, bsc, package) = ("brotli fake v0.0.0", "bsc fake v0.0.0", "0.0-fake");
     let bench = concat!("bench ", env!("CARGO_PKG_VERSION"));
     assert_eq!(
         versions,
         [
-            zstd, xz, zstd, zstd, zstd, zli, zli, "0.0-fake", bench, bench, bench
+            zstd, xz, brotli, bsc, package, package, zstd, zstd, zstd, zli, zli, package, bench,
+            bench, bench
         ]
     );
     for info in values["tools"].as_array().unwrap() {

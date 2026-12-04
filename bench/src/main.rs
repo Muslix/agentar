@@ -94,8 +94,8 @@ enum Command {
     ///
     /// Reads DIR/values.json, written by `bench run` (DIR is results/<DATE>-<TESTSET>/), and
     /// writes DIR/report.md: the machine (CPU, logical cores, memory), the tools with their
-    /// versions, the test set and its split, one table per mode with size, ratio, the ratio
-    /// against the baseline, pack and unpack time, peak memory and whether every file came back
+    /// versions, the test set and its split, one table per mode with size, ratio, bits per
+    /// byte, the ratio against the baseline, pack and unpack time, peak memory and whether every file came back
     /// byte for byte, the share of base64 images in the files and in the baseline's output with
     /// every ratio with and without them, then training and search times. The baseline is the first tool of the list
     /// (zstd -19 --long=31), compared in the same mode on the same files; on the measure split

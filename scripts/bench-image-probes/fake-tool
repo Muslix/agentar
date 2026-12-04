@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 # Stand-in for the tools of the benchmark image, so scripts/ci.sh can check bench/selftest.sh and
 # scripts/bench-image.sh without Docker. It is linked under the name of each tool it replaces
-# (zstd, xz, zli, clp-s, dpkg-query, time, docker) and packs by copying bytes; without -o, zstd
-# writes to standard output. `clp-s s --count` counts the lines that hold the pattern of its query.
+# (zstd, xz, brotli, bsc, 7z, zpaq, paq8px, zli, clp-s, dpkg-query, time, docker) and packs by
+# copying bytes; without -o, zstd writes to standard output. `clp-s s --count` counts the lines
+# that hold the pattern of its query. Without arguments it prints its version, as bsc prints its
+# banner.
 #   FAKE_CHANGE=<tool>  <tool> adds a byte to what it unpacks; GNU time reports no peak memory
 #   FAKE_FAIL=<tool>    <tool> fails when it unpacks
 #   FAKE_LOG=<file>     docker appends its arguments to <file>, reads a build context on
@@ -34,7 +36,7 @@ case "$tool" in
 esac
 
 case "${1:-}" in
-  -V | -qV | --version)
+  "" | -V | -qV | --version)
     echo "${tool} fake v0.0.0"
     exit 0
     ;;
@@ -53,6 +55,7 @@ while [ "$#" -gt 0 ]; do
       ;;
     -d) unpack=1 && shift ;;
     x | decompress) unpack=1 && operands+=("$1") && shift ;;
+    -to) operands+=("$2") && shift 2 ;;
     -*) shift ;;
     *) operands+=("$1") && shift ;;
   esac
@@ -84,8 +87,30 @@ case "${tool}:${operands[0]}" in
   zli:train)
     for output in "${outputs[@]}"; do echo trained >"$output"; done
     ;;
-  xz:*)
+  xz:* | brotli:*)
     emit "$last"
+    ;;
+  bsc:e | bsc:d)
+    # bsc <e|d> <input> <output> <options>
+    emit "${operands[1]}" >"${operands[2]}"
+    ;;
+  paq8px:*)
+    # paq8px -<level> <input> <output> or paq8px -d <input> <output>
+    emit "${operands[0]}" >"${operands[1]}"
+    ;;
+  7z:a | zpaq:a)
+    # 7z a <archive> <file>, zpaq a <archive> <file>
+    cp "${operands[2]}" "${operands[1]}"
+    ;;
+  7z:e)
+    # 7z e -so <archive>: the one file of the archive to standard output.
+    unpack=1
+    emit "$last"
+    ;;
+  zpaq:x)
+    # zpaq x <archive> -to <directory>: the one file of the archive below <directory>.
+    mkdir -p "${operands[2]}/stored"
+    emit "${operands[1]}" >"${operands[2]}/stored/file"
     ;;
   clp-s:c)
     mkdir -p "${operands[1]}"

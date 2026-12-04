@@ -18,6 +18,8 @@ const INTRO: &str = "Made by `bench report`, which `bench run` also runs at its 
 const COLUMNS: &str = "\n## Columns\n\n\
 - **total bytes**: the packed output plus the dictionary.\n\
 - **ratio**: (original bytes - bytes of failed files) / total bytes.\n\
+- **bits/byte**: total bytes * 8 / (original bytes - bytes of failed files), the bits spent on \
+each byte of the files; lower is better.\n\
 - **vs baseline**: the ratio over the ratio of the baseline in the same mode on the same \
 files; 2.00 is half the size of the baseline.\n\
 - **s**: wall-clock seconds. **peak MiB**: the largest resident set (GNU time).\n\
@@ -162,6 +164,7 @@ fn results(values: &Values, mode: Mode, baselines: &[(Files, &str)]) -> String {
         "original bytes",
         "total bytes",
         "ratio",
+        "bits/byte",
         "vs baseline",
         "pack s",
         "unpack s",
@@ -371,6 +374,7 @@ fn result_row(run: &Run, base: Option<(&Run, &Measured)>) -> Vec<String> {
         Outcome::Measured(measured) => row.extend([
             measured.total_bytes.to_string(),
             ratio(run, measured),
+            bits_per_byte(run, measured),
             base.map_or_else(String::new, |(base, numbers)| {
                 versus(run, measured, base, numbers)
             }),
@@ -381,11 +385,20 @@ fn result_row(run: &Run, base: Option<(&Run, &Measured)>) -> Vec<String> {
             verdict(run.file_count, measured),
         ]),
         Outcome::Failed { error, .. } => {
-            row.extend(std::iter::repeat_n(String::new(), 7));
+            row.extend(std::iter::repeat_n(String::new(), 8));
             row.push(format!("failed: {}", table::cell(error)));
         }
     }
     row
+}
+
+/// The bits a run spends per byte of its files, three decimals: `total * 8 / original`, the
+/// original less its failed bytes.
+fn bits_per_byte(run: &Run, measured: &Measured) -> String {
+    table::thousandths(
+        u128::from(measured.total_bytes).saturating_mul(8),
+        u128::from(packed_original(run, measured)),
+    )
 }
 
 /// The ratio of a run over the ratio of its baseline run, two decimals:

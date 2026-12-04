@@ -81,6 +81,11 @@ pub fn hundredths(value: u128, unit: u128) -> String {
     fixed(value, unit, 100)
 }
 
+/// `value / unit` with three decimals, rounded half up; `-` for unit 0.
+pub fn thousandths(value: u128, unit: u128) -> String {
+    fixed(value, unit, 1000)
+}
+
 /// `part` of `whole` in percent with one decimal, rounded half up; `-` when `whole` is 0.
 pub fn percent(part: u64, whole: u64) -> String {
     let share = fixed(u128::from(part).saturating_mul(100), u128::from(whole), 10);
@@ -91,13 +96,18 @@ pub fn percent(part: u64, whole: u64) -> String {
     }
 }
 
-/// `value / unit` with `scale` (10 or 100) steps per unit, rounded half up; `-` for unit 0.
+/// `value / unit` with `scale` (10, 100 or 1000) steps per unit, rounded half up; `-` for
+/// unit 0.
 fn fixed(value: u128, unit: u128, scale: u128) -> String {
     let steps = value
         .saturating_mul(scale)
         .saturating_add(unit / 2)
         .checked_div(unit);
-    let digits = if scale == 100 { 2 } else { 1 };
+    let digits = match scale {
+        1000 => 3,
+        100 => 2,
+        _ => 1,
+    };
     steps.map_or_else(
         || "-".to_owned(),
         |steps| {
@@ -153,6 +163,10 @@ mod tests {
         assert_eq!(hundredths(1000, 3), "333.33");
         assert_eq!(hundredths(2, 3), "0.67");
         assert_eq!(hundredths(1, 0), "-");
+        assert_eq!(thousandths(8, 3), "2.667");
+        assert_eq!(thousandths(1, 2000), "0.001");
+        assert_eq!(thousandths(1, 2001), "0.000");
+        assert_eq!(thousandths(1, 0), "-");
         assert_eq!(tenths(1536, 1024), "1.5");
         assert_eq!(tenths(0, 1024), "0.0");
         assert_eq!(tenths(1, 0), "-");

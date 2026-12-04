@@ -78,7 +78,7 @@ SUBSET_MAX_BYTES=100000000
 
 # Runs of the built-in list of bench run (bench/tools.json), checked by the acceptance: two per
 # tool, one for clp-s, which runs file by file only.
-RUNS=21
+RUNS=29
 
 usage() {
   echo "usage: scripts/ci.sh [all|docs|static|tests|acceptance|changes [<base>]|gate <result>...]" >&2
@@ -611,7 +611,7 @@ check_bench_image() {
   # Expanded now: $tmp is local to this function.
   trap "rm -rf '${tmp}'" EXIT
   mkdir "${tmp}/bin"
-  for tool in zstd xz zli clp-s dpkg-query time docker; do
+  for tool in zstd xz brotli bsc 7z zpaq paq8px zli clp-s dpkg-query time docker; do
     ln -s "${PWD}/${IMAGE_PROBES}/fake-tool" "${tmp}/bin/${tool}"
   done
 
@@ -621,7 +621,7 @@ check_bench_image() {
     echo "tests: bench/selftest.sh differs from ${IMAGE_PROBES}/selftest.stdout (-expected +actual)" >&2
     exit 1
   fi
-  # OpenZL and clp-s may change bytes: a result, not an error. zstd and xz may not.
+  # OpenZL and clp-s may change bytes: a result, not an error. The byte compressors may not.
   clp_row="| \`clp-s c --single-file-archive --compression-level 19 / x --ordered\` | compact.jsonl"
   expect_fake_run "$tmp" 0 "${clp_row} | differs |" FAKE_CHANGE=clp-s bash bench/selftest.sh
   expect_fake_run "$tmp" 0 "| \`zli --profile serial -l 9\` | compact.jsonl | differs |" \
@@ -630,6 +630,8 @@ check_bench_image() {
     FAKE_CHANGE=zstd bash bench/selftest.sh
   expect_fake_run "$tmp" 1 "selftest: xz -9e must return formatted.jsonl byte-identical" \
     FAKE_CHANGE=xz bash bench/selftest.sh
+  expect_fake_run "$tmp" 1 "selftest: paq8px -8 must return compact.jsonl byte-identical" \
+    FAKE_CHANGE=paq8px bash bench/selftest.sh
   # A tool that fails is red, for OpenZL and clp-s too, and so is a missing peak memory.
   expect_fake_run "$tmp" 1 "selftest: zli --profile lz <trained> failed on compact.jsonl" \
     FAKE_FAIL=zli bash bench/selftest.sh
@@ -770,10 +772,10 @@ check_acceptance() {
 }
 
 # bench run with the release binary $bin on the invented fixtures as the test set `fixtures`,
-# with the stand-ins in $IMAGE_PROBES for zstd, xz, zli, clp-s, dpkg-query and GNU time first on
-# PATH; they pack by copying (ADR 0013, ADR 0014). The prototype entries call $bin itself as
-# `bench` (ADR 0020). It must succeed without a word on standard
-# error, print exactly the values.md it wrote, write a values.json with format 1 and $RUNS runs
+# with the stand-ins in $IMAGE_PROBES for zstd, xz, brotli, bsc, 7z, zpaq, zli, clp-s,
+# dpkg-query and GNU time first on PATH; they pack by copying (ADR 0013, ADR 0014). The
+# prototype entries call $bin itself as `bench` (ADR 0020). It must succeed without a word on
+# standard error, print exactly the values.md it wrote, write a values.json with format 1 and $RUNS runs
 # that each got every file back, write the analysis of bench analyze (the golden files) next to
 # them (ADR 0016), and name no fixture file in any of them (the analysis names its sources, the
 # directories, as bench analyze does). Then the check of values.json is checked: a run in which
@@ -783,7 +785,7 @@ check_run_acceptance() {
   local root="$out/run" tool results
   mkdir -p "$root/testdata" "$root/bin"
   cp -R bench/fixtures "$root/testdata/fixtures"
-  for tool in zstd xz zli clp-s dpkg-query time; do
+  for tool in zstd xz brotli bsc 7z zpaq zli clp-s dpkg-query time; do
     ln -s "${PWD}/${IMAGE_PROBES}/fake-tool" "$root/bin/${tool}"
   done
   ln -s "$bin" "$root/bin/bench"
