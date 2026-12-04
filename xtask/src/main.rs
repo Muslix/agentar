@@ -1,4 +1,5 @@
-//! `xtask`, the checks of the agentar repository itself, run by `scripts/ci.sh`.
+//! `xtask`, the checks of the agentar repository itself, run by `scripts/ci.sh`, and its
+//! release helpers.
 //!
 //! Standard library only, so the `docs` job of CI builds it in seconds without a cache, see
 //! `docs/adr/0007-xtask.md`. Each subcommand is a module whose core works on values; this file
@@ -8,6 +9,7 @@ mod adr_numbers;
 mod changes;
 mod editorconfig;
 mod links;
+mod release;
 mod repo;
 
 use std::env;
@@ -15,8 +17,10 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+use release::Version;
+
 const HELP: &str = "\
-Checks of the agentar repository itself, run by scripts/ci.sh.
+Checks of the agentar repository itself, run by scripts/ci.sh, and release helpers.
 
 Usage: xtask <COMMAND>
 
@@ -28,6 +32,11 @@ Commands:
                             (default: the current directory)
   check-links [DIR]         Fail when a relative link in a Markdown file git tracks in DIR
                             leads nowhere (default: the current directory)
+  release-notes VERSION     Print the release notes of VERSION (X.Y.Z), grouped by kind,
+                            from the Conventional Commits since the release before it up to
+                            the tag vVERSION, or up to HEAD while there is none
+  release-version           Print the next version, from the Conventional Commits since the
+                            last tag vX.Y.Z (0.1.0 without one); the reason goes to stderr
   help                      Print this help
 ";
 
@@ -42,6 +51,8 @@ enum Command {
     CheckAdrNumbers(PathBuf),
     CheckEditorconfig(PathBuf),
     CheckLinks(PathBuf),
+    ReleaseNotes(Version),
+    ReleaseVersion,
 }
 
 /// Reads the command line without the program name.
@@ -59,6 +70,8 @@ fn parse(args: &[OsString]) -> Result<Command, String> {
             dir(rest, editorconfig::DEFAULT_DIR).map(Command::CheckEditorconfig)
         }
         Some("check-links") => dir(rest, links::DEFAULT_DIR).map(Command::CheckLinks),
+        Some("release-notes") => return release_notes(rest),
+        Some("release-version") => rest.is_empty().then_some(Command::ReleaseVersion),
         _ => return Err(format!("unknown command '{}'", name.to_string_lossy())),
     };
     command.ok_or_else(|| format!("too many arguments for '{}'", name.to_string_lossy()))
@@ -85,6 +98,34 @@ fn changes(rest: &[OsString]) -> Option<Command> {
             Some(Command::Changes((!base.is_empty()).then_some(base)))
         }
         _ => None,
+    }
+}
+
+/// `release-notes` with its one argument, a version `X.Y.Z` or `vX.Y.Z`.
+fn release_notes(rest: &[OsString]) -> Result<Command, String> {
+    match rest {
+        [] => Err("the version is missing for 'release-notes'".to_owned()),
+        [version] => {
+            let version = version.to_string_lossy();
+            Version::parse(&version)
+                .map(Command::ReleaseNotes)
+                .ok_or_else(|| format!("'{version}' is not a version, write X.Y.Z or vX.Y.Z"))
+        }
+        _ => Err("too many arguments for 'release-notes'".to_owned()),
+    }
+}
+
+/// Prints the outcome of a release helper: the result alone to standard output, so that a
+/// script can take it as it is, and the reason to standard error; or, like [`finish`], what
+/// went wrong with a failing exit status.
+fn print_release(command: &str, outcome: Result<(String, String), String>) -> ExitCode {
+    match outcome {
+        Ok((output, reason)) => {
+            eprintln!("xtask {command}: {reason}");
+            print!("{output}");
+            ExitCode::SUCCESS
+        }
+        Err(report) => finish(command, Err(report)),
     }
 }
 
@@ -124,6 +165,12 @@ fn main() -> ExitCode {
             finish("check-editorconfig", editorconfig::run(&dir))
         }
         Ok(Command::CheckLinks(dir)) => finish("check-links", links::run(&dir)),
+        Ok(Command::ReleaseNotes(version)) => {
+            print_release("release-notes", release::run_notes(Path::new("."), version))
+        }
+        Ok(Command::ReleaseVersion) => {
+            print_release("release-version", release::run_version(Path::new(".")))
+        }
         Err(message) => {
             eprint!("xtask: {message}\n\n{HELP}");
             ExitCode::from(USAGE_ERROR)
@@ -189,6 +236,38 @@ mod tests {
         assert_eq!(
             parsed(&["check-links", "repo"]),
             Ok(Command::CheckLinks(PathBuf::from("repo")))
+        );
+    }
+
+    #[test]
+    fn release_notes_take_a_version() {
+        for spelling in ["0.2.0", "v0.2.0"] {
+            assert_eq!(
+                parsed(&["release-notes", spelling]),
+                Ok(Command::ReleaseNotes(Version::parse("0.2.0").unwrap())),
+                "{spelling}"
+            );
+        }
+        assert_eq!(
+            parsed(&["release-notes"]),
+            Err("the version is missing for 'release-notes'".to_owned())
+        );
+        assert_eq!(
+            parsed(&["release-notes", "0.2"]),
+            Err("'0.2' is not a version, write X.Y.Z or vX.Y.Z".to_owned())
+        );
+        assert_eq!(
+            parsed(&["release-notes", "0.2.0", "0.3.0"]),
+            Err("too many arguments for 'release-notes'".to_owned())
+        );
+    }
+
+    #[test]
+    fn release_version_takes_no_argument() {
+        assert_eq!(parsed(&["release-version"]), Ok(Command::ReleaseVersion));
+        assert_eq!(
+            parsed(&["release-version", "minor"]),
+            Err("too many arguments for 'release-version'".to_owned())
         );
     }
 
