@@ -1,5 +1,6 @@
-//! Measuring one tool on the test set in both modes, the files as one tar archive and file by
-//! file, and checking every file after unpacking. Works in the scratch directory.
+//! Measuring one tool on the test set in its modes, the files as one tar archive and file by
+//! file, and checking every file after unpacking: byte for byte, and as JSON records when the
+//! bytes differ. Works in the scratch directory.
 
 use std::collections::BTreeMap;
 use std::ffi::OsStr;
@@ -9,11 +10,12 @@ use std::path::{Path, PathBuf};
 
 use sha2::{Digest, Sha256};
 
+use super::equal;
 use super::exec::{self, Usage};
-use super::render::{Measured, Mode, Outcome, Run, ToolInfo};
+use super::render::{BitExact, Measured, Outcome, Run, ToolInfo};
 use super::split::Chunker;
 use super::tar;
-use super::tools::{Files, Tool};
+use super::tools::{Files, Mode, Tool};
 
 /// Largest training sample in bytes: training files are cut at line boundaries (zstd uses at
 /// most the first 128 KiB of a sample).
@@ -59,17 +61,100 @@ struct Training {
     usage: Usage,
 }
 
-/// What one mode gave.
+/// What one mode gave: sizes, usages and matches added up over the files that went through,
+/// and the files that failed.
 #[derive(Debug, Default)]
 struct Sizes {
     packed_bytes: u64,
     pack: Usage,
     unpack: Usage,
-    identical: usize,
+    search: Option<Found>,
+    back: Back,
+    files_failed: usize,
+    failed_bytes: u64,
+    failure: Option<String>,
 }
 
-/// Measures `tool` in both modes. A step that fails ends the run with its error; the other
-/// runs go on.
+impl Sizes {
+    fn add(&mut self, trip: Trip) {
+        self.packed_bytes = self.packed_bytes.saturating_add(trip.packed_bytes);
+        self.pack = self.pack.and(trip.pack);
+        self.unpack = self.unpack.and(trip.unpack);
+    }
+
+    fn found(&mut self, found: Option<Found>) {
+        self.search = found.map(|found| found.and(self.search.unwrap_or_default()));
+    }
+
+    /// A file whose pack or unpack failed: it did not come back.
+    fn fail(&mut self, input: &Input, error: String) {
+        self.files_failed = self.files_failed.saturating_add(1);
+        self.failed_bytes = self.failed_bytes.saturating_add(input.bytes);
+        self.failure.get_or_insert(error);
+    }
+}
+
+/// What a search gave: its usage and the number of matches.
+#[derive(Debug, Default, Clone, Copy)]
+struct Found {
+    usage: Usage,
+    count: u64,
+}
+
+impl Found {
+    fn and(self, other: Self) -> Self {
+        Self {
+            usage: self.usage.and(other.usage),
+            count: self.count.saturating_add(other.count),
+        }
+    }
+}
+
+/// Why a run has no numbers, and whether its files did not come back: a pack or unpack failed
+/// (see [`BitExact`]). Version, training, tar and search failures say nothing about that.
+#[derive(Debug)]
+struct Failure {
+    error: String,
+    lost: bool,
+}
+
+impl Failure {
+    fn before(error: String) -> Self {
+        Self { error, lost: false }
+    }
+
+    fn lost(error: String) -> Self {
+        Self { error, lost: true }
+    }
+}
+
+/// How many files came back byte-identical, and how many only JSON-equal.
+#[derive(Debug, Default, Clone, Copy)]
+struct Back {
+    identical: usize,
+    json_equal: usize,
+}
+
+impl Back {
+    fn and(self, other: Self) -> Self {
+        Self {
+            identical: self.identical.saturating_add(other.identical),
+            json_equal: self.json_equal.saturating_add(other.json_equal),
+        }
+    }
+}
+
+/// One round trip: the packed size and the usage of each command.
+#[derive(Debug, Clone, Copy)]
+struct Trip {
+    packed_bytes: u64,
+    pack: Usage,
+    unpack: Usage,
+}
+
+/// Measures `tool` in its modes. A step that fails ends the run with its error, except a pack
+/// or unpack of one file in per-file mode: that file is counted as failed and the others go on.
+/// The other runs go on.
 pub fn tool(tool: &Tool, bench: &Bench) -> (ToolInfo, Vec<Run>) {
     let version = exec::version(&tool.version).map_err(|err| format!("version: {err}"));
     let training = match &version {
@@ -77,11 +162,13 @@ pub fn tool(tool: &Tool, bench: &Bench) -> (ToolInfo, Vec<Run>) {
         Err(err) => Err(err.clone()),
     };
     let set = bench.files(tool.files);
-    let runs = [Mode::Tar, Mode::PerFile]
+    let runs: Vec<Run> = Mode::both()
         .into_iter()
+        .filter(|mode| tool.modes.contains(mode))
         .map(|mode| {
             let measured = training
                 .clone()
+                .map_err(Failure::before)
                 .and_then(|training| measure_mode(mode, tool, bench, training));
             Run {
                 tool: tool.name.clone(),
@@ -90,18 +177,27 @@ pub fn tool(tool: &Tool, bench: &Bench) -> (ToolInfo, Vec<Run>) {
                 file_count: set.len(),
                 original_bytes: set.iter().map(|input| input.bytes).sum(),
                 threads: tool.threads,
-                outcome: measured.map_or_else(|error| Outcome::Failed { error }, Outcome::Measured),
+                outcome: measured.map_or_else(
+                    |failure| Outcome::Failed {
+                        error: failure.error,
+                        lost: failure.lost,
+                    },
+                    Outcome::Measured,
+                ),
             }
         })
         .collect();
     let info = ToolInfo {
         name: tool.name.clone(),
         version: version.ok(),
+        bit_exact: BitExact::of(&runs),
         threads: tool.threads,
         files: tool.files,
+        modes: tool.modes.clone(),
         train: tool.train.clone(),
         pack: tool.pack.clone(),
         unpack: tool.unpack.clone(),
+        search: tool.search.clone(),
     };
     (info, runs)
 }
@@ -112,7 +208,7 @@ fn measure_mode(
     tool: &Tool,
     bench: &Bench,
     training: Option<Training>,
-) -> Result<Measured, String> {
+) -> Result<Measured, Failure> {
     let set = bench.files(tool.files);
     let sizes = match mode {
         Mode::Tar => whole(tool, bench, set)?,
@@ -129,7 +225,14 @@ fn measure_mode(
         pack_peak_kib: sizes.pack.peak_kib,
         unpack_seconds: sizes.unpack.time.as_secs_f64(),
         unpack_peak_kib: sizes.unpack.peak_kib,
-        files_identical: sizes.identical,
+        search_seconds: sizes.search.map(|found| found.usage.time.as_secs_f64()),
+        search_peak_kib: sizes.search.map(|found| found.usage.peak_kib),
+        search_count: sizes.search.map(|found| found.count),
+        files_identical: sizes.back.identical,
+        files_json_equal: sizes.back.json_equal,
+        files_failed: sizes.files_failed,
+        failed_bytes: sizes.failed_bytes,
+        failure: sizes.failure,
     })
 }
 
@@ -182,67 +285,157 @@ fn write_samples(dir: &Path, files: &[&Input]) -> io::Result<()> {
     Ok(())
 }
 
-/// The files as one tar archive, written once per set of files and kept for the next tool.
-fn whole(tool: &Tool, bench: &Bench, set: &[&Input]) -> Result<Sizes, String> {
+/// The files as one tar archive, written once per set of files and kept for the next tool. A
+/// file is checked as JSON only when the unpacked archive holds it under its path with other
+/// bytes; an archive that does not read back gives no file back.
+fn whole(tool: &Tool, bench: &Bench, set: &[&Input]) -> Result<Sizes, Failure> {
     let archive = bench.path(&format!("{}.tar", tool.files.name()));
     if !archive.exists() {
-        write_tar(&archive, set).map_err(|err| format!("tar: {err}"))?;
+        let written = write_tar(&archive, set);
+        written.map_err(|err| Failure::before(format!("tar: {err}")))?;
     }
-    let (packed_bytes, pack, unpack) = round_trip(tool, bench, &archive)?;
-    let unpacked = read_tar(&bench.path("unpacked")).unwrap_or_default();
-    let identical = set
-        .iter()
-        .filter(|input| unpacked.get(&input.path) == Some(&input.sha256))
-        .count();
-    Ok(Sizes {
-        packed_bytes,
-        pack,
-        unpack,
-        identical,
-    })
-}
-
-/// The files one by one: sizes and times added up, the largest peak.
-fn each(tool: &Tool, bench: &Bench, set: &[&Input]) -> Result<Sizes, String> {
     let mut sizes = Sizes::default();
+    sizes.add(round_trip(tool, bench, &archive).map_err(Failure::lost)?);
+    sizes.found(search(tool, bench).map_err(Failure::before)?);
+    let unpacked = bench.path("unpacked");
+    let digests = read_tar(&unpacked).unwrap_or_default();
+    let mut differ = BTreeMap::new();
     for input in set {
-        let (packed_bytes, pack, unpack) = round_trip(tool, bench, &input.source)?;
-        sizes.packed_bytes = sizes.packed_bytes.saturating_add(packed_bytes);
-        sizes.pack = sizes.pack.and(pack);
-        sizes.unpack = sizes.unpack.and(unpack);
-        let back = File::open(bench.path("unpacked")).and_then(digest);
-        if back.is_ok_and(|(_, sha256)| sha256 == input.sha256) {
-            sizes.identical = sizes.identical.saturating_add(1);
+        match digests.get(&input.path) {
+            Some(sha256) if *sha256 == input.sha256 => {
+                sizes.back.identical = sizes.back.identical.saturating_add(1);
+            }
+            Some(_) => {
+                differ.insert(input.path.as_str(), *input);
+            }
+            None => {}
         }
+    }
+    if !differ.is_empty() {
+        sizes.back.json_equal = json_equal_in_tar(&unpacked, &differ).unwrap_or_default();
     }
     Ok(sizes)
 }
 
+/// How many files of `differ`, by their path in the tar archive, hold the same JSON records as
+/// their original.
+fn json_equal_in_tar(archive: &Path, differ: &BTreeMap<&str, &Input>) -> io::Result<usize> {
+    let mut count = 0_usize;
+    let walked = walk_tar(archive, |path, content| {
+        let equal = match differ.get(path) {
+            Some(input) => same_records(&input.source, content)?,
+            None => false,
+        };
+        count = count.saturating_add(usize::from(equal));
+        Ok(())
+    });
+    walked.map(|()| count)
+}
+
+/// The files one by one: sizes and times added up, the largest peak. A file whose pack or
+/// unpack fails is counted as failed and left out of the numbers; when every file fails, the
+/// run fails with the first error.
+fn each(tool: &Tool, bench: &Bench, set: &[&Input]) -> Result<Sizes, Failure> {
+    let mut sizes = Sizes::default();
+    let unpacked = bench.path("unpacked");
+    for input in set {
+        match round_trip(tool, bench, &input.source) {
+            Ok(trip) => {
+                sizes.add(trip);
+                sizes.back = sizes.back.and(came_back(input, &unpacked));
+                sizes.found(search(tool, bench).map_err(Failure::before)?);
+            }
+            Err(error) => sizes.fail(input, error),
+        }
+    }
+    if sizes.files_failed == set.len() {
+        return Err(Failure::lost(sizes.failure.unwrap_or_default()));
+    }
+    Ok(sizes)
+}
+
+/// How the file `unpacked` came back: byte-identical, only JSON-equal, or neither.
+fn came_back(input: &Input, unpacked: &Path) -> Back {
+    let back = File::open(unpacked).and_then(digest);
+    if back.is_ok_and(|(_, sha256)| sha256 == input.sha256) {
+        return Back {
+            identical: 1,
+            json_equal: 0,
+        };
+    }
+    let equal = File::open(unpacked)
+        .and_then(|file| same_records(&input.source, BufReader::new(file)))
+        .unwrap_or(false);
+    Back {
+        identical: 0,
+        json_equal: usize::from(equal),
+    }
+}
+
+/// Whether `unpacked` holds the same JSON records as the file `original`.
+fn same_records(original: &Path, unpacked: impl BufRead) -> io::Result<bool> {
+    let original = BufReader::new(File::open(original)?);
+    equal::json_equal(original, unpacked)
+}
+
 /// Packs `input` to `packed` and unpacks that to `unpacked` in the scratch directory, both
 /// removed first. Returns the packed size and the usage of both commands.
-fn round_trip(tool: &Tool, bench: &Bench, input: &Path) -> Result<(u64, Usage, Usage), String> {
-    let (packed, unpacked, dict) = (
-        bench.path("packed"),
-        bench.path("unpacked"),
-        bench.path("dict"),
-    );
+fn round_trip(tool: &Tool, bench: &Bench, input: &Path) -> Result<Trip, String> {
+    let (packed, unpacked) = (bench.path("packed"), bench.path("unpacked"));
     remove(&packed);
     remove(&unpacked);
-    let threads = tool.threads.to_string();
-    let peak = bench.path("peak");
-    let step = |name: &str, command: &str, from: &Path, to: &Path| {
-        let vars = [
-            ("IN", from.as_os_str()),
-            ("OUT", to.as_os_str()),
-            ("DICT", dict.as_os_str()),
-            ("THREADS", OsStr::new(&threads)),
-        ];
-        exec::measure(command, &vars, &peak).map_err(|err| format!("{name}: {err}"))
-    };
-    let pack = step("pack", &tool.pack, input, &packed)?;
+    let pack = step(tool, bench, ("pack", &tool.pack), input, &packed)?;
     let packed_bytes = fs::metadata(&packed).map_err(|err| format!("pack: no output: {err}"))?;
-    let unpack = step("unpack", &tool.unpack, &packed, &unpacked)?;
-    Ok((packed_bytes.len(), pack, unpack))
+    let unpack = step(tool, bench, ("unpack", &tool.unpack), &packed, &unpacked)?;
+    Ok(Trip {
+        packed_bytes: packed_bytes.len(),
+        pack,
+        unpack,
+    })
+}
+
+/// Runs the search of `tool`, if it has one, on `packed` in the scratch directory. `$OUT` is
+/// the file `found`, removed first, in which the command must leave the number of matches:
+/// writing the count to a file keeps tools such as GNU grep from stopping at the first match,
+/// which they do when the output goes nowhere.
+fn search(tool: &Tool, bench: &Bench) -> Result<Option<Found>, String> {
+    let Some(command) = &tool.search else {
+        return Ok(None);
+    };
+    let found = bench.path("found");
+    remove(&found);
+    let usage = step(
+        tool,
+        bench,
+        ("search", command),
+        &bench.path("packed"),
+        &found,
+    )?;
+    let text = fs::read_to_string(&found).unwrap_or_default();
+    let count = text
+        .trim()
+        .parse()
+        .map_err(|_| "search: no count of matches in $OUT")?;
+    Ok(Some(Found { usage, count }))
+}
+
+/// Runs the step `name` with `command` under GNU time, with `$IN` and `$OUT`, `$DICT` and
+/// `$THREADS` set.
+fn step(
+    tool: &Tool,
+    bench: &Bench,
+    (name, command): (&str, &str),
+    from: &Path,
+    to: &Path,
+) -> Result<Usage, String> {
+    let (dict, threads) = (bench.path("dict"), tool.threads.to_string());
+    let vars = [
+        ("IN", from.as_os_str()),
+        ("OUT", to.as_os_str()),
+        ("DICT", dict.as_os_str()),
+        ("THREADS", OsStr::new(&threads)),
+    ];
+    exec::measure(command, &vars, &bench.path("peak")).map_err(|err| format!("{name}: {err}"))
 }
 
 /// Removes a file that may not be there.
@@ -270,23 +463,39 @@ fn write_tar(archive: &Path, set: &[&Input]) -> io::Result<()> {
     fs::rename(partial, archive)
 }
 
-/// The SHA-256 of every file in a tar archive as [`write_tar`] writes it. Anything else is an
-/// error: a header that does not parse, a short file, or bytes after the two zero blocks.
+/// The SHA-256 of every file in a tar archive as [`write_tar`] writes it.
 fn read_tar(archive: &Path) -> io::Result<BTreeMap<String, [u8; 32]>> {
-    let mut reader = BufReader::new(File::open(archive)?);
     let mut files = BTreeMap::new();
+    walk_tar(archive, |path, content| {
+        let (_, sha256) = digest(content)?;
+        files.insert(path.to_owned(), sha256);
+        Ok(())
+    })?;
+    Ok(files)
+}
+
+/// Calls `visit` with the path and the content of every file in a tar archive as [`write_tar`]
+/// writes it; what `visit` leaves unread is skipped. Anything else is an error: a header that
+/// does not parse, a short file, or bytes after the two zero blocks.
+fn walk_tar(
+    archive: &Path,
+    mut visit: impl FnMut(&str, &mut dyn BufRead) -> io::Result<()>,
+) -> io::Result<()> {
+    let mut reader = BufReader::new(File::open(archive)?);
     let mut block = [0; tar::BLOCK];
     loop {
         reader.read_exact(&mut block)?;
         let Some((path, size)) = tar::parse(&block).map_err(io::Error::other)? else {
             break;
         };
-        let (read, sha256) = digest((&mut reader).take(size))?;
+        let mut content = (&mut reader).take(size);
+        visit(&path, &mut content)?;
+        io::copy(&mut content, &mut io::sink())?;
+        let short = content.limit();
         let skipped = io::copy(&mut (&mut reader).take(tar::padding(size)), &mut io::sink())?;
-        if read != size || skipped != tar::padding(size) {
+        if short != 0 || skipped != tar::padding(size) {
             return Err(io::ErrorKind::UnexpectedEof.into());
         }
-        files.insert(path, sha256);
     }
     reader.read_exact(&mut block)?;
     let mut rest = Vec::new();
@@ -294,7 +503,7 @@ fn read_tar(archive: &Path) -> io::Result<BTreeMap<String, [u8; 32]>> {
     if block.iter().any(|&byte| byte != 0) || !rest.is_empty() {
         return Err(io::Error::other("bytes after the end of the archive"));
     }
-    Ok(files)
+    Ok(())
 }
 
 /// The size and SHA-256 of everything `reader` gives.

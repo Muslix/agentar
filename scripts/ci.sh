@@ -67,6 +67,10 @@ EXCEPTION_PROBES="scripts/exception-probes"
 # check_bench_image.
 IMAGE_PROBES="scripts/bench-image-probes"
 
+# Runs of the built-in list of bench run (bench/tools.json), checked by the acceptance: two per
+# tool, one for clp-s, which runs file by file only.
+RUNS=15
+
 usage() {
   echo "usage: scripts/ci.sh [all|docs|static|tests|acceptance|changes [<base>]|gate <result>...]" >&2
   exit 2
@@ -737,17 +741,17 @@ check_acceptance() {
 }
 
 # bench run with the release binary $bin on the invented fixtures as the test set `fixtures`,
-# with the stand-ins in $IMAGE_PROBES for zstd, xz and GNU time first on PATH; they pack by
-# copying (ADR 0013). It must succeed without a word on standard error, print exactly the
-# values.md it wrote, write a values.json with format 1 and ten runs that each got every file
-# back, and name no fixture file in either. Then the check of values.json is checked: a run in
-# which xz changes a byte must be red. Scratch files go to $out.
+# with the stand-ins in $IMAGE_PROBES for zstd, xz, zli, clp-s, dpkg-query and GNU time first on
+# PATH; they pack by copying (ADR 0013, ADR 0014). It must succeed without a word on standard
+# error, print exactly the values.md it wrote, write a values.json with format 1 and $RUNS runs
+# that each got every file back, and name no fixture file in either. Then the check of
+# values.json is checked: a run in which xz changes a byte must be red. Scratch files go to $out.
 check_run_acceptance() {
   step "acceptance: bench run on the invented fixtures, with stand-ins for the tools"
   local root="$out/run" tool results
   mkdir -p "$root/testdata" "$root/bin"
   cp -R bench/fixtures "$root/testdata/fixtures"
-  for tool in zstd xz time; do
+  for tool in zstd xz zli clp-s dpkg-query time; do
     ln -s "${PWD}/${IMAGE_PROBES}/fake-tool" "$root/bin/${tool}"
   done
   run_fixtures "$root"
@@ -757,7 +761,8 @@ check_run_acceptance() {
     exit 1
   fi
   check_run_values "${results[0]}/values.json"
-  if grep -E 'agent-a|agent-b|session-|trace-|archive' \
+  # `archive/` is a fixture directory; clp-s has an option `--single-file-archive`.
+  if grep -E 'agent-a|agent-b|session-|trace-|archive/' \
     "${results[0]}/values.json" "${results[0]}/values.md" >&2; then
     echo "acceptance: a fixture name is in the results of bench run, see above" >&2
     exit 1
@@ -788,17 +793,17 @@ run_fixtures() {
   fi
 }
 
-# check_run_values <values.json>: format 1 and ten runs, each with files_identical equal to
+# check_run_values <values.json>: format 1 and $RUNS runs, each with files_identical equal to
 # file_count. Reads the pretty-printed layout bench writes, one field per line.
 check_run_values() {
-  awk '
+  awk -v want="$RUNS" '
     /^  "format": 1,$/ { format = 1 }
     /^      "file_count": / { count = $2 + 0; runs++ }
     /^      "files_identical": / { if ($2 + 0 == count) back++ }
     END {
-      if (format && runs == 10 && back == 10) exit 0
-      printf "acceptance: %s: format 1: %s, runs: %d, runs with every file back: %d; expected yes, 10, 10\n", \
-        FILENAME, (format ? "yes" : "no"), runs, back > "/dev/stderr"
+      if (format && runs == want && back == want) exit 0
+      printf "acceptance: %s: format 1: %s, runs: %d, runs with every file back: %d; expected yes, %d, %d\n", \
+        FILENAME, (format ? "yes" : "no"), runs, back, want, want > "/dev/stderr"
       exit 1
     }' "$1"
 }

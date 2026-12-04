@@ -20,11 +20,17 @@
     {
       "name": "zstd -D",
       "version": "v1",
+      "bit_exact": "no",
       "threads": 1,
       "files": "measure",
+      "modes": [
+        "tar",
+        "per-file"
+      ],
       "train": "zstd --train | x",
       "pack": "zstd \"$IN\"",
-      "unpack": "zstd -d"
+      "unpack": "zstd -d",
+      "search": "zstd -dc \"$IN\" | grep -c x"
     }
   ],
   "runs": [
@@ -32,7 +38,7 @@
       "tool": "zstd -D",
       "mode": "tar",
       "files": "measure",
-      "file_count": 2,
+      "file_count": 3,
       "original_bytes": 3000,
       "threads": 1,
       "packed_bytes": 900,
@@ -44,7 +50,14 @@
       "pack_peak_kib": 1536,
       "unpack_seconds": 0.0625,
       "unpack_peak_kib": 1024,
-      "files_identical": 2
+      "search_seconds": 0.25,
+      "search_peak_kib": 512,
+      "search_count": 7,
+      "files_identical": 1,
+      "files_json_equal": 1,
+      "files_failed": 1,
+      "failed_bytes": 500,
+      "failure": "unpack: ended with exit status: 2"
     },
     {
       "tool": "zstd -D",
