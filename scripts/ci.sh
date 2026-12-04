@@ -15,10 +15,18 @@
 #               non-test code matches scripts/lint-exceptions.txt; the probes show each rule
 #               catching its case; ADR 0006) and the dependency gate (cargo deny: licenses, advisories,
 #               duplicates, sources; ADR 0004)
-#   tests       all tests of the workspace under cargo-llvm-cov: red below 100 % of lines,
-#               report in coverage/lcov.info (ADR 0002)
+#   tests       bench/selftest.sh and scripts/bench-image.sh with stand-ins for the tools of the
+#               benchmark image, no Docker needed (ADR 0010, ADR 0013); then all tests of the
+#               workspace (bench run among them, with the same stand-ins)
+#               under cargo-llvm-cov: red below 100 % of lines, report in coverage/lcov.info
+#               (ADR 0002)
 #   acceptance  builds bench in release mode, runs it on the invented fixtures and compares
-#               every output byte for byte with its golden file (ADR 0005)
+#               every output byte for byte with its golden file (ADR 0005); runs bench fetch
+#               on the fixtures as a test set that is in place already, without network
+#               (ADR 0011); runs bench run on the fixtures with stand-ins for the tools and
+#               checks values.json, values.md and the analysis next to them (ADR 0013,
+#               ADR 0016); runs bench report on invented values, compared with its golden
+#               file, and on the results of that run (ADR 0015)
 #   changes     path filter for the `changes` job (xtask changes, ADR 0008): prints only the
 #               line code=false when nothing but documentation changed since <base> (README.md,
 #               LICENSE-*, Markdown below docs/), else code=true; always code=true without
@@ -57,6 +65,21 @@ EXCEPTIONS="scripts/lint-exceptions.txt"
 # check_exception_probes.
 EXCEPTION_PROBES="scripts/exception-probes"
 
+# Benchmark image probes: a stand-in for its tools and the self-test's output with it, see
+# check_bench_image.
+IMAGE_PROBES="scripts/bench-image-probes"
+
+# The fixed subset of a test set (ADR 0016): bench/testsets/<set>-subset.csv holds the rows of
+# <set>.csv taken in the order of the SHA-256 of the seed, a newline and the path, each kept
+# while the total stays at most the limit (a file that would cross it is skipped), listed in
+# path order. See subset_of.
+SUBSET_SEED="agentar-subset-1"
+SUBSET_MAX_BYTES=100000000
+
+# Runs of the built-in list of bench run (bench/tools.json), checked by the acceptance: two per
+# tool, one for clp-s, which runs file by file only.
+RUNS=21
+
 usage() {
   echo "usage: scripts/ci.sh [all|docs|static|tests|acceptance|changes [<base>]|gate <result>...]" >&2
   exit 2
@@ -77,10 +100,22 @@ check_docs() {
   echo "docs: no agent files tracked"
 
   step "docs: test set lists"
-  local list
+  local list full
   for list in bench/testsets/*.csv; do
     [ -e "$list" ] || continue
-    check_testset "$list"
+    case "$list" in
+      *-subset.csv)
+        full="${list%-subset.csv}.csv"
+        check_testset "$list" 1
+        if ! subset_of "$full" | diff -u - "$list" >&2; then
+          echo "docs: ${list} is not the subset of ${full} (seed ${SUBSET_SEED}, at most" \
+            "${SUBSET_MAX_BYTES} bytes), see above (-expected +actual)" >&2
+          exit 1
+        fi
+        echo "docs: ${list} is the subset of ${full}"
+        ;;
+      *) check_testset "$list" 300000000 ;;
+    esac
   done
 
   step "docs: coverage exclusions have a reason"
@@ -566,7 +601,105 @@ install_tool() {
   fi
 }
 
+# The self-test of the benchmark image and the script that builds it, checked without Docker:
+# ${IMAGE_PROBES}/fake-tool stands in for every tool and packs by copying (ADR 0010). The image
+# itself is built and tested by hand with `scripts/bench-image.sh --selftest`.
+check_bench_image() {
+  step "tests: bench/selftest.sh and scripts/bench-image.sh with stand-ins for the tools"
+  local tmp tool clp_row
+  tmp="$(mktemp -d)"
+  # Expanded now: $tmp is local to this function.
+  trap "rm -rf '${tmp}'" EXIT
+  mkdir "${tmp}/bin"
+  for tool in zstd xz zli clp-s dpkg-query time docker; do
+    ln -s "${PWD}/${IMAGE_PROBES}/fake-tool" "${tmp}/bin/${tool}"
+  done
+
+  # Every tool returns every file: the whole output is known, and nothing goes to stderr.
+  expect_fake_run "$tmp" 0 "| \`xz -9e\` | formatted.jsonl | identical |" bash bench/selftest.sh
+  if [ -s "${tmp}/stderr" ] || ! diff -u "${IMAGE_PROBES}/selftest.stdout" "${tmp}/stdout" >&2; then
+    echo "tests: bench/selftest.sh differs from ${IMAGE_PROBES}/selftest.stdout (-expected +actual)" >&2
+    exit 1
+  fi
+  # OpenZL and clp-s may change bytes: a result, not an error. zstd and xz may not.
+  clp_row="| \`clp-s c --single-file-archive --compression-level 19 / x --ordered\` | compact.jsonl"
+  expect_fake_run "$tmp" 0 "${clp_row} | differs |" FAKE_CHANGE=clp-s bash bench/selftest.sh
+  expect_fake_run "$tmp" 0 "| \`zli --profile serial -l 9\` | compact.jsonl | differs |" \
+    FAKE_CHANGE=zli bash bench/selftest.sh
+  expect_fake_run "$tmp" 1 "selftest: zstd -19 --long=31 must return compact.jsonl byte-identical" \
+    FAKE_CHANGE=zstd bash bench/selftest.sh
+  expect_fake_run "$tmp" 1 "selftest: xz -9e must return formatted.jsonl byte-identical" \
+    FAKE_CHANGE=xz bash bench/selftest.sh
+  # A tool that fails is red, for OpenZL and clp-s too, and so is a missing peak memory.
+  expect_fake_run "$tmp" 1 "selftest: zli --profile lz <trained> failed on compact.jsonl" \
+    FAKE_FAIL=zli bash bench/selftest.sh
+  expect_fake_run "$tmp" 1 \
+    "selftest: clp-s c --single-file-archive --compression-level 19 / x --ordered failed on" \
+    FAKE_FAIL=clp-s bash bench/selftest.sh
+  expect_fake_run "$tmp" 1 "selftest: GNU time reported no peak memory" \
+    FAKE_CHANGE=time bash bench/selftest.sh
+
+  # The build script builds with the tracked files as context and runs the self-test, bench
+  # fetch or bench run only when asked, as the calling user. Only bench fetch has network, and
+  # it may write only to testdata/ and bench/testsets/ (ADR 0016).
+  local build="docker build --file bench/Dockerfile --tag agentar-bench -"
+  local user="--rm --user $(id -u):$(id -g)"
+  local offline="--rm --network none --user $(id -u):$(id -g)"
+  expect_fake_run "$tmp" 0 "" scripts/bench-image.sh
+  expect_docker_calls "$tmp" "$build"
+  expect_fake_run "$tmp" 0 "" scripts/bench-image.sh --selftest
+  expect_docker_calls "$tmp" "$build" \
+    "docker run ${offline} --volume ${PWD}/bench/selftest.sh:/selftest.sh:ro agentar-bench bash /selftest.sh"
+  expect_fake_run "$tmp" 0 "" scripts/bench-image.sh --fetch public-agents
+  expect_docker_calls "$tmp" "$build" \
+    "docker run ${user} --volume ${PWD}:/work:ro --volume ${PWD}/testdata:/work/testdata --volume ${PWD}/bench/testsets:/work/bench/testsets agentar-bench bench fetch public-agents"
+  expect_fake_run "$tmp" 0 "" scripts/bench-image.sh --run public-agents
+  expect_docker_calls "$tmp" "$build" \
+    "docker run ${offline} --volume ${PWD}:/work --volume ${PWD}/testdata:/work/testdata:ro agentar-bench bench run public-agents"
+  local wrong
+  for wrong in "--selftest --other" "--fetch" "--fetch a b" "--run" "--run a b" "--other"; do
+    # Word splitting on purpose: each case is a list of arguments.
+    # shellcheck disable=SC2086
+    expect_fake_run "$tmp" 2 \
+      "usage: scripts/bench-image.sh [--selftest | --fetch <testset> | --run <testset>]" \
+      scripts/bench-image.sh $wrong
+    expect_docker_calls "$tmp"
+  done
+  rm -rf "$tmp"
+  trap - EXIT
+}
+
+# expect_fake_run <dir> <status> <text> [<VAR=value>...] <command>...: runs <command> with the
+# stand-ins in <dir>/bin first on PATH and the variables set; it must end with <status> and
+# print <text> (unless empty) to standard output or error, kept in <dir>/stdout and <dir>/stderr.
+# The calls of the docker stand-in go to <dir>/docker.log, emptied first.
+expect_fake_run() {
+  local dir="$1" want="$2" text="$3" status=0
+  shift 3
+  : >"${dir}/docker.log"
+  env -u FAKE_CHANGE -u FAKE_FAIL PATH="${dir}/bin:${PATH}" FAKE_LOG="${dir}/docker.log" "$@" \
+    >"${dir}/stdout" 2>"${dir}/stderr" || status=$?
+  if [ "$status" -ne "$want" ] ||
+    { [ -n "$text" ] && ! grep -q -F -- "$text" "${dir}/stdout" "${dir}/stderr"; }; then
+    echo "tests: $* ended with status ${status}, expected ${want} and '${text}', output:" >&2
+    cat "${dir}/stdout" "${dir}/stderr" >&2
+    exit 1
+  fi
+  echo "tests: as expected: $*"
+}
+
+# expect_docker_calls <dir> [<call>...]: the docker stand-in was called exactly so, in order.
+expect_docker_calls() {
+  local dir="$1"
+  shift
+  if ! printf '%s\n' "$@" | sed '/^$/d' | diff -u - "${dir}/docker.log" >&2; then
+    echo "tests: unexpected docker calls (-expected +actual)" >&2
+    exit 1
+  fi
+}
+
 check_tests() {
+  check_bench_image
   install_tool cargo-llvm-cov "$LLVM_COV_VERSION"
   step "tests: cargo llvm-cov (all tests, report in coverage/lcov.info)"
   # The report is written before the gate decides, so CI uploads it even when red. Files are
@@ -620,6 +753,11 @@ check_acceptance() {
   expect_output "${GOLDEN}/inventory-json.stdout" inventory bench/fixtures/ --json
   expect_output "${GOLDEN}/proto-table.stdout" proto bench/fixtures/
   expect_output "${GOLDEN}/proto-json.stdout" proto bench/fixtures/ --json
+  expect_output "${GOLDEN}/analyze-table.stdout" analyze bench/fixtures/
+  expect_output "${GOLDEN}/analyze-json.stdout" analyze bench/fixtures/ --json
+
+  check_fetch_acceptance
+  check_run_acceptance
 
   step "acceptance: a wrong output is red"
   # Checks the check: a golden file with one byte more than bench prints must fail.
@@ -631,10 +769,195 @@ check_acceptance() {
   echo "acceptance: a wrong output is caught"
 }
 
-# Test set lists (bench/testsets/*.csv): fixed header, eight fields, pinned https URL, SPDX
-# license, size, SHA-256, date, unique relative paths, total between 300 and 800 MB.
+# bench run with the release binary $bin on the invented fixtures as the test set `fixtures`,
+# with the stand-ins in $IMAGE_PROBES for zstd, xz, zli, clp-s, dpkg-query and GNU time first on
+# PATH; they pack by copying (ADR 0013, ADR 0014). The prototype entries call $bin itself as
+# `bench` (ADR 0020). It must succeed without a word on standard
+# error, print exactly the values.md it wrote, write a values.json with format 1 and $RUNS runs
+# that each got every file back, write the analysis of bench analyze (the golden files) next to
+# them (ADR 0016), and name no fixture file in any of them (the analysis names its sources, the
+# directories, as bench analyze does). Then the check of values.json is checked: a run in which
+# xz changes a byte must be red. Scratch files go to $out.
+check_run_acceptance() {
+  step "acceptance: bench run on the invented fixtures, with stand-ins for the tools"
+  local root="$out/run" tool results
+  mkdir -p "$root/testdata" "$root/bin"
+  cp -R bench/fixtures "$root/testdata/fixtures"
+  for tool in zstd xz zli clp-s dpkg-query time; do
+    ln -s "${PWD}/${IMAGE_PROBES}/fake-tool" "$root/bin/${tool}"
+  done
+  ln -s "$bin" "$root/bin/bench"
+  run_fixtures "$root"
+  results=("$root"/results/*-fixtures)
+  if [ "${#results[@]}" -ne 1 ] || ! diff -u "${results[0]}/values.md" "$out/stdout" >&2; then
+    echo "acceptance: bench run fixtures did not print the values.md it wrote" >&2
+    exit 1
+  fi
+  check_run_values "${results[0]}/values.json"
+  if ! diff -u "${GOLDEN}/analyze-table.stdout" "${results[0]}/analysis.md" >&2 ||
+    ! diff -u "${GOLDEN}/analyze-json.stdout" "${results[0]}/analysis.json" >&2; then
+    echo "acceptance: the analysis of bench run fixtures is not that of bench analyze" >&2
+    exit 1
+  fi
+  # `archive/` is a fixture directory; clp-s has an option `--single-file-archive`.
+  if grep -E 'agent-a|agent-b|session-|trace-|archive/' \
+    "${results[0]}/values.json" "${results[0]}/values.md" "${results[0]}/report.md" >&2 ||
+    grep -E 'session-|trace-|archive/|"type"' \
+      "${results[0]}/analysis.json" "${results[0]}/analysis.md" >&2; then
+    echo "acceptance: a fixture name is in the results of bench run, see above" >&2
+    exit 1
+  fi
+  echo "acceptance: bench run fixtures wrote the analysis, values.json, values.md and" \
+    "report.md, every file came back"
+
+  check_report_acceptance "${results[0]}"
+
+  step "acceptance: a tool that changes a byte is red"
+  run_fixtures "$root" FAKE_CHANGE=xz
+  if check_run_values "${results[0]}/values.json" 2>/dev/null; then
+    echo "acceptance: xz changing a byte went unnoticed in values.json" >&2
+    exit 1
+  fi
+  echo "acceptance: a changed byte is caught"
+}
+
+# check_report_acceptance <dir>: bench report with the release binary $bin. On a copy of the
+# invented values in $GOLDEN it must print and write exactly the golden report.md. On <dir>, the
+# results of bench run on the fixtures, it must print and write the report.md bench run wrote,
+# compare with both baselines of the built-in list and name no fixture file. Scratch files go
+# to $out.
+check_report_acceptance() {
+  local dir="$1"
+  step "acceptance: bench report on invented values, compared with ${GOLDEN}/report.md"
+  mkdir -p "$out/report"
+  cp "${GOLDEN}/report-values.json" "$out/report/values.json"
+  expect_output "${GOLDEN}/report.md" report "$out/report"
+  if ! diff -u "${GOLDEN}/report.md" "$out/report/report.md" >&2; then
+    echo "acceptance: bench report did not write the report it printed" >&2
+    exit 1
+  fi
+
+  step "acceptance: bench report on the results of bench run fixtures"
+  # bench run wrote report.md; bench report must print and write the same.
+  cp "${dir}/report.md" "$out/run-report.md"
+  expect_output "$out/run-report.md" report "$dir"
+  if ! diff -u "$out/run-report.md" "${dir}/report.md" >&2; then
+    echo "acceptance: bench report wrote another report than bench run" >&2
+    exit 1
+  fi
+  local baselines='Baseline of `vs baseline`: `zstd -19 --long=31` (files: all), `zstd -19 --long=31 (measure split)` (files: measure).'
+  if ! grep -qxF "$baselines" "${dir}/report.md"; then
+    echo "acceptance: the report of bench run fixtures does not name both baselines" >&2
+    exit 1
+  fi
+  if grep -E 'agent-a|agent-b|session-|trace-|archive/' "${dir}/report.md" >&2; then
+    echo "acceptance: a fixture name is in the report of bench run, see above" >&2
+    exit 1
+  fi
+  echo "acceptance: bench report wrote the report of bench run fixtures"
+}
+
+# run_fixtures <root> [<VAR=value>...]: runs `bench run fixtures` from <root> with the
+# stand-ins in <root>/bin first on PATH and the variables set; it must succeed and write
+# nothing to standard error. Output goes to $out/stdout and $out/stderr.
+run_fixtures() {
+  local root="$1" status=0
+  shift
+  (cd "$root" && env -u FAKE_CHANGE -u FAKE_FAIL PATH="${root}/bin:${PATH}" "$@" "$bin" run fixtures) \
+    >"$out/stdout" 2>"$out/stderr" || status=$?
+  if [ "$status" -ne 0 ] || [ -s "$out/stderr" ]; then
+    echo "acceptance: bench run fixtures $* exited with status ${status}, standard error:" >&2
+    cat "$out/stderr" >&2
+    exit 1
+  fi
+}
+
+# check_run_values <values.json>: format 1 and $RUNS runs, each with files_identical equal to
+# file_count. Reads the pretty-printed layout bench writes, one field per line.
+check_run_values() {
+  awk -v want="$RUNS" '
+    /^  "format": 1,$/ { format = 1 }
+    /^      "file_count": / { count = $2 + 0; runs++ }
+    /^      "files_identical": / { if ($2 + 0 == count) back++ }
+    END {
+      if (format && runs == want && back == want) exit 0
+      printf "acceptance: %s: format 1: %s, runs: %d, runs with every file back: %d; expected yes, %d, %d\n", \
+        FILENAME, (format ? "yes" : "no"), runs, back, want, want > "/dev/stderr"
+      exit 1
+    }' "$1"
+}
+
+# bench fetch with the release binary $bin on a test set made of the invented fixtures, every
+# file in place already, so nothing is downloaded: the first run writes the lock file, which
+# sha256sum accepts; the next run checks against it; a changed file is red and left as it is.
+# Scratch files go to $out.
+check_fetch_acceptance() {
+  step "acceptance: bench fetch on the invented fixtures as a test set, without network"
+  local root="$out/fetch"
+  mkdir -p "$root/bench/testsets" "$root/testdata"
+  cp -R bench/fixtures "$root/testdata/fixtures"
+  {
+    echo "path,url,source,license,format,size_bytes,sha256,retrieved_at"
+    (cd "$root/testdata/fixtures" && find . -type f | sed 's|^\./||' | LC_ALL=C sort |
+      while read -r file; do
+        printf '%s,https://example.org/%s,https://example.org,MIT,fixture-jsonl,%s,%s,2026-12-04\n' \
+          "$file" "$file" "$(wc -c <"$file" | tr -d ' ')" "$(sha256sum "$file" | cut -d' ' -f1)"
+      done)
+  } >"$root/bench/testsets/fixtures.csv"
+
+  expect_fetch "$root" 0 "fixtures: 5 files in testdata/fixtures match bench/testsets/fixtures.csv (0 fetched, 5 present)
+wrote bench/testsets/fixtures.lock"
+  if ! (cd "$root/testdata/fixtures" && sha256sum --quiet -c ../../bench/testsets/fixtures.lock); then
+    echo "acceptance: sha256sum does not accept the lock file that bench fetch wrote" >&2
+    exit 1
+  fi
+  echo "acceptance: sha256sum accepts the lock file"
+  expect_fetch "$root" 0 "fixtures: 5 files in testdata/fixtures match bench/testsets/fixtures.lock (0 fetched, 5 present)"
+
+  printf '\n' >>"$root/testdata/fixtures/agent-b/trace-1.jsonl"
+  cp "$root/testdata/fixtures/agent-b/trace-1.jsonl" "$out/changed"
+  expect_fetch "$root" 1 ""
+  if ! grep -q -F "bench fetch: agent-b/trace-1.jsonl: changed: " "$out/stderr" ||
+    ! grep -q -F "bench fetch: fixtures: 1 of 5 files missing or wrong" "$out/stderr" ||
+    ! cmp -s "$out/changed" "$root/testdata/fixtures/agent-b/trace-1.jsonl"; then
+    echo "acceptance: bench fetch did not report the changed file or touched it:" >&2
+    cat "$out/stderr" >&2
+    exit 1
+  fi
+  echo "acceptance: a changed file is reported and left as it is"
+}
+
+# expect_fetch <root> <status> <stdout>: runs `bench fetch fixtures` from <root>; it must end
+# with <status> and print exactly <stdout> (plus a newline unless empty), and nothing to
+# standard error when it succeeds. Output goes to $out/stdout and $out/stderr.
+expect_fetch() {
+  local root="$1" want="$2" expected="$3" status=0
+  (cd "$root" && "$bin" fetch fixtures) >"$out/stdout" 2>"$out/stderr" || status=$?
+  if [ "$status" -ne "$want" ] || { [ "$want" -eq 0 ] && [ -s "$out/stderr" ]; } ||
+    ! diff -u <(if [ -n "$expected" ]; then printf '%s\n' "$expected"; fi) "$out/stdout" >&2; then
+    echo "acceptance: bench fetch fixtures ended with status ${status}, expected ${want}:" >&2
+    cat "$out/stderr" >&2
+    exit 1
+  fi
+  echo "acceptance: bench fetch fixtures ended with status ${status} as expected"
+}
+
+# subset_of <list>: the subset of the test set list <list> with $SUBSET_SEED and
+# $SUBSET_MAX_BYTES, header first, as bench/testsets/<set>-subset.csv must hold it.
+subset_of() {
+  local row
+  head -n 1 "$1"
+  tail -n +2 "$1" | while IFS= read -r row; do
+    printf '%s %s\n' "$(printf '%s\n%s' "$SUBSET_SEED" "${row%%,*}" | sha256sum | cut -c1-64)" "$row"
+  done | LC_ALL=C sort | cut -d' ' -f2- |
+    awk -F, -v max="$SUBSET_MAX_BYTES" 'total + $6 <= max { total += $6; print }' | LC_ALL=C sort
+}
+
+# check_testset <list> <min bytes>: a test set list (bench/testsets/*.csv): fixed header, eight
+# fields, pinned https URL, SPDX license, size, SHA-256, date, unique relative paths, total
+# between <min bytes> and 800 MB.
 check_testset() {
-  awk -F, -v list="$1" '
+  awk -F, -v list="$1" -v min="$2" '
     function bad(msg) { printf "%s:%d: %s\n", list, NR, msg > "/dev/stderr"; failed = 1 }
     NR == 1 {
       if ($0 != "path,url,source,license,format,size_bytes,sha256,retrieved_at") bad("unexpected header")
@@ -651,7 +974,7 @@ check_testset() {
     $8 !~ /^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]$/ { bad("bad date") }
     { total += $6 }
     END {
-      if (total < 300000000 || total > 800000000) bad("total size " total " bytes outside 300-800 MB")
+      if (total < min || total > 800000000) bad("total size " total " bytes outside " min "-800000000")
       if (failed) exit 1
       printf "docs: %s ok (%d files)\n", list, NR - 1
     }' "$1"

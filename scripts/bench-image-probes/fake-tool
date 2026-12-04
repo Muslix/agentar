@@ -1,0 +1,113 @@
+#!/usr/bin/env bash
+# Stand-in for the tools of the benchmark image, so scripts/ci.sh can check bench/selftest.sh and
+# scripts/bench-image.sh without Docker. It is linked under the name of each tool it replaces
+# (zstd, xz, zli, clp-s, dpkg-query, time, docker) and packs by copying bytes; without -o, zstd
+# writes to standard output. `clp-s s --count` counts the lines that hold the pattern of its query.
+#   FAKE_CHANGE=<tool>  <tool> adds a byte to what it unpacks; GNU time reports no peak memory
+#   FAKE_FAIL=<tool>    <tool> fails when it unpacks
+#   FAKE_LOG=<file>     docker appends its arguments to <file>, reads a build context on
+#                       standard input and does nothing else
+set -euo pipefail
+
+tool="${0##*/}"
+
+case "$tool" in
+  docker)
+    echo "docker $*" >>"$FAKE_LOG"
+    # A build context on standard input is read, so the command that writes it ends normally.
+    if [ "${!#}" = - ]; then cat >/dev/null; fi
+    exit 0
+    ;;
+  dpkg-query)
+    printf '%s' "0.0-fake"
+    exit 0
+    ;;
+  time)
+    # time -f <format> -o <file> <command>...: runs the command, writes a peak of 1024 KiB.
+    [ "$1" = -f ] && [ "$3" = -o ] || exit 2
+    report="$4"
+    shift 4
+    "$@"
+    if [ "${FAKE_CHANGE:-}" = time ]; then : >"$report"; else echo 1024 >"$report"; fi
+    exit 0
+    ;;
+esac
+
+case "${1:-}" in
+  -V | -qV | --version)
+    echo "${tool} fake v0.0.0"
+    exit 0
+    ;;
+esac
+
+# Values of -o and -O are outputs, values of the other listed options are skipped, and every
+# other argument that is not an option is an operand: a subcommand, input, archive or directory.
+outputs=()
+operands=()
+unpack=0
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    -o | -O) outputs+=("$2") && shift 2 ;;
+    -D | -l | -v | --profile | --compressor | --compression-level | --threads | --max-time-secs)
+      shift 2
+      ;;
+    -d) unpack=1 && shift ;;
+    x | decompress) unpack=1 && operands+=("$1") && shift ;;
+    -*) shift ;;
+    *) operands+=("$1") && shift ;;
+  esac
+done
+
+if [ "$unpack" -eq 1 ] && [ "${FAKE_FAIL:-}" = "$tool" ]; then
+  echo "${tool}: fails on purpose" >&2
+  exit 1
+fi
+
+# emit <file>: writes <file> to standard output, with one byte more when unpacking for
+# FAKE_CHANGE=<tool>.
+emit() {
+  cat "$1"
+  if [ "$unpack" -eq 1 ] && [ "${FAKE_CHANGE:-}" = "$tool" ]; then printf '\n'; fi
+}
+
+last="${operands[${#operands[@]}-1]}"
+case "${tool}:${operands[0]}" in
+  zstd:* | zli:compress | zli:decompress)
+    if [ -d "$last" ]; then
+      echo trained >"${outputs[0]}"
+    elif [ "${#outputs[@]}" -eq 0 ]; then
+      emit "$last"
+    else
+      emit "$last" >"${outputs[0]}"
+    fi
+    ;;
+  zli:train)
+    for output in "${outputs[@]}"; do echo trained >"$output"; done
+    ;;
+  xz:*)
+    emit "$last"
+    ;;
+  clp-s:c)
+    mkdir -p "${operands[1]}"
+    cp "${operands[2]}" "${operands[1]}/archive"
+    ;;
+  clp-s:x)
+    # The archive directory or one archive file in it.
+    archive="${operands[1]}"
+    if [ -d "$archive" ]; then archive="${archive}/archive"; fi
+    mkdir -p "${operands[2]}"
+    emit "$archive" >"${operands[2]}/archive_0_1.jsonl"
+    ;;
+  clp-s:s)
+    # Like `clp-s s --count <archive> '*: "*<pattern>*"'`: the lines with <pattern> as JSON,
+    # nothing when there is none.
+    pattern="${operands[2]#\*: \"\*}"
+    pattern="${pattern%\*\"}"
+    count="$(grep -c -F -e "$pattern" "${operands[1]}" || true)"
+    if [ "$count" -gt 0 ]; then printf '{"archive_id":"archive","count":%s}\n' "$count"; fi
+    ;;
+  *)
+    echo "${tool}: unexpected arguments" >&2
+    exit 2
+    ;;
+esac

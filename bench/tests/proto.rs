@@ -79,7 +79,8 @@ fn every_fixture_comes_back_bit_for_bit() {
             (name, row["fallback_lines"].as_u64().expect("a count"))
         })
         .collect();
-    assert_eq!(fallback, [("agent-a", 0), ("agent-b", 0), ("agent-c", 3)]);
+    // agent-b: the line cut off at the end of its trace.
+    assert_eq!(fallback, [("agent-a", 0), ("agent-b", 1), ("agent-c", 3)]);
 }
 
 #[test]
@@ -95,12 +96,12 @@ fn uuids_and_timestamps_are_coded_only_when_they_come_back_as_written() {
             (name, count("timestamps"), count("uuids"))
         })
         .collect();
-    // agent-a: a session UUID and a timestamp in each of its 8 lines. agent-c: one of each in
-    // the edge cases; 9 timestamps and 7 UUIDs of the mixed notations, while 5 timestamps
-    // and 4 UUIDs that only look alike stay text.
+    // agent-a: the session, message and parent UUIDs and the timestamps of its 12 lines.
+    // agent-c: one of each in the edge cases; 9 timestamps and 7 UUIDs of the mixed notations,
+    // while 5 timestamps and 4 UUIDs that only look alike stay text.
     assert_eq!(
         coded,
-        [("agent-a", 8, 8), ("agent-b", 0, 0), ("agent-c", 10, 8)]
+        [("agent-a", 11, 32), ("agent-b", 0, 0), ("agent-c", 10, 8)]
     );
     assert_eq!(report["total"]["files_bit_exact"], 5, "{report}");
     let saved = report["total"]["code_saved_bytes"]
@@ -236,4 +237,95 @@ fn missing_directory_is_an_error() {
     let stderr = String::from_utf8(out.stderr).expect("UTF-8");
     let expected = format!("bench proto: {}: ", missing.display());
     assert!(stderr.starts_with(&expected), "{stderr}");
+}
+
+/// Runs `bench proto <args>`.
+fn step(args: &[&Path]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_bench"))
+        .arg("proto")
+        .args(args)
+        .output()
+        .expect("the bench binary starts")
+}
+
+/// `bench proto pack` and `unpack` give every fixture back, alone and with a dictionary that
+/// `bench proto train` wrote from the fixtures; they print nothing.
+#[test]
+fn pack_unpack_and_train_give_every_fixture_back() {
+    let scratch = Scratch::new("pack");
+    let mut fixtures = Vec::new();
+    let mut dirs = vec![PathBuf::from(FIXTURES)];
+    while let Some(dir) = dirs.pop() {
+        for entry in fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                dirs.push(path);
+            } else {
+                fixtures.push(path);
+            }
+        }
+    }
+    fixtures.sort();
+    assert_eq!(fixtures.len(), 5);
+    let samples = scratch.0.join("samples");
+    fs::create_dir_all(&samples).unwrap();
+    for (index, fixture) in fixtures.iter().enumerate() {
+        fs::copy(fixture, samples.join(index.to_string())).unwrap();
+    }
+    let dict = scratch.0.join("dict");
+    let out = step(&[Path::new("train"), &samples, &dict]);
+    assert!(out.status.success() && out.stdout.is_empty(), "{out:?}");
+    assert!(fs::metadata(&dict).unwrap().len() > 0);
+    let (packed, back) = (scratch.0.join("packed"), scratch.0.join("back"));
+    for fixture in &fixtures {
+        for with in [&[][..], &[Path::new("--dict"), &dict][..]] {
+            let pack = [&[Path::new("pack")][..], with, &[fixture, &packed]].concat();
+            let out = step(&pack);
+            assert!(out.status.success() && out.stdout.is_empty(), "{out:?}");
+            let unpack = [&[Path::new("unpack")][..], with, &[&packed, &back]].concat();
+            let out = step(&unpack);
+            assert!(out.status.success() && out.stdout.is_empty(), "{out:?}");
+            assert_eq!(fs::read(&back).unwrap(), fs::read(fixture).unwrap());
+        }
+    }
+}
+
+#[test]
+fn pack_unpack_and_train_fail_on_missing_or_broken_files() {
+    let scratch = Scratch::new("pack-errors");
+    let missing = scratch.0.join("missing");
+    let file = scratch.0.join("file");
+    fs::write(&file, b"not packed").unwrap();
+    let out_file = scratch.0.join("out");
+    let samples = scratch.0.join("samples");
+    fs::create_dir_all(samples.join("dir")).unwrap();
+    let cases: [(&[&Path], &str); 5] = [
+        (&[Path::new("pack"), &missing, &out_file], "No such file"),
+        (
+            &[
+                Path::new("pack"),
+                Path::new("--dict"),
+                &missing,
+                &file,
+                &out_file,
+            ],
+            "No such file",
+        ),
+        (
+            &[Path::new("unpack"), &file, &out_file],
+            "not a packed file of bench proto",
+        ),
+        (&[Path::new("train"), &missing, &out_file], "No such file"),
+        (&[Path::new("train"), &samples, &out_file], "Is a directory"),
+    ];
+    for (args, error) in cases {
+        let out = step(args);
+        assert_eq!(out.status.code(), Some(1), "{out:?}");
+        let stderr = String::from_utf8(out.stderr).unwrap();
+        assert!(
+            stderr.starts_with("bench proto: ") && stderr.contains(error),
+            "{stderr}"
+        );
+        assert!(!out_file.exists());
+    }
 }
