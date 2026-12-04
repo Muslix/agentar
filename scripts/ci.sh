@@ -20,7 +20,9 @@
 #               under cargo-llvm-cov: red below 100 % of lines, report in coverage/lcov.info
 #               (ADR 0002)
 #   acceptance  builds bench in release mode, runs it on the invented fixtures and compares
-#               every output byte for byte with its golden file (ADR 0005)
+#               every output byte for byte with its golden file (ADR 0005); runs bench fetch
+#               on the fixtures as a test set that is in place already, without network
+#               (ADR 0011)
 #   changes     path filter for the `changes` job (xtask changes, ADR 0008): prints only the
 #               line code=false when nothing but documentation changed since <base> (README.md,
 #               LICENSE-*, Markdown below docs/), else code=true; always code=true without
@@ -707,6 +709,8 @@ check_acceptance() {
   expect_output "${GOLDEN}/inventory-table.stdout" inventory bench/fixtures/
   expect_output "${GOLDEN}/inventory-json.stdout" inventory bench/fixtures/ --json
 
+  check_fetch_acceptance
+
   step "acceptance: a wrong output is red"
   # Checks the check: a golden file with one byte more than bench prints must fail.
   { cat "${GOLDEN}/inventory-table.stdout"; printf '\n'; } >"$out/wrong"
@@ -715,6 +719,61 @@ check_acceptance() {
     exit 1
   fi
   echo "acceptance: a wrong output is caught"
+}
+
+# bench fetch with the release binary $bin on a test set made of the invented fixtures, every
+# file in place already, so nothing is downloaded: the first run writes the lock file, which
+# sha256sum accepts; the next run checks against it; a changed file is red and left as it is.
+# Scratch files go to $out.
+check_fetch_acceptance() {
+  step "acceptance: bench fetch on the invented fixtures as a test set, without network"
+  local root="$out/fetch"
+  mkdir -p "$root/bench/testsets" "$root/testdata"
+  cp -R bench/fixtures "$root/testdata/fixtures"
+  {
+    echo "path,url,source,license,format,size_bytes,sha256,retrieved_at"
+    (cd "$root/testdata/fixtures" && find . -type f | sed 's|^\./||' | LC_ALL=C sort |
+      while read -r file; do
+        printf '%s,https://example.org/%s,https://example.org,MIT,fixture-jsonl,%s,%s,2026-12-04\n' \
+          "$file" "$file" "$(wc -c <"$file" | tr -d ' ')" "$(sha256sum "$file" | cut -d' ' -f1)"
+      done)
+  } >"$root/bench/testsets/fixtures.csv"
+
+  expect_fetch "$root" 0 "fixtures: 3 files in testdata/fixtures match bench/testsets/fixtures.csv (0 fetched, 3 present)
+wrote bench/testsets/fixtures.lock"
+  if ! (cd "$root/testdata/fixtures" && sha256sum --quiet -c ../../bench/testsets/fixtures.lock); then
+    echo "acceptance: sha256sum does not accept the lock file that bench fetch wrote" >&2
+    exit 1
+  fi
+  echo "acceptance: sha256sum accepts the lock file"
+  expect_fetch "$root" 0 "fixtures: 3 files in testdata/fixtures match bench/testsets/fixtures.lock (0 fetched, 3 present)"
+
+  printf '\n' >>"$root/testdata/fixtures/agent-b/trace-1.jsonl"
+  cp "$root/testdata/fixtures/agent-b/trace-1.jsonl" "$out/changed"
+  expect_fetch "$root" 1 ""
+  if ! grep -q -F "bench fetch: agent-b/trace-1.jsonl: changed: " "$out/stderr" ||
+    ! grep -q -F "bench fetch: fixtures: 1 of 3 files missing or wrong" "$out/stderr" ||
+    ! cmp -s "$out/changed" "$root/testdata/fixtures/agent-b/trace-1.jsonl"; then
+    echo "acceptance: bench fetch did not report the changed file or touched it:" >&2
+    cat "$out/stderr" >&2
+    exit 1
+  fi
+  echo "acceptance: a changed file is reported and left as it is"
+}
+
+# expect_fetch <root> <status> <stdout>: runs `bench fetch fixtures` from <root>; it must end
+# with <status> and print exactly <stdout> (plus a newline unless empty), and nothing to
+# standard error when it succeeds. Output goes to $out/stdout and $out/stderr.
+expect_fetch() {
+  local root="$1" want="$2" expected="$3" status=0
+  (cd "$root" && "$bin" fetch fixtures) >"$out/stdout" 2>"$out/stderr" || status=$?
+  if [ "$status" -ne "$want" ] || { [ "$want" -eq 0 ] && [ -s "$out/stderr" ]; } ||
+    ! diff -u <(if [ -n "$expected" ]; then printf '%s\n' "$expected"; fi) "$out/stdout" >&2; then
+    echo "acceptance: bench fetch fixtures ended with status ${status}, expected ${want}:" >&2
+    cat "$out/stderr" >&2
+    exit 1
+  fi
+  echo "acceptance: bench fetch fixtures ended with status ${status} as expected"
 }
 
 # Test set lists (bench/testsets/*.csv): fixed header, eight fields, pinned https URL, SPDX

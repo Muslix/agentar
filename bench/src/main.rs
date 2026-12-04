@@ -1,10 +1,11 @@
 //! `bench`, the benchmark tool of agentar.
 //!
 //! Phase 0 measures whether a structure-aware packer for agent logs is worth building, see
-//! `docs/adr/0001-measure-before-building.md`. `inventory` is implemented; the other
-//! subcommands are only a scaffold so far: each one has its help text and exits with an error
-//! when run.
+//! `docs/adr/0001-measure-before-building.md`. `fetch` and `inventory` are implemented; the
+//! other subcommands are only a scaffold so far: each one has its help text and exits with an
+//! error when run.
 
+mod fetch;
 mod inventory;
 
 use std::process::ExitCode;
@@ -25,7 +26,15 @@ struct Cli {
 #[derive(Debug, Clone, PartialEq, Eq, Subcommand)]
 enum Command {
     /// Download a public test set and check every file against its checksum list
-    Fetch,
+    ///
+    /// Run from the repository root. Reads the list bench/testsets/<TESTSET>.csv and puts every
+    /// file it names into testdata/<TESTSET>/, downloaded with curl. A file that is there
+    /// already is only checked, never replaced; a download is kept only when its SHA-256 matches.
+    ///
+    /// The first run writes the SHA-256 of every file to bench/testsets/<TESTSET>.lock
+    /// (`sha256sum` format); every later run checks against it. Missing or changed files and
+    /// failed downloads are reported, and the command then fails.
+    Fetch(fetch::Args),
     /// Count files, lines and bytes per source in a directory of logs
     ///
     /// Every subdirectory of DIR is one source, read recursively; files directly in DIR form
@@ -47,7 +56,7 @@ impl Command {
     /// The name of the subcommand as typed on the command line.
     fn name(&self) -> &'static str {
         match self {
-            Self::Fetch => "fetch",
+            Self::Fetch(_) => "fetch",
             Self::Inventory(_) => "inventory",
             Self::Analyze => "analyze",
             Self::Run => "run",
@@ -58,6 +67,16 @@ impl Command {
 
 fn main() -> ExitCode {
     match Cli::parse().command {
+        Command::Fetch(args) => match fetch::run(&args) {
+            Ok(summary) => {
+                print!("{summary}");
+                ExitCode::SUCCESS
+            }
+            Err(err) => {
+                eprintln!("bench fetch: {err}");
+                ExitCode::FAILURE
+            }
+        },
         Command::Inventory(args) => match inventory::run(&args) {
             Ok(report) => {
                 print!("{report}");

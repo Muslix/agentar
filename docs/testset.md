@@ -38,8 +38,7 @@ awk -F, 'NR>1 {s[$5]+=$6; t+=$6} END {for (f in s) print f, s[f]; print "total",
 - `format`: one of the three format names above.
 - `size_bytes`, `sha256`: from the Hugging Face file tree (the LFS object id is the SHA-256
   of the file); for the files of `claude-code-mimo`, which are not stored in LFS, the
-  SHA-256 was computed after a download. `bench fetch` still writes and checks its own
-  lock file (LP-9).
+  SHA-256 was computed after a download. `bench fetch` checks every download against it.
 - `retrieved_at`: date the entry was checked.
 
 `scripts/ci.sh docs` checks the list: header, field count, unique relative paths, https
@@ -81,6 +80,28 @@ transcripts; that has to be checked on private data (LP-15).
   and non-commercial share-alike sets (`search-swe/trajectories`, CC-BY-NC-SA-4.0).
 - **Too large:** the other OpenHands runs in the same dataset, in particular two single
   files of 640 MB and 2.2 GB; three runs already cover the format.
+
+## Downloading and checking
+
+From the repository root, with `curl` on `PATH`:
+
+```sh
+cargo run --release -p bench -- fetch public-agents
+```
+
+It puts every file of the list into `testdata/public-agents/` and keeps a download only when
+its SHA-256 matches. The lock file `bench/testsets/public-agents.lock` (committed, one line
+`<sha256>  <path>` per file) was written by the first run; every run checks list, lock file
+and the files on disk against each other. A file that is missing is downloaded again, a file
+that changed is reported and never replaced, and the command then fails. The same check without
+`bench` ([ADR 0011](adr/0011-bench-fetch-with-curl-and-a-lock-file.md)):
+
+```sh
+cd testdata/public-agents && sha256sum -c ../../bench/testsets/public-agents.lock
+```
+
+`cargo run --release -p bench -- inventory testdata/public-agents` then counts files, lines and
+bytes per source.
 
 ## Using the data
 
