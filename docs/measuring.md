@@ -1,4 +1,4 @@
-# Measuring: `bench run`
+# Measuring: `bench run` and `bench report`
 
 `bench run <testset>` measures every tool of a list on a test set and writes the numbers that
 every later table and report is made from
@@ -9,6 +9,7 @@ where the tools are at fixed versions ([tools.md](tools.md)):
 ```sh
 cargo run --release -p bench -- fetch public-agents   # the test set, into testdata/public-agents/
 scripts/bench-image.sh --run public-agents            # builds the image, runs bench run in it
+cargo run --release -p bench -- report results/<date>-public-agents   # writes report.md there
 ```
 
 `scripts/bench-image.sh --run <testset>` builds the image with `bench` in it and runs
@@ -216,3 +217,44 @@ commands, split and changed inputs, and one row per run with the ratio
 `scripts/ci.sh tests` runs `bench run` on the fixtures with stand-ins for the tools, and
 `scripts/ci.sh acceptance` does the same with the release build and checks `values.json`
 and `values.md`.
+
+## Report: `bench report`
+
+`bench report results/<date>-<testset>` reads the `values.json` of one run and writes
+`report.md` next to it, and prints it
+([ADR 0015](adr/0015-bench-report-from-values-json.md)). It needs no tools and no test set, so
+it runs anywhere, in the image too. Every number in it is from `values.json`, read with the
+same types `bench run` writes it with; a `values.json` of another `format` is refused. Like
+`values.json`, it holds numbers, tool names and versions only, and it does not rate: no
+go or no-go, that is the phase 0 report.
+
+An example from invented values: [`report-values.json`](../bench/tests/golden/report-values.json)
+gives [`report.md`](../bench/tests/golden/report.md). The sections:
+
+| Section | What it shows |
+| --- | --- |
+| Machine | CPU model, logical cores, memory in GiB |
+| Tools | name, version, threads, files, modes and the verdict `bit_exact` of every tool |
+| Test set | files and bytes of all files, of the measure split and of the train split; the seed; changed inputs |
+| Sizes and times | one table per mode: original and total bytes, ratio, ratio against the baseline, pack and unpack time, peak memory of each, and per run whether every file came back |
+| Training | per tool that trains: training time, its peak memory and the dictionary bytes |
+| Search | per run with a search: its time, peak memory and the matches |
+| Columns | what the columns mean |
+
+**ratio** is `(original bytes - failed bytes) / total bytes`, as in `values.md`. **vs
+baseline** is that ratio divided by the ratio of the baseline's run in the same mode on the
+same files: 2.00 means half the size of the baseline. The baseline is the first tool of the
+list (`zstd -19 --long=31`); on the other set of files it is the first tool that packs and
+unpacks with the same commands and trains nothing (`zstd -19 --long=31 (measure split)`). A
+tool on the measure split is compared with zstd on the measure split, never with zstd on all
+files. The cell stays empty when the baseline has no measured run in that mode.
+
+Per run, **bit-exact** is `yes`, `json-equal` or `no` as defined in
+[Bit-exactness](#bit-exactness), computed from the run's counts; `(N failed)` adds the files
+that failed to pack or unpack, which the sizes and times leave out; `failed: <step>: <why>` is a
+run without numbers. Memory is in MiB with one decimal and ratios have two decimals, both
+rounded half up; times are in seconds with three decimals, rounded as Rust's `{:.3}` does.
+
+`scripts/ci.sh tests` and `scripts/ci.sh acceptance` check that the invented values give
+exactly `report.md`, and the acceptance also runs `bench report` on the results of its
+`bench run` on the fixtures.

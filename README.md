@@ -54,6 +54,10 @@ search time and bit-exactness: byte-identical, only JSON-equal, or neither
 ([docs/measuring.md](docs/measuring.md),
 [ADR 0013](docs/adr/0013-bench-run-measures-in-the-image.md),
 [ADR 0014](docs/adr/0014-json-equality-and-search-in-bench-run.md)).
+`cargo run -p bench -- report results/<date>-<testset>` turns that `values.json` into
+`report.md`: machine, tool versions, and per mode the size, the ratio against
+`zstd -19 --long=31` on the same files, times, peak memory and bit-exactness of every tool
+([ADR 0015](docs/adr/0015-bench-report-from-values-json.md)).
 `cargo run -p bench -- fetch public-agents` downloads the public test set with `curl` into
 `testdata/public-agents/` and checks every file against the SHA-256 in the committed lock file
 `bench/testsets/public-agents.lock`; changed files are reported, never replaced
