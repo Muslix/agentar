@@ -1,0 +1,22 @@
+# What the lint exception count of `scripts/ci.sh static` must find in the probes next to this
+# file: one line per counted placement in counted.rs, nothing from test_file.rs.
+clippy::unwrap_used 1
+clippy::too_many_lines 1
+clippy::indexing_slicing 1
+clippy::arithmetic_side_effects 1
+clippy::expect_used 1
+clippy::panic 1
+clippy::cast_possible_truncation 1
+clippy::disallowed_methods 1
+clippy::needless_pass_by_value 1
+unused_variables 1
+clippy::similar_names 1
+clippy::struct_excessive_bools 1
+clippy::large_enum_variant 1
+clippy::match_same_arms 1
+clippy::missing_errors_doc 1
+clippy::doc_markdown 1
+clippy::shadow_unrelated 1
+clippy::redundant_else 1
+clippy::items_after_statements 1
+clippy::if_not_else 1

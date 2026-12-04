@@ -1,0 +1,35 @@
+//! `bench inventory`: files, lines, bytes and line lengths per source in a directory of logs.
+
+mod count;
+mod render;
+mod scan;
+
+use std::io;
+use std::path::PathBuf;
+
+use count::Stats;
+
+/// Arguments of `bench inventory`.
+#[derive(Debug, Clone, PartialEq, Eq, clap::Args)]
+pub struct Args {
+    /// Directory of logs, one subdirectory per source
+    dir: PathBuf,
+    /// Print JSON instead of a Markdown table
+    #[arg(long)]
+    json: bool,
+}
+
+/// Counts the sources in the directory and returns the table or the JSON to print.
+pub fn run(args: &Args) -> io::Result<String> {
+    let sources = scan::sources(&args.dir)
+        .map_err(|err| io::Error::new(err.kind(), format!("{}: {err}", args.dir.display())))?;
+    let mut total = Stats::default();
+    for (_, stats) in &sources {
+        total.merge(stats);
+    }
+    Ok(if args.json {
+        render::json(&sources, &total)?
+    } else {
+        render::table(&sources, &total)
+    })
+}

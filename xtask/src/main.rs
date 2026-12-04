@@ -1,0 +1,144 @@
+//! `xtask`, the checks of the agentar repository itself, run by `scripts/ci.sh`.
+//!
+//! Standard library only, so the `docs` job of CI builds it in seconds without a cache, see
+//! `docs/adr/0007-xtask.md`. Each subcommand is a module whose core works on values; this file
+//! reads the command line, and the subcommand's `run` reads the files.
+
+mod adr_numbers;
+
+use std::env;
+use std::ffi::OsString;
+use std::path::PathBuf;
+use std::process::ExitCode;
+
+const HELP: &str = "\
+Checks of the agentar repository itself, run by scripts/ci.sh.
+
+Usage: xtask <COMMAND>
+
+Commands:
+  check-adr-numbers [DIR]  Fail when two ADRs in DIR share a number (default: docs/adr)
+  help                     Print this help
+";
+
+/// Exit status for a wrong command line, the same as `bench` (clap) uses.
+const USAGE_ERROR: u8 = 2;
+
+#[derive(Debug, PartialEq, Eq)]
+enum Command {
+    Help,
+    CheckAdrNumbers(PathBuf),
+}
+
+/// Reads the command line without the program name.
+fn parse(args: &[OsString]) -> Result<Command, String> {
+    let Some((name, rest)) = args.split_first() else {
+        return Err("no command given".to_owned());
+    };
+    match (name.to_str(), rest) {
+        (Some("help" | "--help" | "-h"), []) => Ok(Command::Help),
+        (Some("check-adr-numbers"), []) => Ok(Command::CheckAdrNumbers(PathBuf::from(
+            adr_numbers::DEFAULT_DIR,
+        ))),
+        (Some("check-adr-numbers"), [dir]) => Ok(Command::CheckAdrNumbers(PathBuf::from(dir))),
+        (Some(known @ ("help" | "--help" | "-h" | "check-adr-numbers")), _) => {
+            Err(format!("too many arguments for '{known}'"))
+        }
+        _ => Err(format!("unknown command '{}'", name.to_string_lossy())),
+    }
+}
+
+/// Prints the outcome of a check, each line prefixed with the command: the summary to standard
+/// output, or what is wrong to standard error with a failing exit status.
+fn finish(command: &str, outcome: Result<String, String>) -> ExitCode {
+    match outcome {
+        Ok(summary) => {
+            println!("xtask {command}: {summary}");
+            ExitCode::SUCCESS
+        }
+        Err(report) => {
+            for line in report.lines() {
+                eprintln!("xtask {command}: {line}");
+            }
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn main() -> ExitCode {
+    let args: Vec<OsString> = env::args_os().skip(1).collect();
+    match parse(&args) {
+        Ok(Command::Help) => {
+            print!("{HELP}");
+            ExitCode::SUCCESS
+        }
+        Ok(Command::CheckAdrNumbers(dir)) => finish("check-adr-numbers", adr_numbers::run(&dir)),
+        Err(message) => {
+            eprint!("xtask: {message}\n\n{HELP}");
+            ExitCode::from(USAGE_ERROR)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parsed(args: &[&str]) -> Result<Command, String> {
+        parse(&args.iter().map(OsString::from).collect::<Vec<_>>())
+    }
+
+    #[test]
+    fn help_has_three_spellings() {
+        for spelling in ["help", "--help", "-h"] {
+            assert_eq!(parsed(&[spelling]), Ok(Command::Help), "{spelling}");
+        }
+    }
+
+    #[test]
+    fn check_adr_numbers_defaults_to_docs_adr() {
+        assert_eq!(
+            parsed(&["check-adr-numbers"]),
+            Ok(Command::CheckAdrNumbers(PathBuf::from("docs/adr")))
+        );
+        assert_eq!(
+            parsed(&["check-adr-numbers", "elsewhere"]),
+            Ok(Command::CheckAdrNumbers(PathBuf::from("elsewhere")))
+        );
+    }
+
+    #[test]
+    fn wrong_command_lines_say_what_is_wrong() {
+        assert_eq!(parsed(&[]), Err("no command given".to_owned()));
+        assert_eq!(
+            parsed(&["check-adr-numbers", "a", "b"]),
+            Err("too many arguments for 'check-adr-numbers'".to_owned())
+        );
+        assert_eq!(
+            parsed(&["help", "me"]),
+            Err("too many arguments for 'help'".to_owned())
+        );
+        assert_eq!(
+            parsed(&["check-links"]),
+            Err("unknown command 'check-links'".to_owned())
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn paths_need_not_be_utf8() {
+        use std::os::unix::ffi::OsStringExt;
+
+        let dir = OsString::from_vec(b"adr-\xff".to_vec());
+        let args = [OsString::from("check-adr-numbers"), dir.clone()];
+        assert_eq!(
+            parse(&args),
+            Ok(Command::CheckAdrNumbers(PathBuf::from(dir)))
+        );
+        let unknown = OsString::from_vec(b"check-\xff".to_vec());
+        assert_eq!(
+            parse(&[unknown]),
+            Err("unknown command 'check-\u{fffd}'".to_owned())
+        );
+    }
+}
