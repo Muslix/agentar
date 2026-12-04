@@ -1,0 +1,51 @@
+{
+  "sources": [
+    {
+      "source": "agent-a",
+      "files": 2,
+      "files_bit_exact": 2,
+      "lines": 8,
+      "fallback_lines": 0,
+      "value_streams": 23,
+      "bytes": 1687,
+      "skeleton_bytes": 575,
+      "value_bytes": 1207,
+      "fallback_bytes": 0
+    },
+    {
+      "source": "agent-b",
+      "files": 1,
+      "files_bit_exact": 1,
+      "lines": 4,
+      "fallback_lines": 0,
+      "value_streams": 12,
+      "bytes": 1264,
+      "skeleton_bytes": 676,
+      "value_bytes": 658,
+      "fallback_bytes": 0
+    },
+    {
+      "source": "agent-c",
+      "files": 1,
+      "files_bit_exact": 1,
+      "lines": 14,
+      "fallback_lines": 3,
+      "value_streams": 31,
+      "bytes": 1330,
+      "skeleton_bytes": 565,
+      "value_bytes": 710,
+      "fallback_bytes": 152
+    }
+  ],
+  "total": {
+    "files": 4,
+    "files_bit_exact": 4,
+    "lines": 26,
+    "fallback_lines": 3,
+    "value_streams": 66,
+    "bytes": 4281,
+    "skeleton_bytes": 1816,
+    "value_bytes": 2575,
+    "fallback_bytes": 152
+  }
+}

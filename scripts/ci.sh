@@ -618,6 +618,8 @@ check_acceptance() {
   expect_output "${GOLDEN}/help.stdout" --help
   expect_output "${GOLDEN}/inventory-table.stdout" inventory bench/fixtures/
   expect_output "${GOLDEN}/inventory-json.stdout" inventory bench/fixtures/ --json
+  expect_output "${GOLDEN}/proto-table.stdout" proto bench/fixtures/
+  expect_output "${GOLDEN}/proto-json.stdout" proto bench/fixtures/ --json
 
   step "acceptance: a wrong output is red"
   # Checks the check: a golden file with one byte more than bench prints must fail.

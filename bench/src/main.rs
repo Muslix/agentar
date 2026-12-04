@@ -1,11 +1,13 @@
 //! `bench`, the benchmark tool of agentar.
 //!
 //! Phase 0 measures whether a structure-aware packer for agent logs is worth building, see
-//! `docs/adr/0001-measure-before-building.md`. `inventory` is implemented; the other
-//! subcommands are only a scaffold so far: each one has its help text and exits with an error
-//! when run.
+//! `docs/adr/0001-measure-before-building.md`. `inventory` and the field-stream prototype
+//! `proto` are implemented; the other subcommands are only a scaffold so far: each one has its
+//! help text and exits with an error when run.
 
 mod inventory;
+mod proto;
+mod sources;
 
 use std::process::ExitCode;
 
@@ -41,6 +43,19 @@ enum Command {
     Run,
     /// Write the report from the measurements
     Report,
+    /// Split JSON lines into field streams and rebuild every file from them, bit for bit
+    ///
+    /// The field-stream prototype. Sources and file order as in `inventory`. Every line that is
+    /// one JSON value is split into its skeleton (brackets, keys in their order, whitespace)
+    /// and its values, which go to one stream per field path, as written: escapes, number
+    /// formats and duplicate keys stay. A line that is not JSON, or would not come back byte
+    /// for byte, is stored unchanged and counted as a fallback line. Every file is then built
+    /// again from the streams alone and checked against the BLAKE3 of the original; stream
+    /// sizes count one newline per record. Nothing is compressed.
+    ///
+    /// Prints numbers and source names only, never file names or line content. Fails when a
+    /// file does not come back byte for byte.
+    Proto(proto::Args),
 }
 
 impl Command {
@@ -52,24 +67,28 @@ impl Command {
             Self::Analyze => "analyze",
             Self::Run => "run",
             Self::Report => "report",
+            Self::Proto(_) => "proto",
         }
     }
 }
 
 fn main() -> ExitCode {
-    match Cli::parse().command {
-        Command::Inventory(args) => match inventory::run(&args) {
-            Ok(report) => {
-                print!("{report}");
-                ExitCode::SUCCESS
-            }
-            Err(err) => {
-                eprintln!("bench inventory: {err}");
-                ExitCode::FAILURE
-            }
-        },
-        command => {
+    let command = Cli::parse().command;
+    let result = match &command {
+        Command::Inventory(args) => inventory::run(args),
+        Command::Proto(args) => proto::run(args),
+        _ => {
             eprintln!("bench {}: not implemented yet", command.name());
+            return ExitCode::FAILURE;
+        }
+    };
+    match result {
+        Ok(report) => {
+            print!("{report}");
+            ExitCode::SUCCESS
+        }
+        Err(err) => {
+            eprintln!("bench {}: {err}", command.name());
             ExitCode::FAILURE
         }
     }

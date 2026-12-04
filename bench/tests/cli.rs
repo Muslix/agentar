@@ -5,8 +5,9 @@
 
 use std::process::{Command, Output};
 
-const SUBCOMMANDS: [&str; 5] = ["fetch", "inventory", "analyze", "run", "report"];
-/// The subcommands that are only a scaffold so far; `inventory` has its own tests.
+const SUBCOMMANDS: [&str; 6] = ["fetch", "inventory", "analyze", "run", "report", "proto"];
+/// The subcommands that are only a scaffold so far; `inventory` and `proto` have their own
+/// tests.
 const NOT_IMPLEMENTED: [&str; 4] = ["fetch", "analyze", "run", "report"];
 
 fn bench(args: &[&str]) -> Output {
@@ -33,7 +34,7 @@ fn listed_commands(help: &str) -> Vec<String> {
 }
 
 #[test]
-fn help_lists_the_five_subcommands() {
+fn help_lists_the_six_subcommands() {
     let out = bench(&["--help"]);
     assert!(out.status.success());
     assert_eq!(listed_commands(&text(&out.stdout)), SUBCOMMANDS);

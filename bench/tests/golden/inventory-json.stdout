@@ -15,13 +15,21 @@
       "bytes": 1264,
       "line_bytes_median": 291,
       "line_bytes_p99": 354
+    },
+    {
+      "source": "agent-c",
+      "files": 1,
+      "lines": 14,
+      "bytes": 1330,
+      "line_bytes_median": 108,
+      "line_bytes_p99": 148
     }
   ],
   "total": {
-    "files": 3,
-    "lines": 12,
-    "bytes": 2951,
-    "line_bytes_median": 234,
+    "files": 4,
+    "lines": 26,
+    "bytes": 4281,
+    "line_bytes_median": 142,
     "line_bytes_p99": 354
   }
 }
