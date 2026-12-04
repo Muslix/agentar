@@ -83,14 +83,22 @@ everything, so phase 0 now compares different ways of packing them:
 
 | Step | Method | State |
 | --- | --- | --- |
-| Measuring tools | `bench`: fetch, analyze, run, report; pinned image with zstd, xz, OpenZL, clp-s | ✅ done |
+| Measuring tools | `bench`: fetch, analyze, run, report; pinned image with zstd, xz, brotli, bsc, 7-Zip, zpaq, paq8px, OpenZL, clp-s | ✅ done |
 | Prototype 1 | field streams, long strings stored once, zstd per stream | ✅ measured |
-| Wider baseline | brotli, bsc, PPMd, zpaq; paq8px as an upper bound on a sample | planned |
+| Wider baseline | brotli, bsc, PPMd, zpaq on the subset; paq8px as an upper bound on a sample | ✅ measured; sample open |
 | Prototype A | structure + LZ, with deltas for near-duplicate strings | planned |
 | Prototype B | structure + context mixing: bitwise prediction, arithmetic coding | planned |
 | Prototype C | a small language model as predictor, as a limit test | planned |
 | Screenshots | a public test set with images; base64 stored as binary | planned |
 | Go/no-go | the best prototype per class of logs against the thresholds | open |
+
+Strong text compressors that know nothing about JSON, on the 100 MB subset as one tar
+against `zstd -19 --long=31`: `zpaq -m5` (context mixing) 1.38 at 0.287 bits per byte, but
+285 s to pack and 253 s to unpack (zstd: 43 s and 0.16 s); `bsc -b1024 -e2` (block sorting) 1.08;
+`brotli -q 11 --large_window=30` 1.07; `7z -m0=PPMd -mx=9` 0.99
+([report](results/2026-12-04-public-agents-subset-text-compressors/report.md),
+`scripts/bench-image.sh --run public-agents-subset`,
+[ADR 0023](docs/adr/0023-stronger-text-compressors-in-the-bar.md)).
 
 The rules of the comparison, so that the winner is not just tuned to the test data: every
 prototype is measured the same way, tuned only on one subset and judged on data it never saw,
