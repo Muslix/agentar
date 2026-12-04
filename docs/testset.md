@@ -123,6 +123,46 @@ scripts/bench-image.sh --fetch public-agents-subset   # into testdata/public-age
 scripts/bench-image.sh --run public-agents-subset
 ```
 
+## Fixed sample
+
+`bench/testsets/public-agents-subset-sample.csv` is a fixed sample of whole files from the
+measure split of the subset, for tools too slow for the subset: paq8px, the upper bound from
+context mixing ([ADR 0023](adr/0023-stronger-text-compressors-in-the-bar.md)). It is the
+measure split that `bench run public-agents-subset` measures (seed `agentar-split-1`, the first
+⌈20 %⌉ of the 499 files, [measuring.md](measuring.md#split)), its rows in the order of the
+SHA-256 of the seed `agentar-sample-1`, a newline and the path
+(`printf 'agentar-sample-1\n%s' <path> | sha256sum`), each kept while the total stays at most
+4 000 000 bytes (a file that would cross it is skipped), listed in path order.
+
+| | Files | Bytes |
+| --- | --- | --- |
+| measure split of the subset | 100 | 85 563 382 |
+| of them Claude Code-style sessions | 99 | 3 525 169 |
+| of them the OpenHands run | 1 | 82 038 213 |
+| **sample** | **99** | **3 525 169** |
+
+The OpenHands file alone crosses the limit, so the sample is every session of the measure
+split: 99 files from 10 task categories of the dataset, 2 355 to 267 865 bytes each, about
+3.5 MB, one format (`claude-code-session-jsonl`), no base64 images. The limit is not reached, so
+the seed only decides which sessions stay when the limit is lowered (not below 2 MB, if a
+paq8px run no longer fits 30 minutes). Being part of the measure split, no dictionary that
+`bench run public-agents-subset` trains has seen these files. `scripts/ci.sh docs` checks that the list is
+exactly this selection, reading the split seed and share from `bench/src/run/split.rs`, and that
+it holds at least 2 000 000 bytes; a change to the subset needs a new sample and lock file in the
+same change.
+
+The tools for it are [`results/tools-public-agents-subset-sample.json`](../results/tools-public-agents-subset-sample.json):
+the bar `zstd -19 --long=31`, `xz -9e`, the four text compressors of ADR 0023 with the
+settings of the built-in list, and `paq8px -8` as one tar only. In the benchmark image, from
+the repository root:
+
+```sh
+scripts/bench-image.sh --fetch public-agents-subset-sample
+docker run --rm --network none --user "$(id -u):$(id -g)" --volume "$PWD:/work" \
+  --volume "$PWD/testdata:/work/testdata:ro" agentar-bench \
+  bench run public-agents-subset-sample --tools results/tools-public-agents-subset-sample.json
+```
+
 ## Using the data
 
 The datasets are MIT-licensed, which allows downloading, copying and measuring. The

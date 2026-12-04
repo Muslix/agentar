@@ -35,7 +35,9 @@ are written then too).
 When the whole test set takes too long, measure its fixed subset `public-agents-subset`
 (about 100 MB, [testset.md](testset.md#fixed-subset)) the same way:
 `scripts/bench-image.sh --fetch public-agents-subset`, then
-`scripts/bench-image.sh --run public-agents-subset`.
+`scripts/bench-image.sh --run public-agents-subset`. paq8px, too slow even for the subset, is
+measured on a fixed sample of about 3.5 MB from the measure split of the subset with a list of
+its own ([testset.md](testset.md#fixed-sample)).
 
 The output holds numbers, tool names, versions and commands only, never a file name or line
 content, so it can run on private logs and be posted.
