@@ -79,6 +79,12 @@ and an RFC 3339 timestamp the difference to the timestamp before it in its path,
 stream per path, but only when the code gives the value back as written; `code saved bytes` is
 what value and code streams hold less than the value streams would without codes
 ([ADR 0018](docs/adr/0018-uuids-and-timestamps-as-codes-checked-on-the-way-back.md)).
+Stored strings that are base64 count before and after decoding. `bench proto pack`, `unpack`
+and `train` make it a packer that `bench run` measures next to the other tools: every stream
+compressed with zstd -19 on its own, with or without a trained dictionary, and `values.json`
+gets the counts of the prototype on the test set
+([docs/measuring.md](docs/measuring.md#prototype),
+[ADR 0020](docs/adr/0020-prototype-streams-each-compressed-with-zstd.md)).
 Checks of the repository itself are subcommands of the crate `xtask`, run by
 `scripts/ci.sh docs`: `cargo run -p xtask -- help` lists them; `check-adr-numbers` fails when
 two ADRs share a number ([ADR 0007](docs/adr/0007-xtask.md)); `check-editorconfig` fails when

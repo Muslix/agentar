@@ -43,8 +43,9 @@ content, so it can run on private logs and be posted.
 ## Tools
 
 The built-in list is [`bench/tools.json`](../bench/tools.json); `--tools <FILE>` reads another
-file with the same layout. The prototype is added to the list later. The commands are those of
-[competitors](competitors.md).
+file with the same layout. The commands are those of [competitors](competitors.md); the last
+three entries are the field-stream prototype of this repository (`bench proto`, see
+[Prototype](#prototype)).
 
 | Tool | Files | What it is |
 | --- | --- | --- |
@@ -56,6 +57,9 @@ file with the same layout. The prototype is added to the list later. The command
 | `zli --profile serial -l 9` | all | OpenZL, generic compression (zstd inside OpenZL) |
 | `zli --profile lz (trained)` | measure | OpenZL, its trainable LZ, trained on the training split |
 | `clp-s --compression-level 19` | all | clp-s, file by file only; also searched (KQL) |
+| `bench proto, zstd -19 per stream` | all | the prototype: field streams, long strings stored once, codes, base64 as binary, each stream zstd -19 on its own |
+| `bench proto, zstd -19 per stream (measure split)` | measure | the same, on the files the dictionary is measured on |
+| `bench proto, zstd -19 per stream -D 110 KiB` | measure | the same, every stream with one dictionary of at most 110 KiB trained on the streams of the samples |
 
 OpenZL's trained compressor (`$DICT.zli`) is only needed to pack, so the `lz` entry writes an
 empty `$DICT` and its dictionary counts 0 bytes. Its training runs on one thread for at most
@@ -171,6 +175,23 @@ zstd needs many samples to train: on the invented fixtures (two training files) 
 | bit-exactness | SHA-256 of every file after unpacking against the original, then JSON equality (see [Bit-exactness](#bit-exactness)) |
 | search time and matches | wall clock of the search command, like pack and unpack, and the number it wrote to `$OUT` |
 
+## Prototype
+
+`bench proto pack [--dict FILE] IN OUT` splits its input as `bench proto <dir>` does
+([ADR 0019](adr/0019-field-streams-on-bytes.md),
+[ADR 0017](adr/0017-long-strings-stored-once-per-source.md),
+[ADR 0018](adr/0018-uuids-and-timestamps-as-codes-checked-on-the-way-back.md)) and compresses
+every stream with zstd -19 on its own, the dictionary if given
+([ADR 0020](adr/0020-prototype-streams-each-compressed-with-zstd.md)). In tar mode `$IN` is the
+tar archive: its files are split as one text, so a value stream and the store of long strings
+cover every file, and the tar headers and padding are a stream of their own. A long string
+that is base64 (alone or after `data:…;base64,`) is kept as the bytes it decodes to, when they
+encode back to the same text; nothing else happens to images. `bench proto unpack` gives the
+input back; packing unpacks again and keeps the input unchanged if it would not come back.
+`bench proto train SAMPLES DICT` trains one zstd dictionary on the streams of the samples; it
+writes an empty one when zstd finds the samples too few, so `dictionary_bytes` shows it. Pack,
+unpack and train run in one thread, like the other entries.
+
 ## `values.json`
 
 An example with every field, from invented values:
@@ -226,6 +247,15 @@ made from it: [`run-values.md`](../bench/tests/golden/run-values.md). The layout
 | `files_failed`, `failed_bytes` | per-file mode: files whose packing or unpacking failed, and their bytes; sizes, times and searches leave them out |
 | `failure` | the first of those failures (`pack` or `unpack`, and why), `null` without one |
 | `error` | instead of the numbers, when a step failed: `version`, `train`, `tar`, `pack`, `unpack` or `search`, and why |
+
+`proto` holds what the prototype finds in every file of the test set, the numbers of
+`bench proto --json` summed over the sources (absent in an older `values.json`): `lines` and
+`fallback_lines` (stored unchanged; the fallback rate is their quotient), `files_bit_exact`,
+`long_strings`, `stored_strings`, `store_bytes` and `dedup_saved_bytes` (what the store saves,
+negative when long strings do not repeat), `timestamps`, `uuids` and `code_saved_bytes`, and
+the base64 among the stored strings: `base64_strings`, `base64_bytes` (the text, before
+unpacking) and `base64_binary_bytes` (after). Sizes, times and peak memory of the prototype are
+in its runs like those of every tool.
 
 `values.md` has the same numbers as Markdown tables: machine, tools with versions, verdicts and
 commands, split and changed inputs, and one row per run with the ratio

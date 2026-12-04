@@ -78,7 +78,7 @@ SUBSET_MAX_BYTES=100000000
 
 # Runs of the built-in list of bench run (bench/tools.json), checked by the acceptance: two per
 # tool, one for clp-s, which runs file by file only.
-RUNS=15
+RUNS=21
 
 usage() {
   echo "usage: scripts/ci.sh [all|docs|static|tests|acceptance|changes [<base>]|gate <result>...]" >&2
@@ -771,7 +771,8 @@ check_acceptance() {
 
 # bench run with the release binary $bin on the invented fixtures as the test set `fixtures`,
 # with the stand-ins in $IMAGE_PROBES for zstd, xz, zli, clp-s, dpkg-query and GNU time first on
-# PATH; they pack by copying (ADR 0013, ADR 0014). It must succeed without a word on standard
+# PATH; they pack by copying (ADR 0013, ADR 0014). The prototype entries call $bin itself as
+# `bench` (ADR 0020). It must succeed without a word on standard
 # error, print exactly the values.md it wrote, write a values.json with format 1 and $RUNS runs
 # that each got every file back, write the analysis of bench analyze (the golden files) next to
 # them (ADR 0016), and name no fixture file in any of them (the analysis names its sources, the
@@ -785,6 +786,7 @@ check_run_acceptance() {
   for tool in zstd xz zli clp-s dpkg-query time; do
     ln -s "${PWD}/${IMAGE_PROBES}/fake-tool" "$root/bin/${tool}"
   done
+  ln -s "$bin" "$root/bin/bench"
   run_fixtures "$root"
   results=("$root"/results/*-fixtures)
   if [ "${#results[@]}" -ne 1 ] || ! diff -u "${results[0]}/values.md" "$out/stdout" >&2; then
@@ -903,20 +905,20 @@ check_fetch_acceptance() {
       done)
   } >"$root/bench/testsets/fixtures.csv"
 
-  expect_fetch "$root" 0 "fixtures: 3 files in testdata/fixtures match bench/testsets/fixtures.csv (0 fetched, 3 present)
+  expect_fetch "$root" 0 "fixtures: 5 files in testdata/fixtures match bench/testsets/fixtures.csv (0 fetched, 5 present)
 wrote bench/testsets/fixtures.lock"
   if ! (cd "$root/testdata/fixtures" && sha256sum --quiet -c ../../bench/testsets/fixtures.lock); then
     echo "acceptance: sha256sum does not accept the lock file that bench fetch wrote" >&2
     exit 1
   fi
   echo "acceptance: sha256sum accepts the lock file"
-  expect_fetch "$root" 0 "fixtures: 3 files in testdata/fixtures match bench/testsets/fixtures.lock (0 fetched, 3 present)"
+  expect_fetch "$root" 0 "fixtures: 5 files in testdata/fixtures match bench/testsets/fixtures.lock (0 fetched, 5 present)"
 
   printf '\n' >>"$root/testdata/fixtures/agent-b/trace-1.jsonl"
   cp "$root/testdata/fixtures/agent-b/trace-1.jsonl" "$out/changed"
   expect_fetch "$root" 1 ""
   if ! grep -q -F "bench fetch: agent-b/trace-1.jsonl: changed: " "$out/stderr" ||
-    ! grep -q -F "bench fetch: fixtures: 1 of 3 files missing or wrong" "$out/stderr" ||
+    ! grep -q -F "bench fetch: fixtures: 1 of 5 files missing or wrong" "$out/stderr" ||
     ! cmp -s "$out/changed" "$root/testdata/fixtures/agent-b/trace-1.jsonl"; then
     echo "acceptance: bench fetch did not report the changed file or touched it:" >&2
     cat "$out/stderr" >&2
