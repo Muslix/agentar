@@ -1,0 +1,685 @@
+//! Output of `bench run`: `values.json` and the Markdown table. Numbers, tool names and
+//! commands only, never a file name or line content: pure. `bench report` reads `values.json`
+//! back with the same types.
+
+use serde::{Deserialize, Serialize};
+
+use super::split;
+use super::tools::{Files, Mode};
+use crate::table;
+
+/// Version of the layout of `values.json`; raised when a field changes its meaning or goes.
+pub const FORMAT: u32 = 1;
+
+/// Everything one `bench run` measured: `values.json`.
+#[derive(Debug, Deserialize, Serialize)]
+pub struct Values {
+    pub format: u32,
+    pub testset: String,
+    pub date: String,
+    pub machine: Machine,
+    pub split: SplitInfo,
+    /// Input files whose size or SHA-256 differed after the run; anything but 0 spoils it.
+    pub inputs_changed: usize,
+    pub tools: Vec<ToolInfo>,
+    pub runs: Vec<Run>,
+}
+
+/// The machine the run measured on.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+pub struct Machine {
+    /// The model name of the first CPU in `/proc/cpuinfo`.
+    pub cpu: Option<String>,
+    /// Threads the process may run in parallel (as `nproc`).
+    pub logical_cores: usize,
+    /// `MemTotal` of `/proc/meminfo`.
+    pub memory_kib: Option<u64>,
+}
+
+/// How the test set was split for training.
+#[derive(Debug, Deserialize, Serialize)]
+pub struct SplitInfo {
+    pub seed: String,
+    pub measure_percent: usize,
+    pub train_files: usize,
+    pub train_bytes: u64,
+    pub measure_files: usize,
+    pub measure_bytes: u64,
+}
+
+impl SplitInfo {
+    /// The split of files of the given sizes.
+    pub fn of(train: &[u64], measure: &[u64]) -> Self {
+        Self {
+            seed: split::SEED.to_owned(),
+            measure_percent: split::MEASURE_PERCENT,
+            train_files: train.len(),
+            train_bytes: train.iter().sum(),
+            measure_files: measure.len(),
+            measure_bytes: measure.iter().sum(),
+        }
+    }
+}
+
+/// A tool as it was run: its entry of the list, the version it printed and whether it gave
+/// every file back.
+#[derive(Debug, Deserialize, Serialize)]
+pub struct ToolInfo {
+    pub name: String,
+    pub version: Option<String>,
+    /// Over all its runs that were measured; `null` when none was.
+    pub bit_exact: Option<BitExact>,
+    pub threads: u32,
+    pub files: Files,
+    pub modes: Vec<Mode>,
+    pub train: Option<String>,
+    pub pack: String,
+    pub unpack: String,
+    pub search: Option<String>,
+}
+
+/// Whether a tool gave every file back: byte for byte, only as the same JSON records, or not.
+/// Ordered from best to worst.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum BitExact {
+    /// Every file byte-identical in every measured run.
+    Yes,
+    /// Every file byte-identical or JSON-equal, at least one only JSON-equal.
+    JsonEqual,
+    /// At least one file neither, or not back at all: its pack or unpack failed.
+    No,
+}
+
+impl BitExact {
+    /// The worst verdict over the runs of one tool. A run that failed in pack or unpack lost
+    /// its files; a run that failed before (version, training, tar) or in the search tells
+    /// nothing. `None` when no run tells anything.
+    pub fn of(runs: &[Run]) -> Option<Self> {
+        runs.iter()
+            .filter_map(|run| match &run.outcome {
+                Outcome::Measured(measured) => Some(Self::of_run(run.file_count, measured)),
+                Outcome::Failed { lost, .. } => lost.then_some(Self::No),
+            })
+            .max()
+    }
+
+    /// The verdict of one measured run of `count` files.
+    pub fn of_run(count: usize, measured: &Measured) -> Self {
+        let back = measured
+            .files_identical
+            .saturating_add(measured.files_json_equal);
+        if measured.files_identical == count {
+            Self::Yes
+        } else if back == count {
+            Self::JsonEqual
+        } else {
+            Self::No
+        }
+    }
+
+    /// The name as written in `values.json`.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Yes => "yes",
+            Self::JsonEqual => "json-equal",
+            Self::No => "no",
+        }
+    }
+}
+
+/// One tool in one mode.
+#[derive(Debug, Deserialize, Serialize)]
+pub struct Run {
+    pub tool: String,
+    pub mode: Mode,
+    pub files: Files,
+    pub file_count: usize,
+    /// Sum of the sizes of the files, the base of every ratio.
+    pub original_bytes: u64,
+    pub threads: u32,
+    #[serde(flatten)]
+    pub outcome: Outcome,
+}
+
+/// The numbers of a run, or why it has none.
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(untagged)]
+pub enum Outcome {
+    Measured(Measured),
+    Failed {
+        error: String,
+        /// Packing or unpacking failed, so the files did not come back (see [`BitExact`]).
+        /// Not in `values.json`: read back, it is `false`.
+        #[serde(skip)]
+        lost: bool,
+    },
+}
+
+/// The numbers of a run. Times are wall-clock seconds, memory is the peak resident set in KiB
+/// as GNU time reports it; per file, times and match counts are summed and the peak is the
+/// largest. Sizes, times and searches cover the files that did not fail.
+#[derive(Debug, Default, PartialEq, Deserialize, Serialize)]
+pub struct Measured {
+    pub packed_bytes: u64,
+    pub dictionary_bytes: u64,
+    /// Packed bytes and dictionary together: what is compared.
+    pub total_bytes: u64,
+    pub train_seconds: Option<f64>,
+    pub train_peak_kib: Option<u64>,
+    pub pack_seconds: f64,
+    pub pack_peak_kib: u64,
+    pub unpack_seconds: f64,
+    pub unpack_peak_kib: u64,
+    /// The search on the packed output, `None` for a tool without one.
+    pub search_seconds: Option<f64>,
+    pub search_peak_kib: Option<u64>,
+    /// The number of matches the search wrote to `$OUT`.
+    pub search_count: Option<u64>,
+    /// Files whose SHA-256 after unpacking is the one of the original.
+    pub files_identical: usize,
+    /// Files that came back different but with the same JSON records (see `equal`).
+    pub files_json_equal: usize,
+    /// Files whose pack or unpack failed (file by file only): they did not come back.
+    pub files_failed: usize,
+    /// The original bytes of the failed files, left out of every size.
+    pub failed_bytes: u64,
+    /// Why the first of them failed.
+    pub failure: Option<String>,
+}
+
+/// Pretty-printed `values.json`, with a final newline.
+pub fn json(values: &Values) -> serde_json::Result<String> {
+    serde_json::to_string_pretty(values).map(|mut text| {
+        text.push('\n');
+        text
+    })
+}
+
+/// The Markdown table: machine, tools, split and one row per run.
+pub fn markdown(values: &Values) -> String {
+    let split = &values.split;
+    [
+        format!(
+            "# bench run: {}, {}\n\n## Machine\n\n",
+            table::cell(&values.testset),
+            values.date
+        ),
+        machine_table(&values.machine),
+        "\n## Tools\n\n".to_owned(),
+        tools(&values.tools),
+        format!(
+            "\n## Split\n\nSeed `{}`, {} % measured: train files {} ({} bytes), measure files \
+             {} ({} bytes). Input files changed during the run: {}.\n\n## Runs\n\n",
+            split.seed,
+            split.measure_percent,
+            split.train_files,
+            split.train_bytes,
+            split.measure_files,
+            split.measure_bytes,
+            values.inputs_changed
+        ),
+        runs(&values.runs),
+    ]
+    .concat()
+}
+
+/// Header cells from string literals.
+pub fn strings<const N: usize>(cells: [&str; N]) -> Vec<String> {
+    cells.iter().map(|&cell| cell.to_owned()).collect()
+}
+
+/// The machine as a table: CPU, logical cores, memory; `unknown` where `/proc` did not say.
+pub fn machine_table(machine: &Machine) -> String {
+    let unknown = || "unknown".to_owned();
+    let rows = [
+        vec![
+            "CPU".to_owned(),
+            machine.cpu.as_deref().map_or_else(unknown, table::cell),
+        ],
+        vec![
+            "logical cores".to_owned(),
+            machine.logical_cores.to_string(),
+        ],
+        vec![
+            "memory GiB".to_owned(),
+            machine
+                .memory_kib
+                .map_or_else(unknown, |kib| table::tenths(kib, 1_048_576)),
+        ],
+    ];
+    table::markdown(&strings(["machine", "value"]), &rows)
+}
+
+fn tools(tools: &[ToolInfo]) -> String {
+    let rows: Vec<Vec<String>> = tools
+        .iter()
+        .map(|tool| {
+            vec![
+                table::cell(&tool.name),
+                tool.version
+                    .as_deref()
+                    .map_or_else(String::new, table::cell),
+                tool.bit_exact
+                    .map_or_else(String::new, |verdict| verdict.name().to_owned()),
+                tool.threads.to_string(),
+                tool.files.name().to_owned(),
+                command(tool.train.as_deref().unwrap_or_default()),
+                command(&tool.pack),
+                command(&tool.unpack),
+                command(tool.search.as_deref().unwrap_or_default()),
+            ]
+        })
+        .collect();
+    let header = strings([
+        "tool",
+        "version",
+        "bit-exact",
+        "threads",
+        "files",
+        "train",
+        "pack",
+        "unpack",
+        "search",
+    ]);
+    table::markdown(&header, &rows)
+}
+
+/// A command as a code span, empty when there is none.
+fn command(text: &str) -> String {
+    if text.is_empty() {
+        String::new()
+    } else {
+        format!("`{}`", table::cell(text))
+    }
+}
+
+fn runs(runs: &[Run]) -> String {
+    let rows: Vec<Vec<String>> = runs.iter().map(run_row).collect();
+    let header = strings([
+        "tool",
+        "mode",
+        "files",
+        "original bytes",
+        "dictionary bytes",
+        "total bytes",
+        "ratio",
+        "train s",
+        "pack s",
+        "unpack s",
+        "pack peak MiB",
+        "unpack peak MiB",
+        "search s",
+        "matches",
+        "identical",
+        "JSON-equal",
+        "failed",
+    ]);
+    table::markdown(&header, &rows)
+}
+
+fn run_row(run: &Run) -> Vec<String> {
+    let mut row = vec![
+        table::cell(&run.tool),
+        run.mode.name().to_owned(),
+        run.files.name().to_owned(),
+        run.original_bytes.to_string(),
+    ];
+    match &run.outcome {
+        Outcome::Measured(measured) => row.extend([
+            measured.dictionary_bytes.to_string(),
+            measured.total_bytes.to_string(),
+            ratio(run, measured),
+            measured
+                .train_seconds
+                .map_or_else(String::new, table::seconds),
+            table::seconds(measured.pack_seconds),
+            table::seconds(measured.unpack_seconds),
+            table::tenths(measured.pack_peak_kib, 1024),
+            table::tenths(measured.unpack_peak_kib, 1024),
+            measured
+                .search_seconds
+                .map_or_else(String::new, table::seconds),
+            measured
+                .search_count
+                .map_or_else(String::new, |count| count.to_string()),
+            format!("{}/{}", measured.files_identical, run.file_count),
+            measured.files_json_equal.to_string(),
+            failed(measured),
+        ]),
+        Outcome::Failed { error, .. } => {
+            row.extend(std::iter::repeat_n(String::new(), 10));
+            row.push(format!("failed: {}", table::cell(error)));
+            row.extend([String::new(), String::new()]);
+        }
+    }
+    row
+}
+
+/// The failed files and why the first failed.
+fn failed(measured: &Measured) -> String {
+    match &measured.failure {
+        Some(failure) => format!("{} ({})", measured.files_failed, table::cell(failure)),
+        None => measured.files_failed.to_string(),
+    }
+}
+
+/// The bytes a run packed: its files less the failed ones.
+pub fn packed_original(run: &Run, measured: &Measured) -> u64 {
+    run.original_bytes.saturating_sub(measured.failed_bytes)
+}
+
+/// `(original bytes - failed bytes) / total bytes` with two decimals, rounded half up; `-`
+/// when nothing was written.
+pub fn ratio(run: &Run, measured: &Measured) -> String {
+    table::hundredths(
+        u128::from(packed_original(run, measured)),
+        u128::from(measured.total_bytes),
+    )
+}
+
+/// The day of a Unix time, `YYYY-MM-DD` (UTC).
+pub fn date(unix_seconds: u64) -> String {
+    let mut days = unix_seconds.checked_div(86_400).unwrap_or_default();
+    let mut year = 1970_u64;
+    while days >= year_length(year) {
+        days = days.saturating_sub(year_length(year));
+        year = year.saturating_add(1);
+    }
+    let february = if year_length(year) == 366 { 29 } else { 28 };
+    let mut month = 1_u64;
+    for length in [31, february, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31] {
+        if days < length {
+            break;
+        }
+        days = days.saturating_sub(length);
+        month = month.saturating_add(1);
+    }
+    format!("{year:04}-{month:02}-{:02}", days.saturating_add(1))
+}
+
+fn year_length(year: u64) -> u64 {
+    let divisible = |by: u64| year.checked_rem(by) == Some(0);
+    if divisible(4) && (!divisible(100) || divisible(400)) {
+        366
+    } else {
+        365
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use proptest::prelude::*;
+
+    use super::*;
+
+    fn measured() -> Measured {
+        Measured {
+            packed_bytes: 900,
+            dictionary_bytes: 100,
+            total_bytes: 1000,
+            train_seconds: Some(0.5),
+            train_peak_kib: Some(2048),
+            pack_seconds: 1.25,
+            pack_peak_kib: 1536,
+            unpack_seconds: 0.0625,
+            unpack_peak_kib: 1024,
+            search_seconds: Some(0.25),
+            search_peak_kib: Some(512),
+            search_count: Some(7),
+            files_identical: 1,
+            files_json_equal: 1,
+            files_failed: 1,
+            failed_bytes: 500,
+            failure: Some("unpack: ended with exit status: 2".to_owned()),
+        }
+    }
+
+    fn values() -> Values {
+        Values {
+            format: FORMAT,
+            testset: "demo|set".to_owned(),
+            date: "2026-12-04".to_owned(),
+            machine: Machine {
+                cpu: Some("Invented CPU".to_owned()),
+                logical_cores: 4,
+                memory_kib: Some(8_000_000),
+            },
+            split: SplitInfo::of(&[10, 20], &[30]),
+            inputs_changed: 0,
+            tools: vec![ToolInfo {
+                name: "zstd -D".to_owned(),
+                version: Some("v1".to_owned()),
+                bit_exact: Some(BitExact::No),
+                threads: 1,
+                files: Files::Measure,
+                modes: Mode::both(),
+                train: Some("zstd --train | x".to_owned()),
+                pack: "zstd \"$IN\"".to_owned(),
+                unpack: "zstd -d".to_owned(),
+                search: Some("zstd -dc \"$IN\" | grep -c x".to_owned()),
+            }],
+            runs: vec![
+                Run {
+                    tool: "zstd -D".to_owned(),
+                    mode: Mode::Tar,
+                    files: Files::Measure,
+                    file_count: 3,
+                    original_bytes: 3000,
+                    threads: 1,
+                    outcome: Outcome::Measured(measured()),
+                },
+                Run {
+                    tool: "zstd -D".to_owned(),
+                    mode: Mode::PerFile,
+                    files: Files::All,
+                    file_count: 2,
+                    original_bytes: 3000,
+                    threads: 1,
+                    outcome: Outcome::Failed {
+                        error: "pack: ended with exit status: 1".to_owned(),
+                        lost: true,
+                    },
+                },
+            ],
+        }
+    }
+
+    /// The exact outputs for the invented values above (ADR 0005). When an output changes on
+    /// purpose, write the golden file again from the actual value of the failing test and
+    /// review the diff.
+    const GOLDEN_TABLE: &str = include_str!("../../tests/golden/run-values.md");
+    const GOLDEN_JSON: &str = include_str!("../../tests/golden/run-values.json");
+
+    #[test]
+    fn the_table_holds_every_number() {
+        assert_eq!(markdown(&values()), GOLDEN_TABLE);
+    }
+
+    #[test]
+    fn the_json_holds_every_number() {
+        assert_eq!(json(&values()).expect("serializable"), GOLDEN_JSON);
+    }
+
+    #[test]
+    fn unknown_machine_values_and_missing_commands() {
+        let mut values = values();
+        values.machine = Machine {
+            cpu: None,
+            logical_cores: 1,
+            memory_kib: None,
+        };
+        values.tools[0].version = None;
+        values.tools[0].bit_exact = None;
+        values.tools[0].train = None;
+        values.tools[0].search = None;
+        values.runs[0].outcome = Outcome::Measured(Measured {
+            search_seconds: None,
+            search_count: None,
+            files_failed: 0,
+            failed_bytes: 0,
+            failure: None,
+            ..measured()
+        });
+        let table = markdown(&values);
+        assert!(table.contains("| CPU           | unknown |"), "{table}");
+        assert!(table.contains("| memory GiB    | unknown |"), "{table}");
+        assert!(
+            table.contains("| zstd -D |         |           |       1 | measure |       |"),
+            "{table}"
+        );
+        assert!(table.contains("| `zstd -d` |        |\n"), "{table}");
+        assert!(
+            table.contains("|          |         |                                     1/3 |          1 |      0 |\n"),
+            "{table}"
+        );
+        assert!(
+            table.ends_with("| failed: pack: ended with exit status: 1 |            |        |\n"),
+            "{table}"
+        );
+    }
+
+    proptest! {
+        /// Round trip for `bench report`: names of any characters, any sizes and counts, and
+        /// times as `bench run` takes them (a `Duration` in seconds) read back as written.
+        #[test]
+        fn json_reads_back_any_values(
+            name in any::<String>(),
+            bytes in any::<u64>(),
+            nanos in prop::collection::vec(0_u64..1_000_000_000_000_000, 3),
+            count in prop::option::of(any::<u64>()),
+            failure in prop::option::of(any::<String>()),
+        ) {
+            let seconds = |index: usize| Duration::from_nanos(nanos[index]).as_secs_f64();
+            let mut values = values();
+            values.testset.clone_from(&name);
+            values.tools[0].version = Some(name.clone());
+            values.runs[1].outcome = Outcome::Failed { error: name.clone(), lost: false };
+            values.runs[0].tool = name;
+            values.runs[0].outcome = Outcome::Measured(Measured {
+                total_bytes: bytes,
+                train_seconds: Some(seconds(0)),
+                pack_seconds: seconds(1),
+                unpack_seconds: seconds(2),
+                search_count: count,
+                failure,
+                ..measured()
+            });
+            let text = json(&values).expect("serializable");
+            let read: Values = serde_json::from_str(&text).expect("reads back");
+            prop_assert_eq!(json(&read).expect("serializable"), text);
+        }
+    }
+
+    #[test]
+    fn the_verdict_of_a_tool() {
+        let back = |identical: usize, json_equal: usize, failed: usize| {
+            Outcome::Measured(Measured {
+                files_identical: identical,
+                files_json_equal: json_equal,
+                files_failed: failed,
+                ..Measured::default()
+            })
+        };
+        let failed = |lost: bool| Outcome::Failed {
+            error: "e".to_owned(),
+            lost,
+        };
+        let run = |outcome: Outcome| Run {
+            tool: "t".to_owned(),
+            mode: Mode::Tar,
+            files: Files::All,
+            file_count: 2,
+            original_bytes: 10,
+            threads: 1,
+            outcome,
+        };
+        let cases = [
+            (vec![], None),
+            (vec![run(failed(false))], None),
+            (
+                vec![run(back(2, 0, 0)), run(failed(false))],
+                Some(BitExact::Yes),
+            ),
+            (
+                vec![run(back(2, 0, 0)), run(back(1, 1, 0))],
+                Some(BitExact::JsonEqual),
+            ),
+            (
+                vec![run(back(0, 2, 0)), run(back(1, 0, 0))],
+                Some(BitExact::No),
+            ),
+            (
+                vec![run(back(2, 0, 0)), run(failed(true))],
+                Some(BitExact::No),
+            ),
+            (vec![run(back(1, 0, 1))], Some(BitExact::No)),
+        ];
+        for (runs, verdict) in cases {
+            assert_eq!(BitExact::of(&runs), verdict, "{runs:?}");
+        }
+        assert_eq!(BitExact::Yes.name(), "yes");
+        assert_eq!(BitExact::No.name(), "no");
+    }
+
+    #[test]
+    fn json_has_the_numbers_or_the_error() {
+        let text = json(&values()).expect("serializable");
+        assert!(text.ends_with("}\n"));
+        let parsed: serde_json::Value = serde_json::from_str(&text).expect("JSON");
+        assert_eq!(parsed["format"], 1);
+        assert_eq!(parsed["split"]["train_bytes"], 30);
+        assert_eq!(parsed["runs"][0]["mode"], "tar");
+        assert_eq!(parsed["runs"][0]["total_bytes"], 1000);
+        assert_eq!(parsed["runs"][0]["train_peak_kib"], 2048);
+        assert_eq!(parsed["runs"][0]["files_json_equal"], 1);
+        assert_eq!(
+            parsed["tools"][0]["modes"],
+            serde_json::json!(["tar", "per-file"])
+        );
+        assert_eq!(parsed["runs"][1]["mode"], "per-file");
+        assert_eq!(
+            parsed["runs"][1]["error"],
+            "pack: ended with exit status: 1"
+        );
+        assert!(parsed["runs"][1].get("total_bytes").is_none());
+    }
+
+    #[test]
+    fn json_has_the_counts_and_the_verdict() {
+        let text = json(&values()).expect("serializable");
+        let parsed: serde_json::Value = serde_json::from_str(&text).expect("JSON");
+        assert_eq!(parsed["runs"][0]["files_failed"], 1);
+        assert_eq!(parsed["runs"][0]["failed_bytes"], 500);
+        assert_eq!(parsed["runs"][0]["search_count"], 7);
+        assert_eq!(parsed["tools"][0]["bit_exact"], "no");
+        assert!(parsed["runs"][1].get("lost").is_none());
+    }
+
+    #[test]
+    fn json_reads_back_as_written() {
+        let read: Values = serde_json::from_str(GOLDEN_JSON).expect("the golden values read");
+        assert_eq!(json(&read).expect("serializable"), GOLDEN_JSON);
+        assert!(matches!(
+            &read.runs[0].outcome,
+            Outcome::Measured(numbers) if *numbers == measured()
+        ));
+        assert!(matches!(
+            &read.runs[1].outcome,
+            Outcome::Failed { lost: false, .. }
+        ));
+    }
+
+    #[test]
+    fn dates_from_unix_time() {
+        assert_eq!(date(0), "1970-01-01");
+        assert_eq!(date(951_782_400), "2000-02-29");
+        assert_eq!(date(951_868_800), "2000-03-01");
+        assert_eq!(date(1_709_164_800), "2024-02-29");
+        assert_eq!(date(1_735_689_599), "2024-12-31");
+        assert_eq!(date(1_796_342_400), "2026-12-04");
+        assert_eq!(date(4_107_542_400), "2100-03-01");
+    }
+}
