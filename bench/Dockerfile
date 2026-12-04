@@ -1,7 +1,9 @@
 # syntax=docker/dockerfile:1
 # Benchmark image: every external tool the benchmark measures, at a fixed version, built only
-# from pinned sources (ADR 0010, versions and sources in docs/tools.md). Build it with `scripts/bench-image.sh`; `--selftest` also runs
-# bench/selftest.sh in it. The build needs no context: the repository is mounted at run time.
+# from pinned sources (ADR 0010, versions and sources in docs/tools.md), and `bench` itself
+# (ADR 0013). Build it with `scripts/bench-image.sh`; `--selftest` also runs bench/selftest.sh in
+# it, `--run <testset>` runs `bench run`. The build context is the files git tracks; only the
+# stage `bench-build` reads it. Test sets and results are mounted at run time.
 #
 # Pinned: the base image by digest, Debian packages through snapshot.debian.org at the date of
 # that image, zstd and clp-s by release file and SHA-256, OpenZL by commit (its submodules are
@@ -11,6 +13,8 @@
 ARG DEBIAN=debian:trixie-20261123-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
 # The Debian snapshot the base image was built from (see its /etc/apt/sources.list.d).
 ARG SNAPSHOT=20261123T000000Z
+# Rust 1.100.1 on Debian 13 (trixie), slim, the same glibc as the image: builds `bench`.
+ARG RUST=rust:1.100.1-slim-trixie@sha256:391b75c3f92c9be38199a8c5b93a4e05394f1b33e288aac99f327706f918a578
 
 FROM ${DEBIAN} AS base
 ARG SNAPSHOT
@@ -75,6 +79,19 @@ RUN curl -fsSL -o clp-core.deb \
  && sha256sum -c clp-core.deb.sha256 \
  && install -D -m 0644 clp-core.deb /out/clp-core.deb
 
+# bench from the repository, with the Rust of the pinned image: RUSTUP_TOOLCHAIN overrides
+# rust-toolchain.toml, which would download the newest stable. Crates come from Cargo.lock; only
+# the workspace manifests and the two crates are copied, so a change to the docs keeps the cache.
+FROM ${RUST} AS bench-build
+WORKDIR /src
+COPY Cargo.toml Cargo.lock ./
+COPY bench/ bench/
+COPY xtask/ xtask/
+RUN --mount=type=cache,target=/usr/local/cargo/registry \
+    --mount=type=cache,target=/src/target \
+    RUSTUP_TOOLCHAIN="${RUST_VERSION}" cargo build --release --locked -p bench \
+ && install -D -m 0755 target/release/bench /out/bench
+
 # The image: the tools and nothing to build with. xz and GNU time come from Debian at fixed
 # versions; GNU time (`/usr/bin/time -f %M`) reports the peak memory of a command.
 FROM base AS bench
@@ -87,4 +104,5 @@ RUN apt-get update \
  && rm -rf /var/lib/apt/lists/* /tmp/clp-core.deb
 COPY --from=zstd /out/zstd /usr/local/bin/zstd
 COPY --from=openzl /out/zli /usr/local/bin/zli
+COPY --from=bench-build /out/bench /usr/local/bin/bench
 WORKDIR /work

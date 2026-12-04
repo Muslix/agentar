@@ -46,6 +46,12 @@ timestamps, UUIDs, other values, lines not JSON) and prints the shares per sourc
 output fields per log format are in `bench/formats.json`
 ([docs/analysis.md](docs/analysis.md),
 [ADR 0012](docs/adr/0012-bench-analyze-byte-classes.md)).
+`scripts/bench-image.sh --run public-agents` runs `bench run` in the image: every tool of
+`bench/tools.json` (`zstd -19 --long=31`, `xz -9e`, zstd with dictionaries trained on 80 % of
+the files) packs the test set as one tar and file by file, and `results/<date>-<testset>/`
+gets `values.json` and `values.md` with size, times, peak memory and bit-exactness
+([docs/measuring.md](docs/measuring.md),
+[ADR 0013](docs/adr/0013-bench-run-measures-in-the-image.md)).
 `cargo run -p bench -- fetch public-agents` downloads the public test set with `curl` into
 `testdata/public-agents/` and checks every file against the SHA-256 in the committed lock file
 `bench/testsets/public-agents.lock`; changed files are reported, never replaced
