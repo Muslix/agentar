@@ -37,7 +37,9 @@ Checks of the repository itself are subcommands of the crate `xtask`, run by
 two ADRs share a number ([ADR 0007](docs/adr/0007-xtask.md)); `check-editorconfig` fails when
 a file that git tracks breaks `.editorconfig` (UTF-8, LF, final newline, trailing whitespace,
 tabs in the indentation). Files marked `binary` in `.gitattributes` are skipped, and a file with
-a NUL byte must be marked so.
+a NUL byte must be marked so. `check-links` fails when a relative link or image in a Markdown
+file that git tracks leads to a path that does not exist; anchors are ignored, and links with a
+scheme (`https:`, `mailto:`) or to an anchor only are neither checked nor fetched.
 
 ## License
 

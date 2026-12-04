@@ -120,6 +120,7 @@ fn help_lists_the_commands() {
             help.contains("\n  check-editorconfig [DIR]  "),
             "{spelling}"
         );
+        assert!(help.contains("\n  check-links [DIR]  "), "{spelling}");
         assert_eq!(text(&out.stderr), "", "{spelling}");
     }
 }
@@ -137,6 +138,10 @@ fn a_wrong_command_line_prints_help_and_fails() {
         (
             &["check-editorconfig", "a", "b"][..],
             "xtask: too many arguments for 'check-editorconfig'\n",
+        ),
+        (
+            &["check-links", "a", "b"][..],
+            "xtask: too many arguments for 'check-links'\n",
         ),
     ] {
         let out = xtask(&cwd, args);
@@ -356,5 +361,70 @@ fn without_git_it_is_an_error() {
 fn the_files_of_this_repository_keep_to_editorconfig() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
     let out = xtask(&root, &["check-editorconfig"]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+}
+
+#[test]
+fn a_broken_link_is_found() {
+    let dir = repo(
+        "links-broken",
+        &[
+            (
+                "README.md",
+                b"# Title\n\nSee [the notes](docs/notes.md#top) and [gone](docs/gone.md).\n",
+            ),
+            (
+                "docs/notes.md",
+                b"[Back](../README.md#title) ![logo](img/logo.png)\n\n[up]: ../../outside.md\n",
+            ),
+            ("notes.txt", b"[not Markdown](nowhere.md)\n"),
+        ],
+    );
+    // A file that git does not track is not checked.
+    fs::write(dir.join("untracked.md"), "[untracked](nowhere.md)\n").unwrap();
+    let out = xtask(&dir, &["check-links"]);
+    assert_eq!(out.status.code(), Some(1));
+    assert_eq!(
+        text(&out.stderr),
+        "xtask check-links: README.md:3: broken link docs/gone.md: \
+         docs/gone.md does not exist\n\
+         xtask check-links: docs/notes.md:1: broken link img/logo.png: \
+         docs/img/logo.png does not exist\n\
+         xtask check-links: docs/notes.md:3: broken link ../../outside.md: \
+         it leads out of the repository\n"
+    );
+    assert_eq!(text(&out.stdout), "");
+}
+
+#[test]
+fn valid_links_with_anchors_pass() {
+    let dir = repo(
+        "links-valid",
+        &[
+            (
+                "README.md",
+                b"[Notes](docs/notes.md#top), [site](https://example.com), \
+                  [mail](mailto:someone@example.com), [here](#title)\n",
+            ),
+            (
+                "docs/notes.md",
+                b"# Top\n\n[Back](../README.md#title) ![logo](/img/logo.png) [docs](./)\n",
+            ),
+            ("img/logo.png", b"\x89PNG\r\n\x1a\n\x00"),
+        ],
+    );
+    let summary = "xtask check-links: 4 relative links in 2 Markdown files, none broken\n";
+    let out = xtask(&dir, &["check-links"]);
+    assert_eq!(text(&out.stderr), "");
+    assert_eq!(text(&out.stdout), summary);
+    assert!(out.status.success());
+    let out = xtask(dir.parent().unwrap(), &["check-links", "links-valid"]);
+    assert_eq!(text(&out.stdout), summary);
+}
+
+#[test]
+fn the_markdown_links_of_this_repository_lead_somewhere() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let out = xtask(&root, &["check-links"]);
     assert!(out.status.success(), "{}", text(&out.stderr));
 }

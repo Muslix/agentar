@@ -6,8 +6,9 @@
 #   docs        light checks: no local-only agent files tracked, test set lists, every
 #               coverage exclusion has a reason, no ADR number used twice (xtask
 #               check-adr-numbers), every file git tracks keeps to .editorconfig and
-#               .gitattributes (xtask check-editorconfig). The only Rust build is xtask, which
-#               has no dependencies (ADR 0007)
+#               .gitattributes (xtask check-editorconfig), every relative link in a tracked
+#               Markdown file leads to an existing path (xtask check-links; external links are
+#               not fetched). The only Rust build is xtask, which has no dependencies (ADR 0007)
 #   static      formatting (cargo fmt), the lint gate (cargo clippy with the lints of
 #               [workspace.lints] and the limits of clippy.toml, warnings are errors; no lint
 #               exception for a whole crate or module; the count of `#[expect(…)]` per lint in
@@ -99,6 +100,10 @@ check_docs() {
   step "docs: encoding, line endings and indentation (xtask check-editorconfig)"
   xtask check-editorconfig
   check_editorconfig_probe
+
+  step "docs: relative Markdown links (xtask check-links)"
+  xtask check-links
+  check_links_probe
 }
 
 # xtask <command> [<arg>...]: runs a check of the crate xtask, built on first use. It has no
@@ -136,6 +141,23 @@ check_editorconfig_probe() {
   git -C "$tmp" init --quiet
   git -C "$tmp" add --all
   expect_xtask_red "main.rs:2: tab in the indentation" check-editorconfig "$tmp"
+  rm -rf "$tmp"
+  trap - EXIT
+}
+
+# Checks the check: a tracked Markdown file with a link to a missing file must be red, naming
+# the file, the line and the link.
+check_links_probe() {
+  step "docs: a broken relative link is red"
+  local tmp
+  tmp="$(mktemp -d)"
+  # Expanded now: $tmp is local to this function.
+  trap "rm -rf '${tmp}'" EXIT
+  printf '# Probe\n\n[gone](missing.md#anchor)\n' >"${tmp}/README.md"
+  git -C "$tmp" init --quiet
+  git -C "$tmp" add --all
+  expect_xtask_red "README.md:3: broken link missing.md#anchor: missing.md does not exist" \
+    check-links "$tmp"
   rm -rf "$tmp"
   trap - EXIT
 }

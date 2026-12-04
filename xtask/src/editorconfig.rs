@@ -13,13 +13,11 @@
 mod glob;
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs;
-use std::io::{self, Write as _};
 use std::path::Path;
-use std::process::{Command, Stdio};
-use std::thread;
 
 use glob::Glob;
+
+use crate::repo;
 
 /// The repository root, as `scripts/ci.sh` runs from there.
 pub const DEFAULT_DIR: &str = ".";
@@ -157,11 +155,8 @@ pub fn run(root: &Path) -> Result<String, String> {
     }
     // Bytes that are not UTF-8 become replacement characters here; the check of the file
     // itself reports them.
-    let config = Config::parse(&String::from_utf8_lossy(&read(root, EDITORCONFIG)?));
-    let files: Vec<String> = fields(&git(root, &["ls-files", "-z"], &[])?)?
-        .into_iter()
-        .filter(|path| is_regular_file(&root.join(path)))
-        .collect();
+    let config = Config::parse(&String::from_utf8_lossy(&repo::read(root, EDITORCONFIG)?));
+    let files = repo::tracked_files(root, &[])?;
     let binary = binary_files(root, &files)?;
     let mut report = Vec::new();
     if !config.root {
@@ -174,7 +169,7 @@ pub fn run(root: &Path) -> Result<String, String> {
         .filter(|path| !binary.contains(*path))
         .collect();
     for path in &text {
-        let data = read(root, path)?;
+        let data = repo::read(root, path)?;
         report.extend(check_file(path, &data, &config.properties(path)));
     }
     if !report.is_empty() {
@@ -187,73 +182,21 @@ pub fn run(root: &Path) -> Result<String, String> {
     ))
 }
 
-/// Reads the file `path` below `root`.
-fn read(root: &Path, path: &str) -> Result<Vec<u8>, String> {
-    fs::read(root.join(path)).map_err(|err| format!("cannot read {path}: {err}"))
-}
-
-/// Whether `path` is a regular file: not missing, not a directory (a submodule), not a symlink.
-fn is_regular_file(path: &Path) -> bool {
-    fs::symlink_metadata(path).is_ok_and(|metadata| metadata.is_file())
-}
-
 /// The `files` that `.gitattributes` marks as not text.
 fn binary_files(root: &Path, files: &[String]) -> Result<BTreeSet<String>, String> {
     let input: Vec<u8> = files
         .iter()
         .flat_map(|path| path.bytes().chain([0]))
         .collect();
-    let output = git(root, &["check-attr", "-z", "--stdin", "text"], &input)?;
+    let output = repo::git(root, &["check-attr", "-z", "--stdin", "text"], &input)?;
     // Three fields per file: its path, the attribute and its value.
-    Ok(fields(&output)?
+    Ok(repo::fields(&output)?
         .chunks_exact(3)
         .filter_map(|file| match file {
             [path, _, value] if value == NOT_TEXT => Some(path.clone()),
             _ => None,
         })
         .collect())
-}
-
-/// The fields of the output of git with `-z`, separated by NUL bytes.
-fn fields(output: &[u8]) -> Result<Vec<String>, String> {
-    output
-        .split(|byte| *byte == 0)
-        .filter(|field| !field.is_empty())
-        .map(|field| {
-            String::from_utf8(field.to_vec()).map_err(|_| {
-                let path = String::from_utf8_lossy(field);
-                format!("{path}: the path is not UTF-8, rename it")
-            })
-        })
-        .collect()
-}
-
-/// Runs git in `root` with `args` and `input` on its standard input. Gives its standard output,
-/// or what went wrong.
-fn git(root: &Path, args: &[&str], input: &[u8]) -> Result<Vec<u8>, String> {
-    let command = format!("git {}", args.join(" "));
-    let cannot_run = |err: io::Error| format!("cannot run {command}: {err}");
-    let mut child = Command::new("git")
-        .arg("-C")
-        .arg(root)
-        .args(args)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(&cannot_run)?;
-    let stdin = child.stdin.take();
-    // Written by a thread of its own: git may fill the output pipe before it reads all input.
-    let output = thread::scope(|scope| {
-        scope.spawn(|| stdin.map(|mut stdin| stdin.write_all(input)));
-        child.wait_with_output()
-    });
-    let output = output.map_err(cannot_run)?;
-    if output.status.success() {
-        return Ok(output.stdout);
-    }
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    Err(format!("{command} failed: {}", stderr.trim_end()))
 }
 
 #[cfg(test)]
