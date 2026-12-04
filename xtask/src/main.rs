@@ -6,6 +6,7 @@
 
 mod adr_numbers;
 mod editorconfig;
+mod links;
 mod repo;
 
 use std::env;
@@ -22,6 +23,8 @@ Commands:
   check-adr-numbers [DIR]   Fail when two ADRs in DIR share a number (default: docs/adr)
   check-editorconfig [DIR]  Fail when a file git tracks in DIR breaks .editorconfig
                             (default: the current directory)
+  check-links [DIR]         Fail when a relative link in a Markdown file git tracks in DIR
+                            leads nowhere (default: the current directory)
   help                      Print this help
 ";
 
@@ -33,6 +36,7 @@ enum Command {
     Help,
     CheckAdrNumbers(PathBuf),
     CheckEditorconfig(PathBuf),
+    CheckLinks(PathBuf),
 }
 
 /// Reads the command line without the program name.
@@ -48,6 +52,7 @@ fn parse(args: &[OsString]) -> Result<Command, String> {
         Some("check-editorconfig") => {
             dir(rest, editorconfig::DEFAULT_DIR).map(Command::CheckEditorconfig)
         }
+        Some("check-links") => dir(rest, links::DEFAULT_DIR).map(Command::CheckLinks),
         _ => return Err(format!("unknown command '{}'", name.to_string_lossy())),
     };
     command.ok_or_else(|| format!("too many arguments for '{}'", name.to_string_lossy()))
@@ -91,6 +96,7 @@ fn main() -> ExitCode {
         Ok(Command::CheckEditorconfig(dir)) => {
             finish("check-editorconfig", editorconfig::run(&dir))
         }
+        Ok(Command::CheckLinks(dir)) => finish("check-links", links::run(&dir)),
         Err(message) => {
             eprint!("xtask: {message}\n\n{HELP}");
             ExitCode::from(USAGE_ERROR)
@@ -138,6 +144,18 @@ mod tests {
     }
 
     #[test]
+    fn check_links_defaults_to_the_current_directory() {
+        assert_eq!(
+            parsed(&["check-links"]),
+            Ok(Command::CheckLinks(PathBuf::from(".")))
+        );
+        assert_eq!(
+            parsed(&["check-links", "repo"]),
+            Ok(Command::CheckLinks(PathBuf::from("repo")))
+        );
+    }
+
+    #[test]
     fn wrong_command_lines_say_what_is_wrong() {
         assert_eq!(parsed(&[]), Err("no command given".to_owned()));
         assert_eq!(
@@ -149,6 +167,10 @@ mod tests {
             Err("too many arguments for 'check-editorconfig'".to_owned())
         );
         assert_eq!(
+            parsed(&["check-links", "a", "b"]),
+            Err("too many arguments for 'check-links'".to_owned())
+        );
+        assert_eq!(
             parsed(&["help", "me"]),
             Err("too many arguments for 'help'".to_owned())
         );
@@ -157,8 +179,8 @@ mod tests {
             Err("too many arguments for '--help'".to_owned())
         );
         assert_eq!(
-            parsed(&["check-links"]),
-            Err("unknown command 'check-links'".to_owned())
+            parsed(&["check-spelling"]),
+            Err("unknown command 'check-spelling'".to_owned())
         );
     }
 
