@@ -1,0 +1,95 @@
+{
+  "sources": [
+    {
+      "source": "claude-code-mimo",
+      "files": 984,
+      "lines": 14658,
+      "lines_not_json": 0,
+      "lines_without_format": 0,
+      "bytes": 40062976,
+      "classes": {
+        "keys_and_syntax": 5747131,
+        "repeated_same_file": 11792066,
+        "repeated_other_file": 2913373,
+        "base64": 0,
+        "tool_outputs": 7902922,
+        "timestamps": 280944,
+        "uuids": 1778544,
+        "other": 9647996,
+        "not_json": 0
+      },
+      "base64_images": {
+        "strings": 0,
+        "bytes": 0
+      }
+    },
+    {
+      "source": "deepswe-kimi-k2",
+      "files": 1,
+      "lines": 2809,
+      "lines_not_json": 0,
+      "lines_without_format": 0,
+      "bytes": 237391034,
+      "classes": {
+        "keys_and_syntax": 5642094,
+        "repeated_same_file": 23596645,
+        "repeated_other_file": 0,
+        "base64": 0,
+        "tool_outputs": 160505429,
+        "timestamps": 0,
+        "uuids": 0,
+        "other": 47646866,
+        "not_json": 0
+      },
+      "base64_images": {
+        "strings": 0,
+        "bytes": 0
+      }
+    },
+    {
+      "source": "openhands-swe-bench-lite",
+      "files": 3,
+      "lines": 900,
+      "lines_not_json": 0,
+      "lines_without_format": 0,
+      "bytes": 332296057,
+      "classes": {
+        "keys_and_syntax": 27388064,
+        "repeated_same_file": 62755448,
+        "repeated_other_file": 13782735,
+        "base64": 0,
+        "tool_outputs": 134631830,
+        "timestamps": 2031402,
+        "uuids": 611640,
+        "other": 91094938,
+        "not_json": 0
+      },
+      "base64_images": {
+        "strings": 0,
+        "bytes": 0
+      }
+    }
+  ],
+  "total": {
+    "files": 988,
+    "lines": 18367,
+    "lines_not_json": 0,
+    "lines_without_format": 0,
+    "bytes": 609750067,
+    "classes": {
+      "keys_and_syntax": 38777289,
+      "repeated_same_file": 98144159,
+      "repeated_other_file": 16696108,
+      "base64": 0,
+      "tool_outputs": 303040181,
+      "timestamps": 2312346,
+      "uuids": 2390184,
+      "other": 148389800,
+      "not_json": 0
+    },
+    "base64_images": {
+      "strings": 0,
+      "bytes": 0
+    }
+  }
+}

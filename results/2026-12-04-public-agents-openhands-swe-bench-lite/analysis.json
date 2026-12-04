@@ -1,0 +1,49 @@
+{
+  "sources": [
+    {
+      "source": "openhands-swe-bench-lite",
+      "files": 3,
+      "lines": 900,
+      "lines_not_json": 0,
+      "lines_without_format": 0,
+      "bytes": 332296057,
+      "classes": {
+        "keys_and_syntax": 27388064,
+        "repeated_same_file": 62755448,
+        "repeated_other_file": 13782735,
+        "base64": 0,
+        "tool_outputs": 134631830,
+        "timestamps": 2031402,
+        "uuids": 611640,
+        "other": 91094938,
+        "not_json": 0
+      },
+      "base64_images": {
+        "strings": 0,
+        "bytes": 0
+      }
+    }
+  ],
+  "total": {
+    "files": 3,
+    "lines": 900,
+    "lines_not_json": 0,
+    "lines_without_format": 0,
+    "bytes": 332296057,
+    "classes": {
+      "keys_and_syntax": 27388064,
+      "repeated_same_file": 62755448,
+      "repeated_other_file": 13782735,
+      "base64": 0,
+      "tool_outputs": 134631830,
+      "timestamps": 2031402,
+      "uuids": 611640,
+      "other": 91094938,
+      "not_json": 0
+    },
+    "base64_images": {
+      "strings": 0,
+      "bytes": 0
+    }
+  }
+}
