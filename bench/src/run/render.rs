@@ -1,7 +1,8 @@
 //! Output of `bench run`: `values.json` and the Markdown table. Numbers, tool names and
-//! commands only, never a file name or line content: pure.
+//! commands only, never a file name or line content: pure. `bench report` reads `values.json`
+//! back with the same types.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use super::split;
 use super::tools::{Files, Mode};
@@ -11,7 +12,7 @@ use crate::table;
 pub const FORMAT: u32 = 1;
 
 /// Everything one `bench run` measured: `values.json`.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Deserialize, Serialize)]
 pub struct Values {
     pub format: u32,
     pub testset: String,
@@ -25,7 +26,7 @@ pub struct Values {
 }
 
 /// The machine the run measured on.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 pub struct Machine {
     /// The model name of the first CPU in `/proc/cpuinfo`.
     pub cpu: Option<String>,
@@ -36,9 +37,9 @@ pub struct Machine {
 }
 
 /// How the test set was split for training.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Deserialize, Serialize)]
 pub struct SplitInfo {
-    pub seed: &'static str,
+    pub seed: String,
     pub measure_percent: usize,
     pub train_files: usize,
     pub train_bytes: u64,
@@ -50,7 +51,7 @@ impl SplitInfo {
     /// The split of files of the given sizes.
     pub fn of(train: &[u64], measure: &[u64]) -> Self {
         Self {
-            seed: split::SEED,
+            seed: split::SEED.to_owned(),
             measure_percent: split::MEASURE_PERCENT,
             train_files: train.len(),
             train_bytes: train.iter().sum(),
@@ -62,7 +63,7 @@ impl SplitInfo {
 
 /// A tool as it was run: its entry of the list, the version it printed and whether it gave
 /// every file back.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Deserialize, Serialize)]
 pub struct ToolInfo {
     pub name: String,
     pub version: Option<String>,
@@ -79,7 +80,7 @@ pub struct ToolInfo {
 
 /// Whether a tool gave every file back: byte for byte, only as the same JSON records, or not.
 /// Ordered from best to worst.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum BitExact {
     /// Every file byte-identical in every measured run.
@@ -104,7 +105,7 @@ impl BitExact {
     }
 
     /// The verdict of one measured run of `count` files.
-    fn of_run(count: usize, measured: &Measured) -> Self {
+    pub fn of_run(count: usize, measured: &Measured) -> Self {
         let back = measured
             .files_identical
             .saturating_add(measured.files_json_equal);
@@ -117,7 +118,8 @@ impl BitExact {
         }
     }
 
-    fn name(self) -> &'static str {
+    /// The name as written in `values.json`.
+    pub fn name(self) -> &'static str {
         match self {
             Self::Yes => "yes",
             Self::JsonEqual => "json-equal",
@@ -127,7 +129,7 @@ impl BitExact {
 }
 
 /// One tool in one mode.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Deserialize, Serialize)]
 pub struct Run {
     pub tool: String,
     pub mode: Mode,
@@ -141,13 +143,14 @@ pub struct Run {
 }
 
 /// The numbers of a run, or why it has none.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Deserialize, Serialize)]
 #[serde(untagged)]
 pub enum Outcome {
     Measured(Measured),
     Failed {
         error: String,
         /// Packing or unpacking failed, so the files did not come back (see [`BitExact`]).
+        /// Not in `values.json`: read back, it is `false`.
         #[serde(skip)]
         lost: bool,
     },
@@ -156,7 +159,7 @@ pub enum Outcome {
 /// The numbers of a run. Times are wall-clock seconds, memory is the peak resident set in KiB
 /// as GNU time reports it; per file, times and match counts are summed and the peak is the
 /// largest. Sizes, times and searches cover the files that did not fail.
-#[derive(Debug, Default, PartialEq, Serialize)]
+#[derive(Debug, Default, PartialEq, Deserialize, Serialize)]
 pub struct Measured {
     pub packed_bytes: u64,
     pub dictionary_bytes: u64,
@@ -202,7 +205,7 @@ pub fn markdown(values: &Values) -> String {
             table::cell(&values.testset),
             values.date
         ),
-        machine(&values.machine),
+        machine_table(&values.machine),
         "\n## Tools\n\n".to_owned(),
         tools(&values.tools),
         format!(
@@ -221,11 +224,13 @@ pub fn markdown(values: &Values) -> String {
     .concat()
 }
 
-fn strings<const N: usize>(cells: [&str; N]) -> Vec<String> {
+/// Header cells from string literals.
+pub fn strings<const N: usize>(cells: [&str; N]) -> Vec<String> {
     cells.iter().map(|&cell| cell.to_owned()).collect()
 }
 
-fn machine(machine: &Machine) -> String {
+/// The machine as a table: CPU, logical cores, memory; `unknown` where `/proc` did not say.
+pub fn machine_table(machine: &Machine) -> String {
     let unknown = || "unknown".to_owned();
     let rows = [
         vec![
@@ -240,7 +245,7 @@ fn machine(machine: &Machine) -> String {
             "memory GiB".to_owned(),
             machine
                 .memory_kib
-                .map_or_else(unknown, |kib| tenths(kib, 1_048_576)),
+                .map_or_else(unknown, |kib| table::tenths(kib, 1_048_576)),
         ],
     ];
     table::markdown(&strings(["machine", "value"]), &rows)
@@ -324,16 +329,17 @@ fn run_row(run: &Run) -> Vec<String> {
         Outcome::Measured(measured) => row.extend([
             measured.dictionary_bytes.to_string(),
             measured.total_bytes.to_string(),
-            ratio(
-                run.original_bytes.saturating_sub(measured.failed_bytes),
-                measured.total_bytes,
-            ),
-            measured.train_seconds.map_or_else(String::new, seconds),
-            seconds(measured.pack_seconds),
-            seconds(measured.unpack_seconds),
-            tenths(measured.pack_peak_kib, 1024),
-            tenths(measured.unpack_peak_kib, 1024),
-            measured.search_seconds.map_or_else(String::new, seconds),
+            ratio(run, measured),
+            measured
+                .train_seconds
+                .map_or_else(String::new, table::seconds),
+            table::seconds(measured.pack_seconds),
+            table::seconds(measured.unpack_seconds),
+            table::tenths(measured.pack_peak_kib, 1024),
+            table::tenths(measured.unpack_peak_kib, 1024),
+            measured
+                .search_seconds
+                .map_or_else(String::new, table::seconds),
             measured
                 .search_count
                 .map_or_else(String::new, |count| count.to_string()),
@@ -358,34 +364,17 @@ fn failed(measured: &Measured) -> String {
     }
 }
 
-fn seconds(value: f64) -> String {
-    format!("{value:.3}")
+/// The bytes a run packed: its files less the failed ones.
+pub fn packed_original(run: &Run, measured: &Measured) -> u64 {
+    run.original_bytes.saturating_sub(measured.failed_bytes)
 }
 
-/// `value / unit` with one decimal, rounded half up.
-fn tenths(value: u64, unit: u64) -> String {
-    fixed(value, unit, 10)
-}
-
-/// `original / total` with two decimals, rounded half up; `-` when nothing was written.
-fn ratio(original: u64, total: u64) -> String {
-    fixed(original, total, 100)
-}
-
-/// `value / unit` with `scale` (10 or 100) steps per unit, rounded half up; `-` for unit 0.
-fn fixed(value: u64, unit: u64, scale: u128) -> String {
-    let steps = u128::from(value)
-        .saturating_mul(scale)
-        .saturating_add(u128::from(unit / 2))
-        .checked_div(u128::from(unit));
-    let digits = if scale == 100 { 2 } else { 1 };
-    steps.map_or_else(
-        || "-".to_owned(),
-        |steps| {
-            let whole = steps.checked_div(scale).unwrap_or_default();
-            let part = steps.checked_rem(scale).unwrap_or_default();
-            format!("{whole}.{part:0digits$}")
-        },
+/// `(original bytes - failed bytes) / total bytes` with two decimals, rounded half up; `-`
+/// when nothing was written.
+pub fn ratio(run: &Run, measured: &Measured) -> String {
+    table::hundredths(
+        u128::from(packed_original(run, measured)),
+        u128::from(measured.total_bytes),
     )
 }
 
@@ -420,6 +409,10 @@ fn year_length(year: u64) -> u64 {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
+    use proptest::prelude::*;
+
     use super::*;
 
     fn measured() -> Measured {
@@ -548,6 +541,38 @@ mod tests {
         );
     }
 
+    proptest! {
+        /// Round trip for `bench report`: names of any characters, any sizes and counts, and
+        /// times as `bench run` takes them (a `Duration` in seconds) read back as written.
+        #[test]
+        fn json_reads_back_any_values(
+            name in any::<String>(),
+            bytes in any::<u64>(),
+            nanos in prop::collection::vec(0_u64..1_000_000_000_000_000, 3),
+            count in prop::option::of(any::<u64>()),
+            failure in prop::option::of(any::<String>()),
+        ) {
+            let seconds = |index: usize| Duration::from_nanos(nanos[index]).as_secs_f64();
+            let mut values = values();
+            values.testset.clone_from(&name);
+            values.tools[0].version = Some(name.clone());
+            values.runs[1].outcome = Outcome::Failed { error: name.clone(), lost: false };
+            values.runs[0].tool = name;
+            values.runs[0].outcome = Outcome::Measured(Measured {
+                total_bytes: bytes,
+                train_seconds: Some(seconds(0)),
+                pack_seconds: seconds(1),
+                unpack_seconds: seconds(2),
+                search_count: count,
+                failure,
+                ..measured()
+            });
+            let text = json(&values).expect("serializable");
+            let read: Values = serde_json::from_str(&text).expect("reads back");
+            prop_assert_eq!(json(&read).expect("serializable"), text);
+        }
+    }
+
     #[test]
     fn the_verdict_of_a_tool() {
         let back = |identical: usize, json_equal: usize, failed: usize| {
@@ -634,12 +659,17 @@ mod tests {
     }
 
     #[test]
-    fn ratios_and_tenths_round_half_up() {
-        assert_eq!(ratio(1000, 3), "333.33");
-        assert_eq!(ratio(2, 3), "0.67");
-        assert_eq!(ratio(1, 0), "-");
-        assert_eq!(tenths(1536, 1024), "1.5");
-        assert_eq!(tenths(0, 1024), "0.0");
+    fn json_reads_back_as_written() {
+        let read: Values = serde_json::from_str(GOLDEN_JSON).expect("the golden values read");
+        assert_eq!(json(&read).expect("serializable"), GOLDEN_JSON);
+        assert!(matches!(
+            &read.runs[0].outcome,
+            Outcome::Measured(numbers) if *numbers == measured()
+        ));
+        assert!(matches!(
+            &read.runs[1].outcome,
+            Outcome::Failed { lost: false, .. }
+        ));
     }
 
     #[test]

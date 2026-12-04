@@ -5,10 +5,8 @@
 
 use std::process::{Command, Output};
 
+/// Every subcommand; each has its own tests too.
 const SUBCOMMANDS: [&str; 5] = ["fetch", "inventory", "analyze", "run", "report"];
-/// The subcommands that are only a scaffold so far; `fetch`, `inventory`, `analyze` and `run`
-/// have their own tests.
-const NOT_IMPLEMENTED: [&str; 1] = ["report"];
 
 fn bench(args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_bench"))
@@ -53,13 +51,13 @@ fn every_subcommand_has_help() {
 }
 
 #[test]
-fn every_subcommand_fails_until_it_is_implemented() {
-    for name in NOT_IMPLEMENTED {
+fn every_subcommand_needs_its_argument() {
+    for name in SUBCOMMANDS {
         let out = bench(&[name]);
-        assert_eq!(out.status.code(), Some(1), "{name}");
-        assert_eq!(
-            text(&out.stderr),
-            format!("bench {name}: not implemented yet\n")
+        assert_eq!(out.status.code(), Some(2), "{name}");
+        assert!(
+            text(&out.stderr).contains(&format!("Usage: bench {name} ")),
+            "{name}"
         );
         assert!(out.stdout.is_empty(), "{name}");
     }

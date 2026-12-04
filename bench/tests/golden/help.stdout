@@ -9,7 +9,7 @@ Commands:
   inventory  Count files, lines and bytes per source in a directory of logs
   analyze    Count where the bytes of the logs are: syntax, repeated strings, base64, tool outputs
   run        Run every compressor on a test set and measure size, time, memory and bit-exactness
-  report     Write the report from the measurements
+  report     Write the report of one run: sizes, ratios against zstd, times, memory, bit-exactness
   help       Print this message or the help of the given subcommand(s)
 
 Options:

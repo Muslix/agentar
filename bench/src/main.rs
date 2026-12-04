@@ -1,13 +1,13 @@
 //! `bench`, the benchmark tool of agentar.
 //!
 //! Phase 0 measures whether a structure-aware packer for agent logs is worth building, see
-//! `docs/adr/0001-measure-before-building.md`. `fetch`, `inventory`, `analyze` and `run` are
-//! implemented; `report` is only a scaffold so far: it has its help text and exits with an
-//! error when run.
+//! `docs/adr/0001-measure-before-building.md`: `fetch` loads a test set, `inventory` and
+//! `analyze` look at it, `run` measures the tools on it and `report` writes the report of a run.
 
 mod analyze;
 mod fetch;
 mod inventory;
+mod report;
 mod run;
 mod sources;
 mod table;
@@ -80,8 +80,19 @@ enum Command {
     /// Numbers, tool names and commands only, never file names or line content. Fails when a
     /// tool fails; the results are written then too.
     Run(run::Args),
-    /// Write the report from the measurements
-    Report,
+    /// Write the report of one run: sizes, ratios against zstd, times, memory, bit-exactness
+    ///
+    /// Reads DIR/values.json, written by `bench run` (DIR is results/<DATE>-<TESTSET>/), and
+    /// writes DIR/report.md: the machine (CPU, logical cores, memory), the tools with their
+    /// versions, the test set and its split, one table per mode with size, ratio, the ratio
+    /// against the baseline, pack and unpack time, peak memory and whether every file came back
+    /// byte for byte, then training and search times. The baseline is the first tool of the list
+    /// (zstd -19 --long=31), compared in the same mode on the same files; on the measure split
+    /// it is the first tool with the same pack and unpack commands that trains nothing.
+    ///
+    /// Prints the report too. Every number is from values.json; numbers, tool names and
+    /// versions only, never file names or line content. No rating, no go or no-go.
+    Report(report::Args),
 }
 
 impl Command {
@@ -92,55 +103,27 @@ impl Command {
             Self::Inventory(_) => "inventory",
             Self::Analyze(_) => "analyze",
             Self::Run(_) => "run",
-            Self::Report => "report",
+            Self::Report(_) => "report",
         }
     }
 }
 
 fn main() -> ExitCode {
-    match Cli::parse().command {
-        Command::Fetch(args) => match fetch::run(&args) {
-            Ok(summary) => {
-                print!("{summary}");
-                ExitCode::SUCCESS
-            }
-            Err(err) => {
-                eprintln!("bench fetch: {err}");
-                ExitCode::FAILURE
-            }
-        },
-        Command::Inventory(args) => match inventory::run(&args) {
-            Ok(report) => {
-                print!("{report}");
-                ExitCode::SUCCESS
-            }
-            Err(err) => {
-                eprintln!("bench inventory: {err}");
-                ExitCode::FAILURE
-            }
-        },
-        Command::Analyze(args) => match analyze::run(&args) {
-            Ok(report) => {
-                print!("{report}");
-                ExitCode::SUCCESS
-            }
-            Err(err) => {
-                eprintln!("bench analyze: {err}");
-                ExitCode::FAILURE
-            }
-        },
-        Command::Run(args) => match run::run(&args) {
-            Ok(table) => {
-                print!("{table}");
-                ExitCode::SUCCESS
-            }
-            Err(err) => {
-                eprintln!("bench run: {err}");
-                ExitCode::FAILURE
-            }
-        },
-        command @ Command::Report => {
-            eprintln!("bench {}: not implemented yet", command.name());
+    let command = Cli::parse().command;
+    let result = match &command {
+        Command::Fetch(args) => fetch::run(args),
+        Command::Inventory(args) => inventory::run(args).map_err(|err| err.to_string()),
+        Command::Analyze(args) => analyze::run(args).map_err(|err| err.to_string()),
+        Command::Run(args) => run::run(args),
+        Command::Report(args) => report::run(args),
+    };
+    match result {
+        Ok(output) => {
+            print!("{output}");
+            ExitCode::SUCCESS
+        }
+        Err(err) => {
+            eprintln!("bench {}: {err}", command.name());
             ExitCode::FAILURE
         }
     }

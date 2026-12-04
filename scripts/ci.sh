@@ -24,7 +24,8 @@
 #               every output byte for byte with its golden file (ADR 0005); runs bench fetch
 #               on the fixtures as a test set that is in place already, without network
 #               (ADR 0011); runs bench run on the fixtures with stand-ins for the tools and
-#               checks values.json and values.md (ADR 0013)
+#               checks values.json and values.md (ADR 0013); runs bench report on invented
+#               values, compared with its golden file, and on the results of that run (ADR 0015)
 #   changes     path filter for the `changes` job (xtask changes, ADR 0008): prints only the
 #               line code=false when nothing but documentation changed since <base> (README.md,
 #               LICENSE-*, Markdown below docs/), else code=true; always code=true without
@@ -769,6 +770,8 @@ check_run_acceptance() {
   fi
   echo "acceptance: bench run fixtures wrote values.json and values.md, every file came back"
 
+  check_report_acceptance "${results[0]}"
+
   step "acceptance: a tool that changes a byte is red"
   run_fixtures "$root" FAKE_CHANGE=xz
   if check_run_values "${results[0]}/values.json" 2>/dev/null; then
@@ -776,6 +779,36 @@ check_run_acceptance() {
     exit 1
   fi
   echo "acceptance: a changed byte is caught"
+}
+
+# check_report_acceptance <dir>: bench report with the release binary $bin. On a copy of the
+# invented values in $GOLDEN it must print and write exactly the golden report.md. On <dir>, the
+# results of bench run on the fixtures, it must print the report.md it wrote, compare with both
+# baselines of the built-in list and name no fixture file. Scratch files go to $out.
+check_report_acceptance() {
+  local dir="$1"
+  step "acceptance: bench report on invented values, compared with ${GOLDEN}/report.md"
+  mkdir -p "$out/report"
+  cp "${GOLDEN}/report-values.json" "$out/report/values.json"
+  expect_output "${GOLDEN}/report.md" report "$out/report"
+  if ! diff -u "${GOLDEN}/report.md" "$out/report/report.md" >&2; then
+    echo "acceptance: bench report did not write the report it printed" >&2
+    exit 1
+  fi
+
+  step "acceptance: bench report on the results of bench run fixtures"
+  # bench writes report.md before expect_output compares it with what bench printed.
+  expect_output "${dir}/report.md" report "$dir"
+  local baselines='Baseline of `vs baseline`: `zstd -19 --long=31` (files: all), `zstd -19 --long=31 (measure split)` (files: measure).'
+  if ! grep -qxF "$baselines" "${dir}/report.md"; then
+    echo "acceptance: the report of bench run fixtures does not name both baselines" >&2
+    exit 1
+  fi
+  if grep -E 'agent-a|agent-b|session-|trace-|archive/' "${dir}/report.md" >&2; then
+    echo "acceptance: a fixture name is in the report of bench run, see above" >&2
+    exit 1
+  fi
+  echo "acceptance: bench report wrote the report of bench run fixtures"
 }
 
 # run_fixtures <root> [<VAR=value>...]: runs `bench run fixtures` from <root> with the
