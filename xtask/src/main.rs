@@ -6,6 +6,7 @@
 
 mod adr_numbers;
 mod editorconfig;
+mod repo;
 
 use std::env;
 use std::ffi::OsString;
