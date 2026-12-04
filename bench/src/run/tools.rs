@@ -20,7 +20,8 @@ struct List {
 /// One tool: shell commands run with `sh -c`. The paths and values they need are in
 /// environment variables: `$IN` and `$OUT` for pack and unpack, `$SAMPLES` (a directory of
 /// training samples) and `$DICT` (the dictionary) for training, `$DICT` again for pack,
-/// unpack and search, `$IN` (the packed output) for search, and `$THREADS`.
+/// unpack and search, `$IN` (the packed output) for search, and `$THREADS`. A pack may write
+/// its packed bytes per kind of stream to `$STREAMS`, as `bench proto pack --streams` does.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Tool {

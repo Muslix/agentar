@@ -28,6 +28,7 @@ use std::io;
 use zstd::zstd_safe::{CParameter, DParameter};
 
 use super::bytes::{put_len, take, take_len};
+use super::prototype::{Kind, Packed, StreamBytes};
 use super::store::Store;
 use super::streams::Streams;
 
@@ -94,15 +95,17 @@ impl Split {
     }
 }
 
-/// Packs `input`, each stream compressed with `dict` (none when empty).
-pub fn pack(input: &[u8], dict: &[u8]) -> io::Result<Vec<u8>> {
+/// Packs `input`, each stream compressed with `dict` (none when empty), and counts the bytes
+/// of each frame, its kind byte and lengths included, for the kind of stream it holds; the
+/// magic counts for the index.
+pub fn pack(input: &[u8], dict: &[u8]) -> io::Result<Packed> {
     let packed = encode(&Split::new(input), dict)?;
     checked(input, packed, dict)
 }
 
 /// `packed` when it unpacks to `input`, else an error: the split did not give the input back.
-fn checked(input: &[u8], packed: Vec<u8>, dict: &[u8]) -> io::Result<Vec<u8>> {
-    if unpack(&packed, dict).is_ok_and(|back| back == input) {
+fn checked(input: &[u8], packed: Packed, dict: &[u8]) -> io::Result<Packed> {
+    if unpack(&packed.bytes, dict).is_ok_and(|back| back == input) {
         return Ok(packed);
     }
     Err(io::Error::new(
@@ -149,8 +152,8 @@ pub fn train(samples: &[Vec<u8>]) -> Vec<u8> {
     zstd::dict::from_samples(&parts, DICT_BYTES).unwrap_or_default()
 }
 
-/// The packed bytes of `split`.
-fn encode(split: &Split, dict: &[u8]) -> io::Result<Vec<u8>> {
+/// The packed bytes of `split`, counted by kind of stream.
+fn encode(split: &Split, dict: &[u8]) -> io::Result<Packed> {
     let parts = split.streams.parts();
     let mut index = vec![split.shape];
     put_len(&mut index, split.members.len());
@@ -174,11 +177,19 @@ fn encode(split: &Split, dict: &[u8]) -> io::Result<Vec<u8>> {
         compressor.set_parameter(parameter)?;
     }
     let mut out = MAGIC.to_vec();
-    let fixed = [index.as_slice(), &split.frame, &store_text, &store_binary];
-    for bytes in fixed
+    let mut streams = StreamBytes::default();
+    streams.add(Kind::Index, MAGIC.len());
+    let fixed = [
+        (Kind::Index, index.as_slice()),
+        (Kind::Tar, &split.frame),
+        (Kind::Store, &store_text),
+        (Kind::Store, &store_binary),
+    ];
+    for (stream, bytes) in fixed
         .into_iter()
-        .chain(parts.iter().map(|(_, bytes)| *bytes))
+        .chain(parts.iter().map(|(name, bytes)| (kind_of(name), *bytes)))
     {
+        let start = out.len();
         let compressed = compressor.compress(bytes)?;
         let (kind, kept) = if compressed.len() < bytes.len() {
             (ZSTD, compressed.as_slice())
@@ -189,8 +200,22 @@ fn encode(split: &Split, dict: &[u8]) -> io::Result<Vec<u8>> {
         put_len(&mut out, bytes.len());
         put_len(&mut out, kept.len());
         out.extend_from_slice(kept);
+        streams.add(stream, out.len().saturating_sub(start));
     }
-    Ok(out)
+    Ok(Packed {
+        bytes: out,
+        streams,
+    })
+}
+
+/// The kind of the stream of a part named by [`Streams::parts`].
+fn kind_of(name: &[u8]) -> Kind {
+    match name.first() {
+        Some(b's') => Kind::Skeleton,
+        Some(b'f') => Kind::Fallback,
+        Some(b'v') => Kind::Values,
+        _ => Kind::Codes,
+    }
 }
 
 /// Takes the next frame from `rest` and decompresses it: `Ok(None)` when it is broken, an
@@ -346,6 +371,7 @@ mod tests {
 
     use proptest::prelude::*;
 
+    use super::super::prototype::Name;
     use super::*;
 
     /// Where the index starts in a packed file: after the magic and the kind and the two
@@ -403,8 +429,12 @@ mod tests {
 
     fn round_trip(input: &[u8], dict: &[u8]) -> Vec<u8> {
         let packed = pack(input, dict).unwrap();
-        assert_eq!(unpack(&packed, dict).unwrap(), input);
-        packed
+        assert_eq!(unpack(&packed.bytes, dict).unwrap(), input);
+        assert_eq!(
+            packed.streams.total(),
+            u64::try_from(packed.bytes.len()).unwrap()
+        );
+        packed.bytes
     }
 
     /// The shape the index of `packed` names, read as `unpack` reads it.
@@ -438,13 +468,20 @@ mod tests {
             }
             assert_eq!(shape(&round_trip(&archive, dict), dict), TAR);
         }
+        // Every kind of stream holds bytes of the tar archive; for one file the tar frame is
+        // empty, only its kind byte and two lengths.
+        let streams = pack(&archive, &[]).unwrap().streams;
+        assert!(streams.list().iter().all(|&bytes| bytes > 0), "{streams:?}");
+        assert_eq!(pack(FIXTURES[0], &[]).unwrap().streams.tar, 3);
     }
 
     /// The packed size and BLAKE3 of every fixture and of a tar archive of all of them, without
-    /// and with a dictionary trained on them, one line each.
+    /// and with a dictionary trained on them, one line each, packed through the interface of
+    /// the prototypes.
     fn packed_lines() -> String {
+        let prototype = Name::FieldsZstd.prototype();
         let samples: Vec<Vec<u8>> = FIXTURES.iter().map(|file| file.to_vec()).collect();
-        let dict = train(&samples);
+        let dict = prototype.train(&samples);
         let entries: Vec<(u8, &[u8])> = FIXTURES.iter().map(|&file| (b'0', file)).collect();
         let archive = tar(&entries);
         let mut inputs: Vec<(String, &[u8])> = FIXTURES
@@ -456,7 +493,9 @@ mod tests {
         let mut out = format!("dictionary {} {}\n", dict.len(), blake3::hash(&dict));
         for (name, dict) in [("none", &[][..]), ("trained", &dict)] {
             for (input, bytes) in &inputs {
-                let packed = pack(bytes, dict).unwrap();
+                let packed = prototype.pack(bytes, dict).unwrap();
+                assert_eq!(prototype.unpack(&packed.bytes, dict).unwrap(), *bytes);
+                let packed = packed.bytes;
                 let hash = blake3::hash(&packed);
                 writeln!(out, "{input} {name} {} {hash}", packed.len()).unwrap();
             }
@@ -548,7 +587,7 @@ mod tests {
     #[test]
     fn broken_packed_files_are_refused() {
         let input = tar(&[(b'0', &log(4))]);
-        let packed = pack(&input, &[]).unwrap();
+        let packed = pack(&input, &[]).unwrap().bytes;
         // The index is stored as it is, the tar frame compressed.
         let zstd_at = INDEX.saturating_add(usize::from(packed[MAGIC.len()..][2]));
         assert_eq!((packed[MAGIC.len()], packed[zstd_at]), (STORED, ZSTD));
@@ -603,11 +642,11 @@ mod tests {
         let mut longer = Split::new(&tar(&[(b'0', &file)]));
         longer.members[0].0 = 0;
         for (index, split) in [members, lines, names, fewer, longer].iter().enumerate() {
-            let packed = encode(split, &[]).unwrap();
+            let packed = encode(split, &[]).unwrap().bytes;
             assert!(unpack(&packed, &[]).is_err(), "{index}");
         }
-        assert!(unpack(&encode(&split, &[]).unwrap(), &[]).is_ok());
-        assert!(unpack(&encode(&tar_split, &[]).unwrap(), &[]).is_ok());
+        assert!(unpack(&encode(&split, &[]).unwrap().bytes, &[]).is_ok());
+        assert!(unpack(&encode(&tar_split, &[]).unwrap().bytes, &[]).is_ok());
         let mut frames = vec![Vec::new(); 4];
         frames[0] = vec![FILE, 0, 1, 1, b'x'];
         assert_eq!(join(frames), None);
@@ -636,9 +675,9 @@ mod tests {
         ) {
             let entries: Vec<(u8, &[u8])> = files.iter().map(|file| (b'0', file.as_slice())).collect();
             let archive = tar(&entries);
-            prop_assert_eq!(unpack(&pack(&archive, &[]).unwrap(), &[]).unwrap(), archive);
+            prop_assert_eq!(unpack(&pack(&archive, &[]).unwrap().bytes, &[]).unwrap(), archive);
             for file in &files {
-                prop_assert_eq!(&unpack(&pack(file, &[]).unwrap(), &[]).unwrap(), file);
+                prop_assert_eq!(&unpack(&pack(file, &[]).unwrap().bytes, &[]).unwrap(), file);
             }
         }
     }
