@@ -95,3 +95,108 @@ OpenTelemetry GenAI spans:
   is not seen as repeated.
 - Repeated means the same complete string value; repeated parts of strings (a file read once
   in full and once in part) are not found. zstd and the later prototype measure that.
+
+## Near duplicates: `bench analyze --near-duplicates`
+
+The classes above only see a long string that repeats exactly. Agent logs also hold long
+strings that almost repeat an earlier one: a file before and after an edit, a test run started
+again. `--near-duplicates` shows how many bytes of the long strings those are and what a simple
+delta against the earlier string saves, before deltas are built
+([ADR 0024](adr/0024-near-duplicates-found-with-minhash.md)). It prints this instead of the
+classes; `--json` prints the counts, and `--formats` does not apply. `bench run` does not run it.
+
+```sh
+cargo run --release -p bench -- analyze testdata/public-agents-subset --near-duplicates
+cargo run --release -p bench -- analyze testdata/public-agents-subset --near-duplicates --json
+```
+
+Each source is read on its own, files in sorted path order, as the store of long strings of
+the prototype does ([ADR 0017](adr/0017-long-strings-stored-once-per-source.md)). A long string
+is a string value of 64 bytes or more between its quotes, escapes as written. Each one goes
+into the first tier that fits:
+
+| Tier | Long strings |
+| --- | --- |
+| exact duplicates | the same bytes as an earlier long string of the source |
+| difference under 10 % | the most similar earlier long string differs by less than 10 % |
+| difference 10 to 30 % | it differs by 10 % to less than 30 % |
+| new | nothing earlier is that close, or there is no earlier string |
+
+The **difference** of two strings is one minus the Jaccard similarity of their sets of 8-byte
+shingles (every window of 8 bytes): the shingles only one of them has, divided by the shingles
+of both. The most similar earlier string is found with MinHash: 64 hash functions, an index of
+16 bands of 4 places, the 8 newest strings per bucket; the candidate whose signature agrees in
+the most places, at least half of them, is compared exactly.
+
+Every long string that is not an exact duplicate is compressed with **zstd -19 alone**, one zstd
+frame each. A near one is also compressed with the earlier string as prefix; its **delta** is
+the smaller of the two, as a packer would choose per string. A new string's delta is zstd alone;
+exact duplicates are not compressed (`-` in the table, 0 in the JSON), the prototype stores
+them once. **Saved** is zstd alone minus the deltas, as a share of zstd alone; in the row
+`all`, of every long string that is not an exact duplicate.
+
+Each section names the files and bytes of the source and the share of long strings in those
+bytes; the shares of the tiers are of the bytes of all long strings.
+
+### On the subset
+
+`public-agents-subset` ([testset.md](testset.md#fixed-subset)), written to
+[`results/2026-12-04-public-agents-subset/near-duplicates.md`](../results/2026-12-04-public-agents-subset/near-duplicates.md)
+and `near-duplicates.json` by the commands above:
+
+**`claude-code-mimo`:** 498 files, 17959748 bytes, long strings 72.5 % of them.
+
+| long strings          | strings |    bytes |   share | zstd alone | zstd with deltas |  saved |
+| :-------------------- | ------: | -------: | ------: | ---------: | ---------------: | -----: |
+| exact duplicates      |    3070 |  5653066 |  43.4 % |          - |                - |      - |
+| difference under 10 % |     170 |   788817 |   6.1 % |     262454 |             9578 | 96.4 % |
+| difference 10 to 30 % |     651 |   440362 |   3.4 % |     173641 |            33079 | 80.9 % |
+| new                   |    4792 |  6145269 |  47.2 % |    2242028 |          2242028 |  0.0 % |
+| all                   |    8683 | 13027514 | 100.0 % |    2678123 |          2284685 | 14.7 % |
+
+**`openhands-swe-bench-lite`:** 1 file, 82038213 bytes, long strings 77.9 % of them.
+
+| long strings          | strings |    bytes |   share | zstd alone | zstd with deltas |  saved |
+| :-------------------- | ------: | -------: | ------: | ---------: | ---------------: | -----: |
+| exact duplicates      |   58043 | 23731454 |  37.1 % |          - |                - |      - |
+| difference under 10 % |    2993 | 18109779 |  28.3 % |    2636073 |           306469 | 88.4 % |
+| difference 10 to 30 % |    5791 |  4885514 |   7.6 % |    1633910 |           305357 | 81.3 % |
+| new                   |   10153 | 17156078 |  26.9 % |    4771569 |          4771569 |  0.0 % |
+| all                   |   76980 | 63882825 | 100.0 % |    9041552 |          5383395 | 40.5 % |
+
+**Total:** 499 files, 99997961 bytes, long strings 76.9 % of them.
+
+| long strings          | strings |    bytes |   share | zstd alone | zstd with deltas |  saved |
+| :-------------------- | ------: | -------: | ------: | ---------: | ---------------: | -----: |
+| exact duplicates      |   61113 | 29384520 |  38.2 % |          - |                - |      - |
+| difference under 10 % |    3163 | 18898596 |  24.6 % |    2898527 |           316047 | 89.1 % |
+| difference 10 to 30 % |    6442 |  5325876 |   6.9 % |    1807551 |           338436 | 81.3 % |
+| new                   |   14945 | 23301347 |  30.3 % |    7013597 |          7013597 |  0.0 % |
+| all                   |   85663 | 76910339 | 100.0 % |   11719675 |          7668080 | 34.6 % |
+
+What the numbers say, each from the tables above:
+
+- Near duplicates are 9.5 % of the long-string bytes of `claude-code-mimo` (6.1 % + 3.4 %) and
+  35.9 % of `openhands-swe-bench-lite` (28.3 % + 7.6 %).
+- Where a string is near, a delta is 80.9 % to 96.4 % smaller than the same string packed
+  alone. Over all long strings that are not exact duplicates, deltas save 14.7 % of zstd alone
+  on `claude-code-mimo` and 40.5 % on `openhands-swe-bench-lite`.
+- New strings keep most of the zstd bytes: 2242028 of 2284685 with deltas on
+  `claude-code-mimo`, 4771569 of 5383395 on `openhands-swe-bench-lite`.
+
+The run took 33 s and 120 MiB of peak memory on the subset (one thread, the machine of
+[phase0-report.md](phase0-report.md#how-it-was-measured)); the time grows with the bytes of the
+long strings.
+
+### Limits
+
+- **Against zstd alone, per string.** zstd over a whole stream, as in the prototype, finds many
+  of the same repeats in its window, as long as both strings are in one stream. The saving here
+  is therefore not what deltas add to the prototype; the prototype with deltas measures that.
+- **The most similar string is an estimate.** A closer earlier string can be missed when none
+  of its bands matches, or when it was dropped from a full bucket; the tier uses the exact
+  difference to the string that was found.
+- **Jaccard punishes different lengths.** A short string that is part of a much longer earlier
+  one (a file read in part after it was read in full) counts as new, although a delta would
+  pay.
+- Only string values count, as written: the same text with other escapes is a different string.
