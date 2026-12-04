@@ -32,6 +32,10 @@ The benchmark tool: `cargo run -p bench -- --help`. `cargo run -p bench -- inven
 counts files, lines, bytes and line lengths per source (one subdirectory each) as a Markdown
 table, or as JSON with `--json`; it prints numbers and source names only
 ([ADR 0003](docs/adr/0003-bench-output-tables-and-json.md)).
+`cargo run -p bench -- proto <dir>` runs the field-stream prototype: it splits every JSON line
+into a skeleton and one stream of values per field path, builds every file again from the
+streams and checks its BLAKE3; lines that are not JSON are stored unchanged and counted as
+fallback lines ([ADR 0016](docs/adr/0016-field-streams-on-bytes.md)).
 Checks of the repository itself are subcommands of the crate `xtask`, run by
 `scripts/ci.sh docs`: `cargo run -p xtask -- help` lists them; `check-adr-numbers` fails when
 two ADRs share a number ([ADR 0007](docs/adr/0007-xtask.md)); `check-editorconfig` fails when
