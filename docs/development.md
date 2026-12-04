@@ -128,11 +128,17 @@ is what value and code streams hold less than the value streams would without co
 ([ADR 0018](adr/0018-uuids-and-timestamps-as-codes-checked-on-the-way-back.md)). Stored
 strings that are base64 count before and after decoding.
 
-`bench proto pack`, `unpack` and `train` make it a packer that `bench run` measures next to
-the other tools: every stream compressed with zstd -19 on its own, with or without a trained
-dictionary, and `values.json` gets the counts of the prototype on the test set
+`bench proto pack`, `unpack` and `train` run a prototype, named by `--prototype`, as a packer
+that `bench run` measures next to the other tools. Every prototype implements one trait
+(`bench/src/proto/prototype.rs`): pack, unpack, train, and the packed bytes per kind of stream,
+which `bench run` keeps in `values.json` and `bench report` shows
+([ADR 0025](adr/0025-one-interface-for-the-prototypes-and-their-bytes-per-stream.md)).
+Prototype 1, `fields-zstd`, compresses every stream with zstd -19 on its own, with or without
+a trained dictionary, and `values.json` gets its counts on the test set
 ([measuring.md](measuring.md#prototype),
-[ADR 0020](adr/0020-prototype-streams-each-compressed-with-zstd.md)).
+[ADR 0020](adr/0020-prototype-streams-each-compressed-with-zstd.md)). A new prototype is a
+type that implements the trait, a name in `Name`, and entries in `bench/tools.json`; a test
+fails until it has entries that pack, unpack and train through it.
 
 ## Checks of the repository (`xtask`)
 
