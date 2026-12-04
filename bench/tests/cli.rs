@@ -6,8 +6,9 @@
 use std::process::{Command, Output};
 
 const SUBCOMMANDS: [&str; 5] = ["fetch", "inventory", "analyze", "run", "report"];
-/// The subcommands that are only a scaffold so far; `fetch` and `inventory` have their own tests.
-const NOT_IMPLEMENTED: [&str; 3] = ["analyze", "run", "report"];
+/// The subcommands that are only a scaffold so far; `fetch`, `inventory` and `analyze` have
+/// their own tests.
+const NOT_IMPLEMENTED: [&str; 2] = ["run", "report"];
 
 fn bench(args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_bench"))

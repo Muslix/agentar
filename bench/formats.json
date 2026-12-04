@@ -1,0 +1,34 @@
+{
+  "formats": [
+    {
+      "name": "claude-code-session",
+      "detect": ["sessionId"],
+      "tool_output": [
+        { "field": "toolUseResult" },
+        { "field": "content", "sibling": "type", "equals": "tool_result" }
+      ]
+    },
+    {
+      "name": "openhands-eval-output",
+      "detect": ["instance_id", "history"],
+      "tool_output": [
+        { "field": "content", "sibling": "observation" }
+      ]
+    },
+    {
+      "name": "chat-messages",
+      "detect": ["messages"],
+      "tool_output": [
+        { "field": "content", "sibling": "role", "equals": "tool" },
+        { "field": "content", "sibling": "role", "equals": "user" }
+      ]
+    },
+    {
+      "name": "otel-genai-span",
+      "detect": ["trace_id", "span_id"],
+      "tool_output": [
+        { "field": "gen_ai.tool.call.result" }
+      ]
+    }
+  ]
+}

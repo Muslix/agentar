@@ -1,0 +1,60 @@
+{
+  "sources": [
+    {
+      "source": "agent-a",
+      "files": 2,
+      "lines": 12,
+      "lines_not_json": 0,
+      "lines_without_format": 1,
+      "bytes": 4471,
+      "classes": {
+        "keys_and_syntax": 1847,
+        "repeated_same_file": 83,
+        "repeated_other_file": 80,
+        "base64": 120,
+        "tool_outputs": 197,
+        "timestamps": 264,
+        "uuids": 1152,
+        "other": 728,
+        "not_json": 0
+      }
+    },
+    {
+      "source": "agent-b",
+      "files": 1,
+      "lines": 6,
+      "lines_not_json": 1,
+      "lines_without_format": 0,
+      "bytes": 1892,
+      "classes": {
+        "keys_and_syntax": 922,
+        "repeated_same_file": 0,
+        "repeated_other_file": 80,
+        "base64": 0,
+        "tool_outputs": 71,
+        "timestamps": 190,
+        "uuids": 0,
+        "other": 558,
+        "not_json": 71
+      }
+    }
+  ],
+  "total": {
+    "files": 3,
+    "lines": 18,
+    "lines_not_json": 1,
+    "lines_without_format": 1,
+    "bytes": 6363,
+    "classes": {
+      "keys_and_syntax": 2769,
+      "repeated_same_file": 83,
+      "repeated_other_file": 160,
+      "base64": 120,
+      "tool_outputs": 268,
+      "timestamps": 454,
+      "uuids": 1152,
+      "other": 1286,
+      "not_json": 71
+    }
+  }
+}

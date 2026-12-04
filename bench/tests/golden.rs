@@ -9,6 +9,8 @@
 //! cargo run -q -p bench -- --help > bench/tests/golden/help.stdout
 //! cargo run -q -p bench -- inventory bench/fixtures/ > bench/tests/golden/inventory-table.stdout
 //! cargo run -q -p bench -- inventory bench/fixtures/ --json > bench/tests/golden/inventory-json.stdout
+//! cargo run -q -p bench -- analyze bench/fixtures/ > bench/tests/golden/analyze-table.stdout
+//! cargo run -q -p bench -- analyze bench/fixtures/ --json > bench/tests/golden/analyze-json.stdout
 //! ```
 // Cargo builds this file for tests only; the attribute tells clippy, so helpers may unwrap,
 // expect, panic and index like the tests themselves (clippy.toml).
@@ -55,5 +57,18 @@ fn inventory_json() {
     assert_golden(
         "inventory-json.stdout",
         &["inventory", "bench/fixtures/", "--json"],
+    );
+}
+
+#[test]
+fn analyze_table() {
+    assert_golden("analyze-table.stdout", &["analyze", "bench/fixtures/"]);
+}
+
+#[test]
+fn analyze_json() {
+    assert_golden(
+        "analyze-json.stdout",
+        &["analyze", "bench/fixtures/", "--json"],
     );
 }

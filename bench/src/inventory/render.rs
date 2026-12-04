@@ -3,6 +3,7 @@
 use serde::Serialize;
 
 use super::count::Stats;
+use crate::table;
 
 /// Label of the row that sums up all sources in the table.
 const TOTAL: &str = "**total**";
@@ -37,36 +38,22 @@ impl From<&Stats> for Summary {
     }
 }
 
-/// A Markdown table, one row per source and a last row for the total, padded so that it also
-/// reads well in a terminal. A percentile without lines is `-`.
+/// A Markdown table, one row per source and a last row for the total. A percentile without
+/// lines is `-`.
 pub fn table(sources: &[(String, Stats)], total: &Stats) -> String {
     let header = HEADER.map(str::to_owned);
-    let body: Vec<[String; 6]> = sources
+    let body: Vec<Vec<String>> = sources
         .iter()
-        .map(|(name, stats)| row(cell(name), stats))
+        .map(|(name, stats)| row(table::cell(name), stats))
         .chain(std::iter::once(row(TOTAL.to_owned(), total)))
         .collect();
-    let mut widths = [0; 6];
-    for cells in std::iter::once(&header).chain(&body) {
-        for (width, cell) in widths.iter_mut().zip(cells) {
-            *width = (*width).max(cell.chars().count());
-        }
-    }
-    let dashes = |width: usize| "-".repeat(width.saturating_sub(1));
-    let mut align = widths.map(|width| format!("{}:", dashes(width)));
-    align[0] = format!(":{}", dashes(widths[0]));
-    let mut out = line(&header, &widths);
-    out.push_str(&line(&align, &widths));
-    for cells in &body {
-        out.push_str(&line(cells, &widths));
-    }
-    out
+    table::markdown(&header, &body)
 }
 
-fn row(label: String, stats: &Stats) -> [String; 6] {
+fn row(label: String, stats: &Stats) -> Vec<String> {
     let summary = Summary::from(stats);
     let optional = |value: Option<u64>| value.map_or_else(|| "-".to_owned(), |v| v.to_string());
-    [
+    vec![
         label,
         summary.files.to_string(),
         summary.lines.to_string(),
@@ -74,32 +61,6 @@ fn row(label: String, stats: &Stats) -> [String; 6] {
         optional(summary.line_bytes_median),
         optional(summary.line_bytes_p99),
     ]
-}
-
-/// One table line: the first column aligned left, the numbers aligned right.
-fn line(cells: &[String; 6], widths: &[usize; 6]) -> String {
-    let numbers: Vec<String> = cells
-        .iter()
-        .zip(widths)
-        .skip(1)
-        .map(|(cell, &width)| format!("{cell:>width$}"))
-        .collect();
-    let (source, width) = (&cells[0], widths[0]);
-    format!("| {source:<width$} | {} |\n", numbers.join(" | "))
-}
-
-/// A source name as a table cell: `|` and control characters escaped, so a directory name
-/// cannot break the table.
-fn cell(name: &str) -> String {
-    let mut out = String::with_capacity(name.len());
-    for c in name.chars() {
-        match c {
-            '|' => out.push_str("\\|"),
-            c if c.is_control() => out.extend(c.escape_default()),
-            c => out.push(c),
-        }
-    }
-    out
 }
 
 /// Pretty-printed JSON: `{"sources": [{"source": …, numbers…}, …], "total": {numbers…}}`.

@@ -708,6 +708,8 @@ check_acceptance() {
   expect_output "${GOLDEN}/help.stdout" --help
   expect_output "${GOLDEN}/inventory-table.stdout" inventory bench/fixtures/
   expect_output "${GOLDEN}/inventory-json.stdout" inventory bench/fixtures/ --json
+  expect_output "${GOLDEN}/analyze-table.stdout" analyze bench/fixtures/
+  expect_output "${GOLDEN}/analyze-json.stdout" analyze bench/fixtures/ --json
 
   check_fetch_acceptance
 
