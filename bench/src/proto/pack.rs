@@ -440,6 +440,37 @@ mod tests {
         }
     }
 
+    /// The packed size and BLAKE3 of every fixture and of a tar archive of all of them, without
+    /// and with a dictionary trained on them, one line each.
+    fn packed_lines() -> String {
+        let samples: Vec<Vec<u8>> = FIXTURES.iter().map(|file| file.to_vec()).collect();
+        let dict = train(&samples);
+        let entries: Vec<(u8, &[u8])> = FIXTURES.iter().map(|&file| (b'0', file)).collect();
+        let archive = tar(&entries);
+        let mut inputs: Vec<(String, &[u8])> = FIXTURES
+            .iter()
+            .enumerate()
+            .map(|(index, &file)| (format!("fixture-{index}"), file))
+            .collect();
+        inputs.push(("tar".to_owned(), &archive));
+        let mut out = format!("dictionary {} {}\n", dict.len(), blake3::hash(&dict));
+        for (name, dict) in [("none", &[][..]), ("trained", &dict)] {
+            for (input, bytes) in &inputs {
+                let packed = pack(bytes, dict).unwrap();
+                let hash = blake3::hash(&packed);
+                writeln!(out, "{input} {name} {} {hash}", packed.len()).unwrap();
+            }
+        }
+        out
+    }
+
+    /// The bytes prototype 1 packs stay as they are (`tests/golden/proto-packed.txt`).
+    #[test]
+    fn the_packed_bytes_stay_as_they_are() {
+        let golden = include_str!("../../tests/golden/proto-packed.txt");
+        assert_eq!(packed_lines(), golden);
+    }
+
     #[test]
     fn files_and_tar_archives_come_back_byte_for_byte() {
         let (a, b) = (log(1), log(2));
