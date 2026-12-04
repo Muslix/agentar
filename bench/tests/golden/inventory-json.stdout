@@ -3,18 +3,18 @@
     {
       "source": "agent-a",
       "files": 2,
-      "lines": 8,
-      "bytes": 1687,
-      "line_bytes_median": 194,
-      "line_bytes_p99": 292
+      "lines": 12,
+      "bytes": 4471,
+      "line_bytes_median": 365,
+      "line_bytes_p99": 529
     },
     {
       "source": "agent-b",
       "files": 1,
-      "lines": 4,
-      "bytes": 1264,
-      "line_bytes_median": 291,
-      "line_bytes_p99": 354
+      "lines": 6,
+      "bytes": 1892,
+      "line_bytes_median": 353,
+      "line_bytes_p99": 458
     },
     {
       "source": "agent-c",
@@ -27,9 +27,9 @@
   ],
   "total": {
     "files": 5,
-    "lines": 36,
-    "bytes": 5410,
-    "line_bytes_median": 127,
-    "line_bytes_p99": 354
+    "lines": 42,
+    "bytes": 8822,
+    "line_bytes_median": 138,
+    "line_bytes_p99": 529
   }
 }

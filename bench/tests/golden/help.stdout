@@ -7,9 +7,9 @@ Usage: bench <COMMAND>
 Commands:
   fetch      Download a public test set and check every file against its checksum list
   inventory  Count files, lines and bytes per source in a directory of logs
-  analyze    Analyse the structure of the logs: repeated keys and values, field types
+  analyze    Count where the bytes of the logs are: syntax, repeated strings, base64, tool outputs
   run        Run every compressor on a test set and measure size, time, memory and bit-exactness
-  report     Write the report from the measurements
+  report     Write the report of one run: sizes, ratios against zstd, times, memory, bit-exactness
   proto      Split JSON lines into field streams and rebuild every file from them, bit for bit
   help       Print this message or the help of the given subcommand(s)
 

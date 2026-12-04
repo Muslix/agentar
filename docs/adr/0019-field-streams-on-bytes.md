@@ -1,4 +1,4 @@
-# 0016: Field streams split on bytes, checked line by line and by BLAKE3
+# 0019: Field streams split on bytes, checked line by line and by BLAKE3
 
 - Status: accepted
 - Date: 2026-12-04

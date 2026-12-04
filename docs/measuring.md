@@ -1,0 +1,279 @@
+# Measuring: `bench run` and `bench report`
+
+`bench run <testset>` analyses a test set, measures every tool of a list on it and writes the
+numbers that every later table and report is made from
+([ADR 0013](adr/0013-bench-run-measures-in-the-image.md),
+[ADR 0014](adr/0014-json-equality-and-search-in-bench-run.md),
+[ADR 0016](adr/0016-one-command-per-step-in-the-image.md)). Both steps run in the benchmark
+image, where the tools are at fixed versions ([tools.md](tools.md)); only Docker, git and GNU
+tar are needed on the machine:
+
+```sh
+scripts/bench-image.sh --fetch public-agents   # the test set, into testdata/public-agents/
+scripts/bench-image.sh --run public-agents     # analysis, values and report in results/<date>-public-agents/
+```
+
+`scripts/bench-image.sh --fetch <testset>` runs `bench fetch <testset>` in the image, with
+network, the repository read-only and only `testdata/` and `bench/testsets/` writable
+([testset.md](testset.md#downloading-and-checking)). `scripts/bench-image.sh --run <testset>`
+builds the image with `bench` in it and runs `bench run <testset>` without network, as the
+calling user, with the repository as working directory and `testdata/` read-only.
+
+`bench run` reads `testdata/<testset>/`, works in `results/raw/<date>-<testset>/`
+(git-ignored, removed at the end) and writes into `results/<date>-<testset>/`:
+
+| File | What |
+| --- | --- |
+| `analysis.json`, `analysis.md` | the structure analysis of the test set, exactly what `bench analyze testdata/<testset> --json` and `bench analyze testdata/<testset>` print ([analysis.md](analysis.md)), with the built-in formats |
+| `values.json`, `values.md` | the measurement (below) |
+| `report.md` | the report of `bench report` on that `values.json` ([Report](#report-bench-report)) |
+
+A second run on the same day replaces them. It prints the Markdown table of `values.md`, and it
+fails when a run failed or an input file is no longer what it was before the run (the results
+are written then too).
+
+When the whole test set takes too long, measure its fixed subset `public-agents-subset`
+(about 100 MB, [testset.md](testset.md#fixed-subset)) the same way:
+`scripts/bench-image.sh --fetch public-agents-subset`, then
+`scripts/bench-image.sh --run public-agents-subset`.
+
+The output holds numbers, tool names, versions and commands only, never a file name or line
+content, so it can run on private logs and be posted.
+
+## Tools
+
+The built-in list is [`bench/tools.json`](../bench/tools.json); `--tools <FILE>` reads another
+file with the same layout. The prototype is added to the list later. The commands are those of
+[competitors](competitors.md).
+
+| Tool | Files | What it is |
+| --- | --- | --- |
+| `zstd -19 --long=31` | all | the bar to beat; also searched (`zstd -d` piped into `grep`) |
+| `xz -9e` | all | the strongest common byte compressor |
+| `zstd -19 --long=31 (measure split)` | measure | the same as the first, on the files the dictionaries are measured on |
+| `zstd -19 --long=31 -D 110 KiB` | measure | with a dictionary of 110 KiB (the zstd default) |
+| `zstd -19 --long=31 -D 1 MiB` | measure | with a dictionary of 1 MiB |
+| `zli --profile serial -l 9` | all | OpenZL, generic compression (zstd inside OpenZL) |
+| `zli --profile lz (trained)` | measure | OpenZL, its trainable LZ, trained on the training split |
+| `clp-s --compression-level 19` | all | clp-s, file by file only; also searched (KQL) |
+
+OpenZL's trained compressor (`$DICT.zli`) is only needed to pack, so the `lz` entry writes an
+empty `$DICT` and its dictionary counts 0 bytes. Its training runs on one thread for at most
+300 seconds (`--max-time-secs`), so its result depends a little on the speed of the machine.
+OpenZL's `zstd` profile is not in the list: its dictionary training ignores the time limit and
+did not finish within minutes on a few MB of invented samples with one thread; zstd
+dictionaries are measured with zstd itself. clp-s compresses each file into a fresh archive
+directory and moves the single archive file to `$OUT`; unpacking writes one file per archive,
+which is moved to `$OUT`. `zli` and clp-s take no thread option for packing; their `threads`
+of 1 says only that they were not told to use more.
+
+Each entry has these fields; the commands run with `sh -c` and find their paths in
+environment variables:
+
+| Field | Meaning |
+| --- | --- |
+| `name` | shown in the results; unique |
+| `version` | prints the version; the first line that is not empty is kept |
+| `threads` | threads the tool is told to use, as `$THREADS` (all built-in entries: 1) |
+| `files` | `all` or `measure` (see [Split](#split)) |
+| `modes` | optional: `["tar", "per-file"]` (the default) or one of them (see [Modes](#modes)) |
+| `train` | optional: writes the dictionary `$DICT` from the samples in the directory `$SAMPLES`; only with `"files": "measure"` |
+| `pack` | packs `$IN` into `$OUT` (`$DICT` is set too) |
+| `unpack` | unpacks `$IN` into `$OUT` |
+| `search` | optional: searches the packed output `$IN` for the fixed pattern and writes the number of matches to `$OUT` (see [Search](#search)) |
+
+Threads split the input into blocks, which costs size, and xz 5.6 and later use all cores
+unless told otherwise. The built-in entries say `-T1` through `$THREADS`, training included,
+so every number is single-threaded and comparable. Training also gets `-19`, so zstd tunes the
+dictionary for the level it is used with.
+
+In per-file mode `$IN` is the original file. A command must leave it as it is: in the image
+`testdata/` is read-only, and outside it `bench run` checks the size and SHA-256 of every input
+again after the last tool and fails when one changed (`inputs_changed`).
+
+## Modes
+
+Every tool runs twice, unless its entry names one mode only:
+
+- **tar**: the files as one tar archive (POSIX ustar, files in path order, mode 0644, owner 0,
+  time 0, so the same files always give the same bytes), packed and unpacked once. Paths up to
+  255 bytes fit; a longer one fails the run.
+- **per-file**: every file packed and unpacked on its own. Sizes and times are added up; the peak
+  memory is the largest of all calls. A file whose packing or unpacking fails is counted in
+  `files_failed` and left out of the sizes and times; the other files are still measured, and
+  the run fails only when no file is left.
+
+clp-s runs per file only: unpacking a tar of many files gives one file with all their records,
+so no file could be compared with its original.
+
+## Bit-exactness
+
+After unpacking, the SHA-256 of every file is compared with the original; in tar mode the
+unpacked archive must also end exactly where it ended before. A file whose bytes differ is
+compared again as JSON: it is **JSON-equal** when, after dropping blank lines (only spaces,
+tabs, carriage returns), it has as many lines as the original and each pair of lines is
+byte-identical or both parse as JSON and give the same value. Values compare as `serde_json`
+reads them: object keys in any order (a key given twice keeps its last value), strings after
+decoding escapes, integers exactly up to 64 bits, other numbers as 64-bit floats (`1.50`
+equals `1.5`; `18446744073709551615` does not equal `-1`). A carriage return before the
+newline and a missing final newline do not count where both lines parse as JSON; a line that
+does not must come back byte-identical, including those. In tar mode a file is compared as
+JSON only when the unpacked archive reads back and holds it under its path.
+
+Each tool gets one verdict over its measured runs, `bit_exact` in `values.json`:
+
+| Verdict | Meaning |
+| --- | --- |
+| `yes` | every file byte-identical |
+| `json-equal` | every file byte-identical or JSON-equal, at least one only JSON-equal |
+| `no` | at least one file neither, or failed to pack or unpack |
+| `null` | no run tells: every run failed before packing (version, training, tar) or while searching |
+
+A tool that changes a byte is counted, never hidden: `json-equal` is not bit-exact. A file
+that fails to pack or unpack did not come back either: one such file in per-file mode, or a
+failed pack or unpack in tar mode, makes the verdict `no`.
+
+## Search
+
+Tools with a `search` command search their packed output for the fixed pattern `error` after
+each round trip, without writing the unpacked data to a file: `zstd -d -c | grep -F -c error`
+for zstd, and `clp-s s --count` with the KQL query `*: "*error*"` (any value that contains
+`error`) for clp-s, whose counts per archive are added up with `awk`. The command writes the
+number of matches to `$OUT`, a file in the work directory; `bench run` reads it back as
+`search_count` (summed over the files in per-file mode) and fails the run when `$OUT` holds no
+number. Writing the count to a file matters: GNU `grep -c` stops at the first match when its
+output is `/dev/null`, and the search would then end early. The zstd command also fails when
+`zstd` fails, not only when `grep` does. The two tools count different things (`grep` counts
+lines whose raw bytes match, keys included; KQL counts records with a matching decoded value),
+so compare the times of the same mode, and the counts only between runs of the same tool.
+
+## Split
+
+Tools that train a dictionary train on 80 % of the files and are measured on the other 20 %,
+so they never see the files they are measured on. The files are ordered by the SHA-256 of the
+seed `agentar-split-1`, a newline and their path below `testdata/<testset>/`; the first
+⌈20 %⌉ are the measure split, the rest trains. The split depends on the paths only, not on the
+order or the contents of the files. Training files are cut at line boundaries into samples of
+at most 64 KiB (a longer line is one sample), written to `$SAMPLES`. The dictionary counts in
+the size of every run of its tool.
+
+zstd needs many samples to train: on the invented fixtures (two training files) it stops with
+`nb of samples too low`, and the dictionary runs fail. The public test set has enough.
+
+## What is measured
+
+| Value | How |
+| --- | --- |
+| size | the bytes of the packed output, plus the dictionary |
+| pack and unpack time | wall clock from start to end of each call, measured by `bench`; it includes starting GNU time and `sh` (about a millisecond per call) |
+| peak memory | the largest resident set of the call, from GNU time (`time -f %M`) |
+| threads | as given in the list |
+| bit-exactness | SHA-256 of every file after unpacking against the original, then JSON equality (see [Bit-exactness](#bit-exactness)) |
+| search time and matches | wall clock of the search command, like pack and unpack, and the number it wrote to `$OUT` |
+
+## `values.json`
+
+An example with every field, from invented values:
+[`bench/tests/golden/run-values.json`](../bench/tests/golden/run-values.json), and the table
+made from it: [`run-values.md`](../bench/tests/golden/run-values.md). The layout:
+
+```json
+{
+  "format": 1,
+  "testset": "public-agents",
+  "date": "2026-12-04",
+  "machine": { "cpu": "…", "logical_cores": 4, "memory_kib": 8000000 },
+  "split": {
+    "seed": "agentar-split-1", "measure_percent": 20,
+    "train_files": 790, "train_bytes": 0, "measure_files": 198, "measure_bytes": 0
+  },
+  "inputs_changed": 0,
+  "tools": [
+    { "name": "xz -9e", "version": "xz (XZ Utils) 5.8.1", "bit_exact": "yes", "threads": 1,
+      "files": "all", "modes": ["tar", "per-file"], "train": null, "pack": "…",
+      "unpack": "…", "search": null }
+  ],
+  "runs": [
+    { "tool": "xz -9e", "mode": "tar", "files": "all", "file_count": 988,
+      "original_bytes": 0, "threads": 1,
+      "packed_bytes": 0, "dictionary_bytes": 0, "total_bytes": 0,
+      "train_seconds": null, "train_peak_kib": null,
+      "pack_seconds": 0.0, "pack_peak_kib": 0, "unpack_seconds": 0.0, "unpack_peak_kib": 0,
+      "search_seconds": null, "search_peak_kib": null, "search_count": null,
+      "files_identical": 988, "files_json_equal": 0,
+      "files_failed": 0, "failed_bytes": 0, "failure": null }
+  ]
+}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `format` | version of this layout; raised when a field changes its meaning or goes |
+| `testset`, `date` | the test set and the day of the run (UTC) |
+| `machine` | CPU model (`/proc/cpuinfo`), threads the process may use (as `nproc`), `MemTotal` of `/proc/meminfo` in KiB; `null` where unknown |
+| `split` | the seed, the measured share and the files and bytes on each side |
+| `inputs_changed` | input files whose size or SHA-256 differed after the run; anything but 0 spoils the run |
+| `tools` | every entry of the list as run, with the version it printed (`null` when that failed) and the verdict `bit_exact` |
+| `runs` | one per tool and mode, in the order of the list, tar before per-file |
+| `file_count`, `original_bytes` | the files of the run and the sum of their sizes; less `failed_bytes`, the base of every ratio |
+| `packed_bytes`, `dictionary_bytes`, `total_bytes` | packed output, dictionary (0 without one) and both together: what is compared |
+| `train_seconds`, `train_peak_kib` | the training of the tool's dictionary (the same in both modes), `null` without one |
+| `pack_seconds`, `pack_peak_kib`, `unpack_seconds`, `unpack_peak_kib` | wall-clock seconds and peak memory in KiB |
+| `search_seconds`, `search_peak_kib` | the same for the search, `null` for a tool without one |
+| `search_count` | the matches the search counted, summed over the files; `null` for a tool without a search |
+| `files_identical` | files whose SHA-256 after unpacking is the original's |
+| `files_json_equal` | files that came back with other bytes but JSON-equal |
+| `files_failed`, `failed_bytes` | per-file mode: files whose packing or unpacking failed, and their bytes; sizes, times and searches leave them out |
+| `failure` | the first of those failures (`pack` or `unpack`, and why), `null` without one |
+| `error` | instead of the numbers, when a step failed: `version`, `train`, `tar`, `pack`, `unpack` or `search`, and why |
+
+`values.md` has the same numbers as Markdown tables: machine, tools with versions, verdicts and
+commands, split and changed inputs, and one row per run with the ratio
+`(original bytes - failed bytes) / total bytes`, the matches and the failed files.
+
+`scripts/ci.sh tests` runs `bench run` on the fixtures with stand-ins for the tools, and
+`scripts/ci.sh acceptance` does the same with the release build and checks `values.json`,
+`values.md` and that the analysis is that of `bench analyze` on the fixtures.
+
+## Report: `bench report`
+
+`bench report results/<date>-<testset>` reads the `values.json` of one run and writes
+`report.md` next to it, and prints it
+([ADR 0015](adr/0015-bench-report-from-values-json.md)). `bench run` does the same at its end,
+so it is needed only to write a report again, for example from a `values.json` measured
+elsewhere. It needs no tools and no test set, so it runs anywhere, in the image too
+(`docker run --rm --volume "$PWD:/work" agentar-bench bench report results/<date>-<testset>`). Every number in it is from `values.json`, read with the
+same types `bench run` writes it with; a `values.json` of another `format` is refused. Like
+`values.json`, it holds numbers, tool names and versions only, and it does not rate: no
+go or no-go, that is the phase 0 report.
+
+An example from invented values: [`report-values.json`](../bench/tests/golden/report-values.json)
+gives [`report.md`](../bench/tests/golden/report.md). The sections:
+
+| Section | What it shows |
+| --- | --- |
+| Machine | CPU model, logical cores, memory in GiB |
+| Tools | name, version, threads, files, modes and the verdict `bit_exact` of every tool |
+| Test set | files and bytes of all files, of the measure split and of the train split; the seed; changed inputs |
+| Sizes and times | one table per mode: original and total bytes, ratio, ratio against the baseline, pack and unpack time, peak memory of each, and per run whether every file came back |
+| Training | per tool that trains: training time, its peak memory and the dictionary bytes |
+| Search | per run with a search: its time, peak memory and the matches |
+| Columns | what the columns mean |
+
+**ratio** is `(original bytes - failed bytes) / total bytes`, as in `values.md`. **vs
+baseline** is that ratio divided by the ratio of the baseline's run in the same mode on the
+same files: 2.00 means half the size of the baseline. The baseline is the first tool of the
+list (`zstd -19 --long=31`); on the other set of files it is the first tool that packs and
+unpacks with the same commands and trains nothing (`zstd -19 --long=31 (measure split)`). A
+tool on the measure split is compared with zstd on the measure split, never with zstd on all
+files. The cell stays empty when the baseline has no measured run in that mode.
+
+Per run, **bit-exact** is `yes`, `json-equal` or `no` as defined in
+[Bit-exactness](#bit-exactness), computed from the run's counts; `(N failed)` adds the files
+that failed to pack or unpack, which the sizes and times leave out; `failed: <step>: <why>` is a
+run without numbers. Memory is in MiB with one decimal and ratios have two decimals, both
+rounded half up; times are in seconds with three decimals, rounded as Rust's `{:.3}` does.
+
+`scripts/ci.sh tests` and `scripts/ci.sh acceptance` check that the invented values give
+exactly `report.md`, and the acceptance also checks that `bench report` on the results of its
+`bench run` on the fixtures writes the same `report.md` as `bench run` did.

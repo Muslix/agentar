@@ -7,7 +7,7 @@
 
 Agent logs repeat long texts: the same system prompt and tool descriptions in every session,
 the same file content in several tool results. zstd only finds a repeat inside its window. The
-field streams of [ADR 0016](0016-field-streams-on-bytes.md) put such values into the same
+field streams of [ADR 0019](0019-field-streams-on-bytes.md) put such values into the same
 stream, but still keep every copy. The prototype has to show how many bytes a store of long
 strings saves before anything is compressed, with every file still coming back bit for bit.
 
@@ -24,7 +24,7 @@ strings saves before anything is compressed, with every file still coming back b
    number in decimal digits. A JSON value never starts with a byte below 0x20, so a reference
    cannot be read as a value, and it never holds a newline.
 4. **The way back** resolves each reference through the store; the rebuilt file must still have
-   the BLAKE3 of the original ([ADR 0016](0016-field-streams-on-bytes.md)). A hash collision or
+   the BLAKE3 of the original ([ADR 0019](0019-field-streams-on-bytes.md)). A hash collision or
    a wrong reference shows there, and `bench proto` fails.
 5. **Counted** per source: long strings, stored strings, store bytes and `dedup_saved_bytes`,
    the bytes that value streams and store hold less than the value streams would without the

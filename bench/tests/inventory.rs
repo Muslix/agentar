@@ -68,8 +68,8 @@ fn one_file_directly_in_the_directory_is_the_source_dot() {
     let expected = "\
 | source    | files | lines | bytes | line bytes median | line bytes p99 |
 | :-------- | ----: | ----: | ----: | ----------------: | -------------: |
-| .         |     1 |     4 |  1264 |               291 |            354 |
-| **total** |     1 |     4 |  1264 |               291 |            354 |
+| .         |     1 |     6 |  1892 |               353 |            458 |
+| **total** |     1 |     6 |  1892 |               353 |            458 |
 ";
     assert_eq!(success(&inventory(&dir, false)), expected);
 }

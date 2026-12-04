@@ -8,14 +8,16 @@ Only permissive licenses compatible with "MIT OR Apache-2.0" are allowed: MIT, A
 BSD-2-Clause, BSD-3-Clause, ISC, Zlib and Unicode-3.0. This holds for transitive and
 dev-dependencies too, and `scripts/ci.sh static` enforces it with cargo-deny and `deny.toml`
 ([ADR 0004](adr/0004-dependency-gate-with-cargo-deny.md)). Tools used only for measuring run in
-the benchmark Docker image and are never linked or vendored.
+the benchmark Docker image and are never linked or vendored; their versions, sources and licenses
+are in [tools.md](tools.md).
 
 | Crate | Used by | Purpose | License | Source |
 | --- | --- | --- | --- | --- |
 | `clap` 4.6 (feature `derive`) | `bench` | command line parsing, help texts and errors | MIT OR Apache-2.0 | <https://crates.io/crates/clap> |
 | `serde` 1.0 (feature `derive`) | `bench` | derives serialization for the JSON output ([ADR 0003](adr/0003-bench-output-tables-and-json.md)) | MIT OR Apache-2.0 | <https://crates.io/crates/serde> |
 | `serde_json` 1.0 | `bench` | writes the JSON output (`--json`), escapes names correctly | MIT OR Apache-2.0 | <https://crates.io/crates/serde_json> |
-| `blake3` 1.8.3 (no default features; features `std`, `pure`) | `bench` | BLAKE3 of every file, to check the way back of the field-stream prototype ([ADR 0016](adr/0016-field-streams-on-bytes.md)), and of every long string, to find it in the store ([ADR 0017](adr/0017-long-strings-stored-once-per-source.md)) | CC0-1.0 OR Apache-2.0 OR Apache-2.0 WITH LLVM-exception, used under Apache-2.0 | <https://crates.io/crates/blake3> |
+| `sha2` 0.10 (no default features) | `bench` | SHA-256 of test set files for `bench fetch` ([ADR 0011](adr/0011-bench-fetch-with-curl-and-a-lock-file.md)) and of long strings for `bench analyze` ([ADR 0012](adr/0012-bench-analyze-byte-classes.md)) | MIT OR Apache-2.0 | <https://crates.io/crates/sha2> |
+| `blake3` 1.8.3 (no default features; features `std`, `pure`) | `bench` | BLAKE3 of every file, to check the way back of the field-stream prototype ([ADR 0019](adr/0019-field-streams-on-bytes.md)), and of every long string, to find it in the store ([ADR 0017](adr/0017-long-strings-stored-once-per-source.md)) | CC0-1.0 OR Apache-2.0 OR Apache-2.0 WITH LLVM-exception, used under Apache-2.0 | <https://crates.io/crates/blake3> |
 | `proptest` 1.11 (no default features, feature `std`) | `bench`, `xtask` (tests only) | property tests for round trips ([ADR 0005](adr/0005-property-tests-golden-files-and-acceptance.md)) | MIT OR Apache-2.0 | <https://crates.io/crates/proptest> |
 
 `blake3` brings `arrayref` (BSD-2-Clause), `arrayvec`, `cfg-if` and `cpufeatures` (MIT OR
@@ -33,12 +35,17 @@ It brings `rand`, `rand_chacha`, `rand_core`, `rand_xorshift`, `regex-syntax`, `
 targets, `r-efi`, `wasip2` and `wit-bindgen` (each offers MIT or Apache-2.0 among its
 choices).
 
+`sha2` 0.10 is the newest line that builds with the workspace's `rust-version` (1.85). It
+brings `digest`, `block-buffer`, `crypto-common`, `cpufeatures`, `typenum` (MIT OR Apache-2.0),
+`generic-array` (MIT) and, at build time, `version_check` (MIT OR Apache-2.0).
+
 ## Tools
 
-Command line tools that `scripts/ci.sh` installs at a fixed version. They are run, never linked
-into agentar.
+Command line tools that `scripts/ci.sh` installs at a fixed version, and `curl`, which
+`bench fetch` expects on `PATH`. They are run, never linked into agentar.
 
 | Tool | Used by | Purpose | License | Source |
 | --- | --- | --- | --- | --- |
 | `cargo-llvm-cov` 0.9.2 | `scripts/ci.sh tests` | line coverage and its 100 % gate ([ADR 0002](adr/0002-line-coverage-gate.md)) | Apache-2.0 OR MIT | <https://crates.io/crates/cargo-llvm-cov> |
 | `cargo-deny` 0.22.3 | `scripts/ci.sh static` | licenses, advisories, duplicate versions and sources of all crates ([ADR 0004](adr/0004-dependency-gate-with-cargo-deny.md)) | MIT OR Apache-2.0 | <https://crates.io/crates/cargo-deny> |
+| `curl` | `bench fetch` | downloads the files of a test set; any version with `--retry` and `--proto` ([ADR 0011](adr/0011-bench-fetch-with-curl-and-a-lock-file.md)) | curl (MIT-style) | <https://curl.se> |

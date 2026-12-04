@@ -1,0 +1,16 @@
+| class                                     | agent-a | agent-b | agent-c |  total |
+| :---------------------------------------- | ------: | ------: | ------: | -----: |
+| keys and syntax                           |  41.3 % |  48.7 % |  37.1 % | 41.7 % |
+| long strings seen before in the same file |   1.9 % |   0.0 % |   0.0 % |  0.9 % |
+| long strings seen before in another file  |   1.8 % |   4.2 % |   0.0 % |  1.8 % |
+| base64                                    |   2.7 % |   0.0 % |   0.0 % |  1.4 % |
+| tool outputs                              |   4.4 % |   3.8 % |   0.0 % |  3.0 % |
+| timestamps                                |   5.9 % |  10.0 % |  13.2 % |  8.8 % |
+| UUIDs                                     |  25.8 % |   0.0 % |  13.2 % | 16.7 % |
+| other values                              |  16.3 % |  29.5 % |  30.4 % | 23.0 % |
+| lines not JSON                            |   0.0 % |   3.8 % |   6.2 % |  2.5 % |
+| **bytes**                                 |    4471 |    1892 |    2459 |   8822 |
+| **files**                                 |       2 |       1 |       2 |      5 |
+| **lines**                                 |      12 |       6 |      24 |     42 |
+| **lines not JSON**                        |       0 |       1 |       3 |      4 |
+| **lines without a format**                |       1 |       0 |      21 |     22 |

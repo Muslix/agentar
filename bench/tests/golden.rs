@@ -11,6 +11,22 @@
 //! cargo run -q -p bench -- inventory bench/fixtures/ --json > bench/tests/golden/inventory-json.stdout
 //! cargo run -q -p bench -- proto bench/fixtures/ > bench/tests/golden/proto-table.stdout
 //! cargo run -q -p bench -- proto bench/fixtures/ --json > bench/tests/golden/proto-json.stdout
+//! cargo run -q -p bench -- analyze bench/fixtures/ > bench/tests/golden/analyze-table.stdout
+//! cargo run -q -p bench -- analyze bench/fixtures/ --json > bench/tests/golden/analyze-json.stdout
+//! ```
+//!
+//! `run-values.md` and `run-values.json` are not command output: they are what `bench run`
+//! writes for the invented values in the tests of `bench/src/run/render.rs`, which compare
+//! with them (the times of a real run differ every time).
+//!
+//! `report-values.json` is an invented `values.json` with every case the report shows, and
+//! `report.md` the report `bench report` writes for it; `tests/report.rs`, the tests of
+//! `bench/src/report/render.rs` and `scripts/ci.sh acceptance` compare with it. Write it again
+//! with:
+//!
+//! ```text
+//! dir="$(mktemp -d)" && cp bench/tests/golden/report-values.json "$dir/values.json"
+//! cargo run -q -p bench -- report "$dir" > bench/tests/golden/report.md
 //! ```
 // Cargo builds this file for tests only; the attribute tells clippy, so helpers may unwrap,
 // expect, panic and index like the tests themselves (clippy.toml).
@@ -57,6 +73,19 @@ fn inventory_json() {
     assert_golden(
         "inventory-json.stdout",
         &["inventory", "bench/fixtures/", "--json"],
+    );
+}
+
+#[test]
+fn analyze_table() {
+    assert_golden("analyze-table.stdout", &["analyze", "bench/fixtures/"]);
+}
+
+#[test]
+fn analyze_json() {
+    assert_golden(
+        "analyze-json.stdout",
+        &["analyze", "bench/fixtures/", "--json"],
     );
 }
 

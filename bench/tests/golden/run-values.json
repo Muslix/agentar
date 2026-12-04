@@ -1,0 +1,72 @@
+{
+  "format": 1,
+  "testset": "demo|set",
+  "date": "2026-12-04",
+  "machine": {
+    "cpu": "Invented CPU",
+    "logical_cores": 4,
+    "memory_kib": 8000000
+  },
+  "split": {
+    "seed": "agentar-split-1",
+    "measure_percent": 20,
+    "train_files": 2,
+    "train_bytes": 30,
+    "measure_files": 1,
+    "measure_bytes": 30
+  },
+  "inputs_changed": 0,
+  "tools": [
+    {
+      "name": "zstd -D",
+      "version": "v1",
+      "bit_exact": "no",
+      "threads": 1,
+      "files": "measure",
+      "modes": [
+        "tar",
+        "per-file"
+      ],
+      "train": "zstd --train | x",
+      "pack": "zstd \"$IN\"",
+      "unpack": "zstd -d",
+      "search": "zstd -dc \"$IN\" | grep -c x"
+    }
+  ],
+  "runs": [
+    {
+      "tool": "zstd -D",
+      "mode": "tar",
+      "files": "measure",
+      "file_count": 3,
+      "original_bytes": 3000,
+      "threads": 1,
+      "packed_bytes": 900,
+      "dictionary_bytes": 100,
+      "total_bytes": 1000,
+      "train_seconds": 0.5,
+      "train_peak_kib": 2048,
+      "pack_seconds": 1.25,
+      "pack_peak_kib": 1536,
+      "unpack_seconds": 0.0625,
+      "unpack_peak_kib": 1024,
+      "search_seconds": 0.25,
+      "search_peak_kib": 512,
+      "search_count": 7,
+      "files_identical": 1,
+      "files_json_equal": 1,
+      "files_failed": 1,
+      "failed_bytes": 500,
+      "failure": "unpack: ended with exit status: 2"
+    },
+    {
+      "tool": "zstd -D",
+      "mode": "per-file",
+      "files": "all",
+      "file_count": 2,
+      "original_bytes": 3000,
+      "threads": 1,
+      "error": "pack: ended with exit status: 1"
+    }
+  ]
+}

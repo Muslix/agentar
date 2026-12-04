@@ -8,7 +8,7 @@
 Agent logs carry a session or call UUID and a timestamp in almost every line. As written, a UUID
 takes 38 bytes with its quotes and a timestamp 22 to 37, although a UUID is 16 bytes of data and
 consecutive timestamps of one field differ by a few seconds. The field streams of
-[ADR 0016](0016-field-streams-on-bytes.md) keep both as text. Their notations vary: hex letters
+[ADR 0019](0019-field-streams-on-bytes.md) keep both as text. Their notations vary: hex letters
 in lower or upper case, `T`, `t` or a space between date and time, `Z`, `z` or an offset, no
 fraction or up to nine digits of one. The prototype has to show what a shorter form saves
 while every file still comes back bit for bit.
