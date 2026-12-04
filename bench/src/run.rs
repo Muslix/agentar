@@ -1,0 +1,135 @@
+//! `bench run`: measures every tool of the list on a test set, the files as one tar archive
+//! and file by file, and writes `results/<date>-<testset>/values.json` and `values.md`.
+
+mod exec;
+mod measure;
+mod render;
+mod split;
+mod tar;
+mod tools;
+
+use std::fs::{self, File};
+use std::io;
+use std::path::{Path, PathBuf};
+
+use measure::{Bench, Input};
+use render::{Outcome, SplitInfo, Values};
+
+use crate::sources;
+
+/// Arguments of `bench run`.
+#[derive(Debug, Clone, PartialEq, Eq, clap::Args)]
+pub struct Args {
+    /// Name of the test set: the files in testdata/<TESTSET>/
+    testset: String,
+    /// JSON file with the tools to measure, instead of the built-in list (bench/tools.json,
+    /// which shows the layout)
+    #[arg(long, value_name = "FILE")]
+    tools: Option<PathBuf>,
+}
+
+/// Measures every tool and writes the results. Returns the Markdown table to print, or an
+/// error when the run could not start or a run failed (the results are written then too).
+pub fn run(args: &Args) -> Result<String, String> {
+    let tools = match &args.tools {
+        None => tools::parse(tools::BUILT_IN),
+        Some(path) => at(path, fs::read_to_string(path)).and_then(|text| {
+            tools::parse(&text).map_err(|err| format!("{}: {err}", path.display()))
+        }),
+    }?;
+    let name = &args.testset;
+    crate::fetch::check_name(name)?;
+    let dir = Path::new("testdata").join(name);
+    let inputs = at(&dir, inputs(&dir))?;
+    let date = exec::today();
+    let results = Path::new("results").join(format!("{date}-{name}"));
+    let work = Path::new("results/raw").join(format!("{date}-{name}"));
+    let paths: Vec<String> = inputs.iter().map(|input| input.path.clone()).collect();
+    let split = split::split(&paths);
+    let pick = |indices: &[usize]| -> Vec<&Input> {
+        indices
+            .iter()
+            .filter_map(|&index| inputs.get(index))
+            .collect()
+    };
+    let bench = Bench {
+        work: &work,
+        all: inputs.iter().collect(),
+        train: pick(&split.train),
+        measure: pick(&split.measure),
+    };
+    let sizes = |set: &[&Input]| -> Vec<u64> { set.iter().map(|input| input.bytes).collect() };
+    let mut values = Values {
+        format: render::FORMAT,
+        testset: name.clone(),
+        date,
+        machine: exec::machine(),
+        split: SplitInfo::of(&sizes(&bench.train), &sizes(&bench.measure)),
+        tools: Vec::new(),
+        runs: Vec::new(),
+    };
+    at(&work, scratch(&work))?;
+    for tool in &tools {
+        let (info, runs) = measure::tool(tool, &bench);
+        values.tools.push(info);
+        values.runs.extend(runs);
+    }
+    let _ = fs::remove_dir_all(&work);
+    let table = render::markdown(&values);
+    at(&results, write(&results, &values, &table))?;
+    let failed = values
+        .runs
+        .iter()
+        .filter(|run| matches!(run.outcome, Outcome::Failed { .. }))
+        .count();
+    if failed > 0 {
+        print!("{table}");
+        return Err(format!(
+            "{failed} of {} runs failed, see {}",
+            values.runs.len(),
+            results.join("values.json").display()
+        ));
+    }
+    Ok(table)
+}
+
+/// Every regular file below `dir`, sorted by its path below `dir`, with size and SHA-256.
+fn inputs(dir: &Path) -> io::Result<Vec<Input>> {
+    let mut inputs = Vec::new();
+    for source in sources::list(dir)? {
+        for file in source.files {
+            let (bytes, sha256) = measure::digest(File::open(&file)?)?;
+            let path = file.strip_prefix(dir).unwrap_or(&file);
+            inputs.push(Input {
+                path: path.to_string_lossy().into_owned(),
+                source: file.clone(),
+                bytes,
+                sha256,
+            });
+        }
+    }
+    if inputs.is_empty() {
+        return Err(io::Error::other("no files to measure"));
+    }
+    inputs.sort_by(|a, b| a.path.cmp(&b.path));
+    Ok(inputs)
+}
+
+/// An empty scratch directory: one left by an earlier run is removed first.
+fn scratch(work: &Path) -> io::Result<()> {
+    let _ = fs::remove_dir_all(work);
+    fs::create_dir_all(work)
+}
+
+/// Writes `values.json` and `values.md` into `results`, replacing earlier ones.
+fn write(results: &Path, values: &Values, table: &str) -> io::Result<()> {
+    let json = render::json(values)?;
+    fs::create_dir_all(results)?;
+    fs::write(results.join("values.json"), json)?;
+    fs::write(results.join("values.md"), table)
+}
+
+/// Names the path in an error.
+fn at<T>(path: &Path, result: io::Result<T>) -> Result<T, String> {
+    result.map_err(|err| format!("{}: {err}", path.display()))
+}

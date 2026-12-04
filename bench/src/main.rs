@@ -1,13 +1,14 @@
 //! `bench`, the benchmark tool of agentar.
 //!
 //! Phase 0 measures whether a structure-aware packer for agent logs is worth building, see
-//! `docs/adr/0001-measure-before-building.md`. `fetch`, `inventory` and `analyze` are
-//! implemented; the other subcommands are only a scaffold so far: each one has its help text
-//! and exits with an error when run.
+//! `docs/adr/0001-measure-before-building.md`. `fetch`, `inventory`, `analyze` and `run` are
+//! implemented; `report` is only a scaffold so far: it has its help text and exits with an
+//! error when run.
 
 mod analyze;
 mod fetch;
 mod inventory;
+mod run;
 mod sources;
 mod table;
 
@@ -61,7 +62,19 @@ enum Command {
     /// Prints numbers and source names only, never file names or line content.
     Analyze(analyze::Args),
     /// Run every compressor on a test set and measure size, time, memory and bit-exactness
-    Run,
+    ///
+    /// Run from the repository root, in the benchmark image (scripts/bench-image.sh --run
+    /// <TESTSET>), where the tools are. Measures every tool of the list on the files in
+    /// testdata/<TESTSET>/, once as one tar archive (files in path order, fixed metadata) and
+    /// once file by file. Tools that train a dictionary train on 80 % of the files and are
+    /// measured on the other 20 %, split by path with a fixed seed; the dictionary counts in
+    /// the size. Every run records size, pack and unpack time, peak memory (GNU time) and
+    /// threads, and checks the SHA-256 of every file after unpacking.
+    ///
+    /// Writes results/<DATE>-<TESTSET>/values.json and values.md and prints the Markdown table.
+    /// Numbers, tool names and commands only, never file names or line content. Fails when a
+    /// tool fails; the results are written then too.
+    Run(run::Args),
     /// Write the report from the measurements
     Report,
 }
@@ -73,7 +86,7 @@ impl Command {
             Self::Fetch(_) => "fetch",
             Self::Inventory(_) => "inventory",
             Self::Analyze(_) => "analyze",
-            Self::Run => "run",
+            Self::Run(_) => "run",
             Self::Report => "report",
         }
     }
@@ -111,7 +124,17 @@ fn main() -> ExitCode {
                 ExitCode::FAILURE
             }
         },
-        command => {
+        Command::Run(args) => match run::run(&args) {
+            Ok(table) => {
+                print!("{table}");
+                ExitCode::SUCCESS
+            }
+            Err(err) => {
+                eprintln!("bench run: {err}");
+                ExitCode::FAILURE
+            }
+        },
+        command @ Command::Report => {
             eprintln!("bench {}: not implemented yet", command.name());
             ExitCode::FAILURE
         }
