@@ -1,0 +1,49 @@
+{
+  "sources": [
+    {
+      "source": "claude-code-mimo",
+      "files": 984,
+      "lines": 14658,
+      "lines_not_json": 0,
+      "lines_without_format": 0,
+      "bytes": 40062976,
+      "classes": {
+        "keys_and_syntax": 5747131,
+        "repeated_same_file": 11792066,
+        "repeated_other_file": 2913373,
+        "base64": 0,
+        "tool_outputs": 7902922,
+        "timestamps": 280944,
+        "uuids": 1778544,
+        "other": 9647996,
+        "not_json": 0
+      },
+      "base64_images": {
+        "strings": 0,
+        "bytes": 0
+      }
+    }
+  ],
+  "total": {
+    "files": 984,
+    "lines": 14658,
+    "lines_not_json": 0,
+    "lines_without_format": 0,
+    "bytes": 40062976,
+    "classes": {
+      "keys_and_syntax": 5747131,
+      "repeated_same_file": 11792066,
+      "repeated_other_file": 2913373,
+      "base64": 0,
+      "tool_outputs": 7902922,
+      "timestamps": 280944,
+      "uuids": 1778544,
+      "other": 9647996,
+      "not_json": 0
+    },
+    "base64_images": {
+      "strings": 0,
+      "bytes": 0
+    }
+  }
+}

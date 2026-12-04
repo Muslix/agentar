@@ -1,0 +1,49 @@
+{
+  "sources": [
+    {
+      "source": "deepswe-kimi-k2",
+      "files": 1,
+      "lines": 2809,
+      "lines_not_json": 0,
+      "lines_without_format": 0,
+      "bytes": 237391034,
+      "classes": {
+        "keys_and_syntax": 5642094,
+        "repeated_same_file": 23596645,
+        "repeated_other_file": 0,
+        "base64": 0,
+        "tool_outputs": 160505429,
+        "timestamps": 0,
+        "uuids": 0,
+        "other": 47646866,
+        "not_json": 0
+      },
+      "base64_images": {
+        "strings": 0,
+        "bytes": 0
+      }
+    }
+  ],
+  "total": {
+    "files": 1,
+    "lines": 2809,
+    "lines_not_json": 0,
+    "lines_without_format": 0,
+    "bytes": 237391034,
+    "classes": {
+      "keys_and_syntax": 5642094,
+      "repeated_same_file": 23596645,
+      "repeated_other_file": 0,
+      "base64": 0,
+      "tool_outputs": 160505429,
+      "timestamps": 0,
+      "uuids": 0,
+      "other": 47646866,
+      "not_json": 0
+    },
+    "base64_images": {
+      "strings": 0,
+      "bytes": 0
+    }
+  }
+}
