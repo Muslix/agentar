@@ -4,7 +4,8 @@
 # (zstd, xz, zli, clp-s, dpkg-query, time, docker) and packs by copying bytes.
 #   FAKE_CHANGE=<tool>  <tool> adds a byte to what it unpacks; GNU time reports no peak memory
 #   FAKE_FAIL=<tool>    <tool> fails when it unpacks
-#   FAKE_LOG=<file>     docker appends its arguments to <file> and does nothing else
+#   FAKE_LOG=<file>     docker appends its arguments to <file>, reads a build context on
+#                       standard input and does nothing else
 set -euo pipefail
 
 tool="${0##*/}"
@@ -12,6 +13,8 @@ tool="${0##*/}"
 case "$tool" in
   docker)
     echo "docker $*" >>"$FAKE_LOG"
+    # A build context on standard input is read, so the command that writes it ends normally.
+    if [ "${!#}" = - ]; then cat >/dev/null; fi
     exit 0
     ;;
   dpkg-query)

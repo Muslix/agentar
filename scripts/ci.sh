@@ -16,7 +16,8 @@
 #               catching its case; ADR 0006) and the dependency gate (cargo deny: licenses, advisories,
 #               duplicates, sources; ADR 0004)
 #   tests       bench/selftest.sh and scripts/bench-image.sh with stand-ins for the tools of the
-#               benchmark image, no Docker needed (ADR 0010); then all tests of the workspace
+#               benchmark image, no Docker needed (ADR 0010, ADR 0013); then all tests of the
+#               workspace (bench run among them, with the same stand-ins)
 #               under cargo-llvm-cov: red below 100 % of lines, report in coverage/lcov.info
 #               (ADR 0002)
 #   acceptance  builds bench in release mode, runs it on the invented fixtures and compares
@@ -612,16 +613,26 @@ check_bench_image() {
   expect_fake_run "$tmp" 1 "selftest: GNU time reported no peak memory" \
     FAKE_CHANGE=time bash bench/selftest.sh
 
-  # The build script builds without context, runs the self-test only when asked, and runs it
-  # without network as the calling user.
+  # The build script builds with the tracked files as context, runs the self-test or bench run
+  # only when asked, and runs them without network as the calling user.
+  local build="docker build --file bench/Dockerfile --tag agentar-bench -"
+  local user="--rm --network none --user $(id -u):$(id -g)"
   expect_fake_run "$tmp" 0 "" scripts/bench-image.sh
-  expect_docker_calls "$tmp" "docker build --tag agentar-bench -"
+  expect_docker_calls "$tmp" "$build"
   expect_fake_run "$tmp" 0 "" scripts/bench-image.sh --selftest
-  expect_docker_calls "$tmp" "docker build --tag agentar-bench -" \
-    "docker run --rm --network none --user $(id -u):$(id -g) --volume ${PWD}/bench/selftest.sh:/selftest.sh:ro agentar-bench bash /selftest.sh"
-  expect_fake_run "$tmp" 2 "usage: scripts/bench-image.sh [--selftest]" \
-    scripts/bench-image.sh --selftest --other
-  expect_docker_calls "$tmp"
+  expect_docker_calls "$tmp" "$build" \
+    "docker run ${user} --volume ${PWD}/bench/selftest.sh:/selftest.sh:ro agentar-bench bash /selftest.sh"
+  expect_fake_run "$tmp" 0 "" scripts/bench-image.sh --run public-agents
+  expect_docker_calls "$tmp" "$build" \
+    "docker run ${user} --volume ${PWD}:/work agentar-bench bench run public-agents"
+  local wrong
+  for wrong in "--selftest --other" "--run" "--run a b" "--other"; do
+    # Word splitting on purpose: each case is a list of arguments.
+    # shellcheck disable=SC2086
+    expect_fake_run "$tmp" 2 "usage: scripts/bench-image.sh [--selftest | --run <testset>]" \
+      scripts/bench-image.sh $wrong
+    expect_docker_calls "$tmp"
+  done
   rm -rf "$tmp"
   trap - EXIT
 }
