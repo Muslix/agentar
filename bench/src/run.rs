@@ -1,6 +1,8 @@
 //! `bench run`: measures every tool of the list on a test set, the files as one tar archive
-//! and file by file, and writes `results/<date>-<testset>/values.json` and `values.md`.
+//! and file by file, checks that every file comes back (byte for byte, or else as the same JSON
+//! records), and writes `results/<date>-<testset>/values.json` and `values.md`.
 
+mod equal;
 mod exec;
 mod measure;
 mod render;

@@ -1,7 +1,7 @@
 //! The tools `bench run` measures, read from JSON: pure.
 //!
 //! The built-in list is `bench/tools.json`; `bench run --tools <FILE>` reads another file with
-//! the same layout. Later entries (`OpenZL`, `clp-s`, the prototype) are added to the list.
+//! the same layout. Later entries (the prototype) are added to the list.
 
 use std::collections::BTreeSet;
 
@@ -19,8 +19,8 @@ struct List {
 
 /// One tool: shell commands run with `sh -c`. The paths and values they need are in
 /// environment variables: `$IN` and `$OUT` for pack and unpack, `$SAMPLES` (a directory of
-/// training samples) and `$DICT` (the dictionary) for training, `$DICT` again for pack and
-/// unpack, and `$THREADS`.
+/// training samples) and `$DICT` (the dictionary) for training, `$DICT` again for pack,
+/// unpack and search, `$IN` (the packed output) for search, and `$THREADS`.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Tool {
@@ -32,6 +32,9 @@ pub struct Tool {
     pub threads: u32,
     /// The files the tool is measured on.
     pub files: Files,
+    /// How the files go to the tool; both modes unless the list says otherwise.
+    #[serde(default = "Mode::both")]
+    pub modes: Vec<Mode>,
     /// Writes the dictionary `$DICT` from the samples in `$SAMPLES`, cut from the training
     /// files. Only for tools measured on the measure split.
     #[serde(default)]
@@ -40,6 +43,9 @@ pub struct Tool {
     pub pack: String,
     /// Unpacks `$IN` into `$OUT`.
     pub unpack: String,
+    /// Searches the packed `$IN` for the fixed pattern without unpacking it to a file.
+    #[serde(default)]
+    pub search: Option<String>,
 }
 
 /// Which files of the test set a tool is measured on.
@@ -62,8 +68,32 @@ impl Files {
     }
 }
 
-/// Reads and checks a list of tools: at least one, names unique, at least one thread, and a
-/// tool that trains is measured on the measure split, so it never sees its training files.
+/// How the files go to a tool: as one tar archive or one call per file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Mode {
+    Tar,
+    PerFile,
+}
+
+impl Mode {
+    /// Both modes, in the order they run.
+    pub fn both() -> Vec<Self> {
+        vec![Self::Tar, Self::PerFile]
+    }
+
+    /// The name as written in the list.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Tar => "tar",
+            Self::PerFile => "per-file",
+        }
+    }
+}
+
+/// Reads and checks a list of tools: at least one, names unique, at least one thread, at
+/// least one mode and none twice, and a tool that trains is measured on the measure split, so
+/// it never sees its training files.
 pub fn parse(text: &str) -> Result<Vec<Tool>, String> {
     let list: List = serde_json::from_str(text).map_err(|err| err.to_string())?;
     if list.tools.is_empty() {
@@ -76,6 +106,19 @@ pub fn parse(text: &str) -> Result<Vec<Tool>, String> {
         }
         if tool.threads == 0 {
             return Err(format!("tool '{}': threads must be at least 1", tool.name));
+        }
+        if tool.modes.is_empty() {
+            return Err(format!("tool '{}': modes must name a mode", tool.name));
+        }
+        let twice = Mode::both()
+            .into_iter()
+            .find(|&mode| tool.modes.iter().filter(|&&listed| listed == mode).count() > 1);
+        if let Some(mode) = twice {
+            return Err(format!(
+                "tool '{}': mode '{}' is listed twice",
+                tool.name,
+                mode.name()
+            ));
         }
         if tool.train.is_some() && tool.files != Files::Measure {
             return Err(format!(
@@ -92,10 +135,20 @@ mod tests {
     use super::*;
 
     fn tool(name: &str, threads: u32, files: &str, train: bool) -> String {
+        with_modes(name, threads, files, train, "")
+    }
+
+    /// A tool with the field `modes` as given, left out when empty.
+    fn with_modes(name: &str, threads: u32, files: &str, train: bool, modes: &str) -> String {
         let train = if train { r#""train": "t", "# } else { "" };
+        let modes = if modes.is_empty() {
+            String::new()
+        } else {
+            format!(r#""modes": {modes}, "#)
+        };
         format!(
             r#"{{"name": "{name}", "version": "v", "threads": {threads}, "files": "{files}",
-                {train}"pack": "p", "unpack": "u"}}"#
+                {train}{modes}"pack": "p", "unpack": "u"}}"#
         )
     }
 
@@ -115,9 +168,26 @@ mod tests {
                 "zstd -19 --long=31 (measure split)",
                 "zstd -19 --long=31 -D 110 KiB",
                 "zstd -19 --long=31 -D 1 MiB",
+                "zli --profile serial -l 9",
+                "zli --profile lz (trained)",
+                "zli --profile zstd (trained) -D",
+                "clp-s --compression-level 19",
             ]
         );
         assert!(tools.iter().all(|tool| tool.threads == 1));
+        let searched: Vec<&str> = tools
+            .iter()
+            .filter(|tool| tool.search.is_some())
+            .map(|tool| tool.name.as_str())
+            .collect();
+        assert_eq!(
+            searched,
+            ["zstd -19 --long=31", "clp-s --compression-level 19"]
+        );
+        // clp-s writes the records of all files into one file, so it runs file by file only.
+        let clp = tools.last().expect("clp-s");
+        assert_eq!(clp.modes, [Mode::PerFile]);
+        assert_eq!(tools[0].modes, Mode::both());
     }
 
     #[test]
@@ -125,9 +195,13 @@ mod tests {
         let tools = parse(&list(&[
             tool("a", 1, "all", false),
             tool("b", 4, "measure", true),
+            with_modes("c", 1, "all", false, r#"["per-file", "tar"]"#),
         ]))
         .expect("valid");
-        assert_eq!(tools.len(), 2);
+        assert_eq!(tools.len(), 3);
+        assert_eq!(tools[2].modes, [Mode::PerFile, Mode::Tar]);
+        assert_eq!(tools[2].modes[1].name(), "tar");
+        assert_eq!(tools[0].search, None);
         assert_eq!(tools[0].files.name(), "all");
         assert_eq!(tools[1].files.name(), "measure");
         assert_eq!(tools[1].train.as_deref(), Some("t"));
@@ -149,6 +223,20 @@ mod tests {
             (
                 list(&[tool("a", 1, "all", true)]),
                 "tool 'a': a tool that trains needs \"files\": \"measure\"",
+            ),
+            (
+                list(&[with_modes("a", 1, "all", false, "[]")]),
+                "tool 'a': modes must name a mode",
+            ),
+            (
+                list(&[with_modes(
+                    "a",
+                    1,
+                    "all",
+                    false,
+                    r#"["tar", "per-file", "tar"]"#,
+                )]),
+                "tool 'a': mode 'tar' is listed twice",
             ),
         ];
         for (text, message) in cases {

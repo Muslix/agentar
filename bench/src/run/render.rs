@@ -4,7 +4,7 @@
 use serde::Serialize;
 
 use super::split;
-use super::tools::Files;
+use super::tools::{Files, Mode};
 use crate::table;
 
 /// Version of the layout of `values.json`; raised when a field changes its meaning or goes.
@@ -60,31 +60,70 @@ impl SplitInfo {
     }
 }
 
-/// A tool as it was run: its entry of the list and the version it printed.
+/// A tool as it was run: its entry of the list, the version it printed and whether it gave
+/// every file back.
 #[derive(Debug, Serialize)]
 pub struct ToolInfo {
     pub name: String,
     pub version: Option<String>,
+    /// Over all its runs that were measured; `null` when none was.
+    pub bit_exact: Option<BitExact>,
     pub threads: u32,
     pub files: Files,
+    pub modes: Vec<Mode>,
     pub train: Option<String>,
     pub pack: String,
     pub unpack: String,
+    pub search: Option<String>,
 }
 
-/// How the files went to the tool: as one tar archive or one call per file.
+/// Whether a tool gave every file back: byte for byte, only as the same JSON records, or not.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "kebab-case")]
-pub enum Mode {
-    Tar,
-    PerFile,
+pub enum BitExact {
+    /// Every file byte-identical in every measured run.
+    Yes,
+    /// Every file byte-identical or JSON-equal, at least one only JSON-equal.
+    JsonEqual,
+    /// At least one file neither.
+    No,
 }
 
-impl Mode {
+impl BitExact {
+    /// The verdict over the measured runs of one tool; `None` when no run was measured.
+    pub fn of(runs: &[Run]) -> Option<Self> {
+        let measured: Vec<(usize, &Measured)> = runs
+            .iter()
+            .filter_map(|run| match &run.outcome {
+                Outcome::Measured(measured) => Some((run.file_count, measured)),
+                Outcome::Failed { .. } => None,
+            })
+            .collect();
+        let all = |back: fn(&Measured) -> usize| {
+            measured
+                .iter()
+                .all(|&(count, measured)| back(measured) == count)
+        };
+        if measured.is_empty() {
+            None
+        } else if all(|measured| measured.files_identical) {
+            Some(Self::Yes)
+        } else if all(|measured| {
+            measured
+                .files_identical
+                .saturating_add(measured.files_json_equal)
+        }) {
+            Some(Self::JsonEqual)
+        } else {
+            Some(Self::No)
+        }
+    }
+
     fn name(self) -> &'static str {
         match self {
-            Self::Tar => "tar",
-            Self::PerFile => "per-file",
+            Self::Yes => "yes",
+            Self::JsonEqual => "json-equal",
+            Self::No => "no",
         }
     }
 }
@@ -125,8 +164,13 @@ pub struct Measured {
     pub pack_peak_kib: u64,
     pub unpack_seconds: f64,
     pub unpack_peak_kib: u64,
+    /// The search on the packed output, `None` for a tool without one.
+    pub search_seconds: Option<f64>,
+    pub search_peak_kib: Option<u64>,
     /// Files whose SHA-256 after unpacking is the one of the original.
     pub files_identical: usize,
+    /// Files that came back different but with the same JSON records (see `equal`).
+    pub files_json_equal: usize,
 }
 
 /// Pretty-printed `values.json`, with a final newline.
@@ -199,16 +243,27 @@ fn tools(tools: &[ToolInfo]) -> String {
                 tool.version
                     .as_deref()
                     .map_or_else(String::new, table::cell),
+                tool.bit_exact
+                    .map_or_else(String::new, |verdict| verdict.name().to_owned()),
                 tool.threads.to_string(),
                 tool.files.name().to_owned(),
                 command(tool.train.as_deref().unwrap_or_default()),
                 command(&tool.pack),
                 command(&tool.unpack),
+                command(tool.search.as_deref().unwrap_or_default()),
             ]
         })
         .collect();
     let header = strings([
-        "tool", "version", "threads", "files", "train", "pack", "unpack",
+        "tool",
+        "version",
+        "bit-exact",
+        "threads",
+        "files",
+        "train",
+        "pack",
+        "unpack",
+        "search",
     ]);
     table::markdown(&header, &rows)
 }
@@ -237,7 +292,9 @@ fn runs(runs: &[Run]) -> String {
         "unpack s",
         "pack peak MiB",
         "unpack peak MiB",
+        "search s",
         "identical",
+        "JSON-equal",
     ]);
     table::markdown(&header, &rows)
 }
@@ -259,11 +316,14 @@ fn run_row(run: &Run) -> Vec<String> {
             seconds(measured.unpack_seconds),
             tenths(measured.pack_peak_kib, 1024),
             tenths(measured.unpack_peak_kib, 1024),
+            measured.search_seconds.map_or_else(String::new, seconds),
             format!("{}/{}", measured.files_identical, run.file_count),
+            measured.files_json_equal.to_string(),
         ]),
         Outcome::Failed { error } => {
-            row.extend(std::iter::repeat_n(String::new(), 8));
+            row.extend(std::iter::repeat_n(String::new(), 9));
             row.push(format!("failed: {}", table::cell(error)));
+            row.push(String::new());
         }
     }
     row
@@ -344,7 +404,10 @@ mod tests {
             pack_peak_kib: 1536,
             unpack_seconds: 0.0625,
             unpack_peak_kib: 1024,
-            files_identical: 2,
+            search_seconds: Some(0.25),
+            search_peak_kib: Some(512),
+            files_identical: 1,
+            files_json_equal: 1,
         }
     }
 
@@ -363,11 +426,14 @@ mod tests {
             tools: vec![ToolInfo {
                 name: "zstd -D".to_owned(),
                 version: Some("v1".to_owned()),
+                bit_exact: Some(BitExact::JsonEqual),
                 threads: 1,
                 files: Files::Measure,
+                modes: Mode::both(),
                 train: Some("zstd --train | x".to_owned()),
                 pack: "zstd \"$IN\"".to_owned(),
                 unpack: "zstd -d".to_owned(),
+                search: Some("zstd -dc \"$IN\" | grep -c x".to_owned()),
             }],
             runs: vec![
                 Run {
@@ -419,14 +485,68 @@ mod tests {
             memory_kib: None,
         };
         values.tools[0].version = None;
+        values.tools[0].bit_exact = None;
         values.tools[0].train = None;
+        values.tools[0].search = None;
+        values.runs[0].outcome = Outcome::Measured(Measured {
+            search_seconds: None,
+            ..measured()
+        });
         let table = markdown(&values);
         assert!(table.contains("| CPU           | unknown |"), "{table}");
         assert!(table.contains("| memory GiB    | unknown |"), "{table}");
         assert!(
-            table.contains("| zstd -D |         |       1 | measure |       |"),
+            table.contains("| zstd -D |         |           |       1 | measure |       |"),
             "{table}"
         );
+        assert!(table.contains("| `zstd -d` |        |\n"), "{table}");
+        assert!(
+            table.contains("|          |                                     1/2 |          1 |\n"),
+            "{table}"
+        );
+        assert!(
+            table.ends_with("| failed: pack: ended with exit status: 1 |            |\n"),
+            "{table}"
+        );
+    }
+
+    #[test]
+    fn the_verdict_of_a_tool() {
+        let run = |identical: Option<usize>, json_equal: usize| Run {
+            tool: "t".to_owned(),
+            mode: Mode::Tar,
+            files: Files::All,
+            file_count: 2,
+            original_bytes: 10,
+            threads: 1,
+            outcome: identical.map_or_else(
+                || Outcome::Failed {
+                    error: "pack".to_owned(),
+                },
+                |files_identical| {
+                    Outcome::Measured(Measured {
+                        files_identical,
+                        files_json_equal: json_equal,
+                        ..Measured::default()
+                    })
+                },
+            ),
+        };
+        let cases = [
+            (vec![], None),
+            (vec![run(None, 0)], None),
+            (vec![run(Some(2), 0), run(None, 0)], Some(BitExact::Yes)),
+            (
+                vec![run(Some(2), 0), run(Some(1), 1)],
+                Some(BitExact::JsonEqual),
+            ),
+            (vec![run(Some(0), 2), run(Some(1), 0)], Some(BitExact::No)),
+        ];
+        for (runs, verdict) in cases {
+            assert_eq!(BitExact::of(&runs), verdict, "{runs:?}");
+        }
+        assert_eq!(BitExact::Yes.name(), "yes");
+        assert_eq!(BitExact::No.name(), "no");
     }
 
     #[test]
@@ -439,6 +559,12 @@ mod tests {
         assert_eq!(parsed["runs"][0]["mode"], "tar");
         assert_eq!(parsed["runs"][0]["total_bytes"], 1000);
         assert_eq!(parsed["runs"][0]["train_peak_kib"], 2048);
+        assert_eq!(parsed["runs"][0]["files_json_equal"], 1);
+        assert_eq!(parsed["tools"][0]["bit_exact"], "json-equal");
+        assert_eq!(
+            parsed["tools"][0]["modes"],
+            serde_json::json!(["tar", "per-file"])
+        );
         assert_eq!(parsed["runs"][1]["mode"], "per-file");
         assert_eq!(
             parsed["runs"][1]["error"],

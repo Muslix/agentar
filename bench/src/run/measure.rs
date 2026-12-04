@@ -1,5 +1,6 @@
-//! Measuring one tool on the test set in both modes, the files as one tar archive and file by
-//! file, and checking every file after unpacking. Works in the scratch directory.
+//! Measuring one tool on the test set in its modes, the files as one tar archive and file by
+//! file, and checking every file after unpacking: byte for byte, and as JSON records when the
+//! bytes differ. Works in the scratch directory.
 
 use std::collections::BTreeMap;
 use std::ffi::OsStr;
@@ -9,11 +10,12 @@ use std::path::{Path, PathBuf};
 
 use sha2::{Digest, Sha256};
 
+use super::equal;
 use super::exec::{self, Usage};
-use super::render::{Measured, Mode, Outcome, Run, ToolInfo};
+use super::render::{BitExact, Measured, Outcome, Run, ToolInfo};
 use super::split::Chunker;
 use super::tar;
-use super::tools::{Files, Tool};
+use super::tools::{Files, Mode, Tool};
 
 /// Largest training sample in bytes: training files are cut at line boundaries (zstd uses at
 /// most the first 128 KiB of a sample).
@@ -59,16 +61,53 @@ struct Training {
     usage: Usage,
 }
 
-/// What one mode gave.
+/// What one mode gave: sizes and usages added up over the round trips.
 #[derive(Debug, Default)]
 struct Sizes {
     packed_bytes: u64,
     pack: Usage,
     unpack: Usage,
-    identical: usize,
+    search: Option<Usage>,
+    back: Back,
 }
 
-/// Measures `tool` in both modes. A step that fails ends the run with its error; the other
+impl Sizes {
+    fn add(&mut self, trip: Trip) {
+        self.packed_bytes = self.packed_bytes.saturating_add(trip.packed_bytes);
+        self.pack = self.pack.and(trip.pack);
+        self.unpack = self.unpack.and(trip.unpack);
+        self.search = trip
+            .search
+            .map(|search| self.search.unwrap_or_default().and(search));
+    }
+}
+
+/// How many files came back byte-identical, and how many only JSON-equal.
+#[derive(Debug, Default, Clone, Copy)]
+struct Back {
+    identical: usize,
+    json_equal: usize,
+}
+
+impl Back {
+    fn and(self, other: Self) -> Self {
+        Self {
+            identical: self.identical.saturating_add(other.identical),
+            json_equal: self.json_equal.saturating_add(other.json_equal),
+        }
+    }
+}
+
+/// One round trip: the packed size and the usage of each command.
+#[derive(Debug, Clone, Copy)]
+struct Trip {
+    packed_bytes: u64,
+    pack: Usage,
+    unpack: Usage,
+    search: Option<Usage>,
+}
+
+/// Measures `tool` in its modes. A step that fails ends the run with its error; the other
 /// runs go on.
 pub fn tool(tool: &Tool, bench: &Bench) -> (ToolInfo, Vec<Run>) {
     let version = exec::version(&tool.version).map_err(|err| format!("version: {err}"));
@@ -77,8 +116,9 @@ pub fn tool(tool: &Tool, bench: &Bench) -> (ToolInfo, Vec<Run>) {
         Err(err) => Err(err.clone()),
     };
     let set = bench.files(tool.files);
-    let runs = [Mode::Tar, Mode::PerFile]
+    let runs: Vec<Run> = Mode::both()
         .into_iter()
+        .filter(|mode| tool.modes.contains(mode))
         .map(|mode| {
             let measured = training
                 .clone()
@@ -97,11 +137,14 @@ pub fn tool(tool: &Tool, bench: &Bench) -> (ToolInfo, Vec<Run>) {
     let info = ToolInfo {
         name: tool.name.clone(),
         version: version.ok(),
+        bit_exact: BitExact::of(&runs),
         threads: tool.threads,
         files: tool.files,
+        modes: tool.modes.clone(),
         train: tool.train.clone(),
         pack: tool.pack.clone(),
         unpack: tool.unpack.clone(),
+        search: tool.search.clone(),
     };
     (info, runs)
 }
@@ -129,7 +172,10 @@ fn measure_mode(
         pack_peak_kib: sizes.pack.peak_kib,
         unpack_seconds: sizes.unpack.time.as_secs_f64(),
         unpack_peak_kib: sizes.unpack.peak_kib,
-        files_identical: sizes.identical,
+        search_seconds: sizes.search.map(|search| search.time.as_secs_f64()),
+        search_peak_kib: sizes.search.map(|search| search.peak_kib),
+        files_identical: sizes.back.identical,
+        files_json_equal: sizes.back.json_equal,
     })
 }
 
@@ -182,45 +228,90 @@ fn write_samples(dir: &Path, files: &[&Input]) -> io::Result<()> {
     Ok(())
 }
 
-/// The files as one tar archive, written once per set of files and kept for the next tool.
+/// The files as one tar archive, written once per set of files and kept for the next tool. A
+/// file is checked as JSON only when the unpacked archive holds it under its path with other
+/// bytes; an archive that does not read back gives no file back.
 fn whole(tool: &Tool, bench: &Bench, set: &[&Input]) -> Result<Sizes, String> {
     let archive = bench.path(&format!("{}.tar", tool.files.name()));
     if !archive.exists() {
         write_tar(&archive, set).map_err(|err| format!("tar: {err}"))?;
     }
-    let (packed_bytes, pack, unpack) = round_trip(tool, bench, &archive)?;
-    let unpacked = read_tar(&bench.path("unpacked")).unwrap_or_default();
-    let identical = set
-        .iter()
-        .filter(|input| unpacked.get(&input.path) == Some(&input.sha256))
-        .count();
-    Ok(Sizes {
-        packed_bytes,
-        pack,
-        unpack,
-        identical,
-    })
+    let mut sizes = Sizes::default();
+    sizes.add(round_trip(tool, bench, &archive)?);
+    let unpacked = bench.path("unpacked");
+    let digests = read_tar(&unpacked).unwrap_or_default();
+    let mut differ = BTreeMap::new();
+    for input in set {
+        match digests.get(&input.path) {
+            Some(sha256) if *sha256 == input.sha256 => {
+                sizes.back.identical = sizes.back.identical.saturating_add(1);
+            }
+            Some(_) => {
+                differ.insert(input.path.as_str(), *input);
+            }
+            None => {}
+        }
+    }
+    if !differ.is_empty() {
+        sizes.back.json_equal = json_equal_in_tar(&unpacked, &differ).unwrap_or_default();
+    }
+    Ok(sizes)
+}
+
+/// How many files of `differ`, by their path in the tar archive, hold the same JSON records as
+/// their original.
+fn json_equal_in_tar(archive: &Path, differ: &BTreeMap<&str, &Input>) -> io::Result<usize> {
+    let mut count = 0_usize;
+    let walked = walk_tar(archive, |path, content| {
+        let equal = match differ.get(path) {
+            Some(input) => same_records(&input.source, content)?,
+            None => false,
+        };
+        count = count.saturating_add(usize::from(equal));
+        Ok(())
+    });
+    walked.map(|()| count)
 }
 
 /// The files one by one: sizes and times added up, the largest peak.
 fn each(tool: &Tool, bench: &Bench, set: &[&Input]) -> Result<Sizes, String> {
     let mut sizes = Sizes::default();
+    let unpacked = bench.path("unpacked");
     for input in set {
-        let (packed_bytes, pack, unpack) = round_trip(tool, bench, &input.source)?;
-        sizes.packed_bytes = sizes.packed_bytes.saturating_add(packed_bytes);
-        sizes.pack = sizes.pack.and(pack);
-        sizes.unpack = sizes.unpack.and(unpack);
-        let back = File::open(bench.path("unpacked")).and_then(digest);
-        if back.is_ok_and(|(_, sha256)| sha256 == input.sha256) {
-            sizes.identical = sizes.identical.saturating_add(1);
-        }
+        sizes.add(round_trip(tool, bench, &input.source)?);
+        sizes.back = sizes.back.and(came_back(input, &unpacked));
     }
     Ok(sizes)
 }
 
+/// How the file `unpacked` came back: byte-identical, only JSON-equal, or neither.
+fn came_back(input: &Input, unpacked: &Path) -> Back {
+    let back = File::open(unpacked).and_then(digest);
+    if back.is_ok_and(|(_, sha256)| sha256 == input.sha256) {
+        return Back {
+            identical: 1,
+            json_equal: 0,
+        };
+    }
+    let equal = File::open(unpacked)
+        .and_then(|file| same_records(&input.source, BufReader::new(file)))
+        .unwrap_or(false);
+    Back {
+        identical: 0,
+        json_equal: usize::from(equal),
+    }
+}
+
+/// Whether `unpacked` holds the same JSON records as the file `original`.
+fn same_records(original: &Path, unpacked: impl BufRead) -> io::Result<bool> {
+    let original = BufReader::new(File::open(original)?);
+    equal::json_equal(original, unpacked)
+}
+
 /// Packs `input` to `packed` and unpacks that to `unpacked` in the scratch directory, both
-/// removed first. Returns the packed size and the usage of both commands.
-fn round_trip(tool: &Tool, bench: &Bench, input: &Path) -> Result<(u64, Usage, Usage), String> {
+/// removed first, then runs the search of the tool on `packed`, if it has one, with `$OUT` set
+/// to `/dev/null`. Returns the packed size and the usage of the commands.
+fn round_trip(tool: &Tool, bench: &Bench, input: &Path) -> Result<Trip, String> {
     let (packed, unpacked, dict) = (
         bench.path("packed"),
         bench.path("unpacked"),
@@ -242,7 +333,16 @@ fn round_trip(tool: &Tool, bench: &Bench, input: &Path) -> Result<(u64, Usage, U
     let pack = step("pack", &tool.pack, input, &packed)?;
     let packed_bytes = fs::metadata(&packed).map_err(|err| format!("pack: no output: {err}"))?;
     let unpack = step("unpack", &tool.unpack, &packed, &unpacked)?;
-    Ok((packed_bytes.len(), pack, unpack))
+    let search = match &tool.search {
+        Some(command) => Some(step("search", command, &packed, Path::new("/dev/null"))?),
+        None => None,
+    };
+    Ok(Trip {
+        packed_bytes: packed_bytes.len(),
+        pack,
+        unpack,
+        search,
+    })
 }
 
 /// Removes a file that may not be there.
@@ -270,23 +370,39 @@ fn write_tar(archive: &Path, set: &[&Input]) -> io::Result<()> {
     fs::rename(partial, archive)
 }
 
-/// The SHA-256 of every file in a tar archive as [`write_tar`] writes it. Anything else is an
-/// error: a header that does not parse, a short file, or bytes after the two zero blocks.
+/// The SHA-256 of every file in a tar archive as [`write_tar`] writes it.
 fn read_tar(archive: &Path) -> io::Result<BTreeMap<String, [u8; 32]>> {
-    let mut reader = BufReader::new(File::open(archive)?);
     let mut files = BTreeMap::new();
+    walk_tar(archive, |path, content| {
+        let (_, sha256) = digest(content)?;
+        files.insert(path.to_owned(), sha256);
+        Ok(())
+    })?;
+    Ok(files)
+}
+
+/// Calls `visit` with the path and the content of every file in a tar archive as [`write_tar`]
+/// writes it; what `visit` leaves unread is skipped. Anything else is an error: a header that
+/// does not parse, a short file, or bytes after the two zero blocks.
+fn walk_tar(
+    archive: &Path,
+    mut visit: impl FnMut(&str, &mut dyn BufRead) -> io::Result<()>,
+) -> io::Result<()> {
+    let mut reader = BufReader::new(File::open(archive)?);
     let mut block = [0; tar::BLOCK];
     loop {
         reader.read_exact(&mut block)?;
         let Some((path, size)) = tar::parse(&block).map_err(io::Error::other)? else {
             break;
         };
-        let (read, sha256) = digest((&mut reader).take(size))?;
+        let mut content = (&mut reader).take(size);
+        visit(&path, &mut content)?;
+        io::copy(&mut content, &mut io::sink())?;
+        let short = content.limit();
         let skipped = io::copy(&mut (&mut reader).take(tar::padding(size)), &mut io::sink())?;
-        if read != size || skipped != tar::padding(size) {
+        if short != 0 || skipped != tar::padding(size) {
             return Err(io::ErrorKind::UnexpectedEof.into());
         }
-        files.insert(path, sha256);
     }
     reader.read_exact(&mut block)?;
     let mut rest = Vec::new();
@@ -294,7 +410,7 @@ fn read_tar(archive: &Path) -> io::Result<BTreeMap<String, [u8; 32]>> {
     if block.iter().any(|&byte| byte != 0) || !rest.is_empty() {
         return Err(io::Error::other("bytes after the end of the archive"));
     }
-    Ok(files)
+    Ok(())
 }
 
 /// The size and SHA-256 of everything `reader` gives.

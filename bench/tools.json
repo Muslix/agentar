@@ -6,7 +6,8 @@
       "threads": 1,
       "files": "all",
       "pack": "zstd -q -19 --long=31 -T\"$THREADS\" \"$IN\" -o \"$OUT\"",
-      "unpack": "zstd -q -d --long=31 \"$IN\" -o \"$OUT\""
+      "unpack": "zstd -q -d --long=31 \"$IN\" -o \"$OUT\"",
+      "search": "zstd -q -d -c --long=31 \"$IN\" | grep -F -c error || test $? -eq 1"
     },
     {
       "name": "xz -9e",
@@ -41,6 +42,44 @@
       "train": "zstd -q -19 -T\"$THREADS\" --train -r \"$SAMPLES\" --maxdict=1048576 -o \"$DICT\"",
       "pack": "zstd -q -19 --long=31 -T\"$THREADS\" -D \"$DICT\" \"$IN\" -o \"$OUT\"",
       "unpack": "zstd -q -d --long=31 -D \"$DICT\" \"$IN\" -o \"$OUT\""
+    },
+    {
+      "name": "zli --profile serial -l 9",
+      "version": "zli --version",
+      "threads": 1,
+      "files": "all",
+      "pack": "zli compress -v 1 -f --profile serial -l 9 \"$IN\" -o \"$OUT\"",
+      "unpack": "zli decompress -v 1 -f \"$IN\" -o \"$OUT\""
+    },
+    {
+      "name": "zli --profile lz (trained)",
+      "version": "zli --version",
+      "threads": 1,
+      "files": "measure",
+      "train": "zli train -v 1 -f --profile lz \"$SAMPLES\" -o \"$DICT.zli\" && : > \"$DICT\"",
+      "pack": "zli compress -v 1 -f --compressor \"$DICT.zli\" \"$IN\" -o \"$OUT\"",
+      "unpack": "zli decompress -v 1 -f \"$IN\" -o \"$OUT\""
+    },
+    {
+      "name": "zli --profile zstd (trained) -D",
+      "version": "zli --version",
+      "threads": 1,
+      "files": "measure",
+      "train": "zli train -v 1 -f --profile zstd \"$SAMPLES\" -o \"$DICT.zli\" -O \"$DICT\"",
+      "pack": "zli compress -v 1 -f --compressor \"$DICT.zli\" -D \"$DICT\" \"$IN\" -o \"$OUT\"",
+      "unpack": "zli decompress -v 1 -f -D \"$DICT\" \"$IN\" -o \"$OUT\""
+    },
+    {
+      "name": "clp-s --compression-level 19",
+      "version": "dpkg-query -W -f '${Version}' clp-core",
+      "threads": 1,
+      "files": "all",
+      "modes": [
+        "per-file"
+      ],
+      "pack": "rm -rf \"$OUT.d\" && clp-s c --single-file-archive --compression-level 19 \"$OUT.d\" \"$IN\" && mv \"$OUT.d\"/* \"$OUT\" && rmdir \"$OUT.d\"",
+      "unpack": "rm -rf \"$OUT.d\" && clp-s x --ordered \"$IN\" \"$OUT.d\" && mv \"$OUT.d\"/*.jsonl \"$OUT\" && rmdir \"$OUT.d\"",
+      "search": "clp-s s --count \"$IN\" '*: \"*error*\"'"
     }
   ]
 }

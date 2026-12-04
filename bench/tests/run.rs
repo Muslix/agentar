@@ -1,9 +1,9 @@
 //! `bench run` through the built binary, with stand-ins for the tools of the benchmark image.
 //!
 //! Every test makes a scratch repository root with a test set in `testdata/` and a directory
-//! of stand-ins first on `PATH`: `scripts/bench-image-probes/fake-tool` linked as zstd, xz and
-//! GNU time packs by copying and reports a peak of 1024 KiB, so sizes are known exactly. Other
-//! tests use their own list of tools made of `cp`, `cat` and `exit`.
+//! of stand-ins first on `PATH`: `scripts/bench-image-probes/fake-tool` linked as zstd, xz, zli,
+//! clp-s, dpkg-query and GNU time packs by copying and reports a peak of 1024 KiB, so sizes are
+//! known exactly. Other tests use their own list of tools made of `cp`, `cat`, `tr` and `exit`.
 // Cargo builds this file for tests only; the attribute tells clippy, so helpers may unwrap,
 // expect, panic and index like the tests themselves (clippy.toml).
 #![cfg(test)]
@@ -21,8 +21,12 @@ const FAKE: &str = concat!(
     "/../scripts/bench-image-probes/fake-tool"
 );
 const FIXTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/fixtures");
-/// Where `sh`, `bash`, `cp` and `cat` are, after the stand-ins.
+/// Where `sh`, `bash`, `cp`, `cat`, `tr`, `mv` and `grep` are, after the stand-ins.
 const SYSTEM_PATH: &str = "/usr/bin:/bin";
+/// The tools of the benchmark image that the built-in list calls, as stand-ins.
+const TOOLS: &[&str] = &["zstd", "xz", "zli", "clp-s", "dpkg-query"];
+/// The runs of the built-in list: two per tool, one for clp-s, which runs file by file only.
+const BUILT_IN_RUNS: usize = 17;
 
 /// A scratch repository root, removed when the test ends.
 struct Root(PathBuf);
@@ -74,9 +78,9 @@ impl Root {
             .expect("the bench binary starts")
     }
 
-    /// The stand-ins for zstd, xz and GNU time, then the system.
+    /// The stand-ins for the tools of the image and GNU time, then the system.
     fn fake_path(&self) -> String {
-        let bin = self.bin("bin", &["zstd", "xz", "time"], &[]);
+        let bin = self.bin("bin", &[TOOLS, &["time"]].concat(), &[]);
         format!("{}:{SYSTEM_PATH}", bin.display())
     }
 
@@ -168,17 +172,33 @@ fn tools(list: &[String]) -> String {
 /// two zero blocks.
 const FIXTURES_TAR: u64 = 512 + 1536 + 512 + 3584 + 512 + 2048 + 1024;
 
+/// The entry of `tool` in the tools of `values.json`.
+fn tool_info<'a>(values: &'a Value, tool: &str) -> &'a Value {
+    values["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|info| info["name"] == tool)
+        .unwrap()
+}
+
 /// One run on the fixtures with the stand-ins, which pack by copying: every size is known.
-fn check_fixture_run(tool: &str, mode: &str, run: &Value) {
+/// Trained zstd dictionaries hold `trained\n`; the lz profile of `zli` needs none to unpack.
+fn check_fixture_run(info: &Value, mode: &str, run: &Value) {
+    let tool = info["name"].as_str().unwrap();
     let all = run["files"] == "all";
-    let trained = tool.contains("-D");
+    let trained = !info["train"].is_null();
     let packed = match (mode, all) {
         ("tar", true) => FIXTURES_TAR,
         ("tar", false) => 512 + 3584 + 1024,
         (_, true) => 6363,
         (_, false) => 3347,
     };
-    let dictionary = if trained { 8 } else { 0 };
+    let dictionary = if trained && !tool.contains("lz") {
+        8
+    } else {
+        0
+    };
     let count = if all { 3 } else { 1 };
     let expected = serde_json::json!({
         "file_count": count,
@@ -187,6 +207,7 @@ fn check_fixture_run(tool: &str, mode: &str, run: &Value) {
         "packed_bytes": packed,
         "dictionary_bytes": dictionary,
         "total_bytes": packed.saturating_add(dictionary),
+        "files_json_equal": 0,
         "pack_peak_kib": 1024,
         "unpack_peak_kib": 1024,
         "threads": 1,
@@ -196,13 +217,23 @@ fn check_fixture_run(tool: &str, mode: &str, run: &Value) {
     }
     assert_eq!(run["train_peak_kib"].is_null(), !trained, "{tool} {mode}");
     assert!(run["pack_seconds"].as_f64().unwrap() > 0.0, "{tool} {mode}");
+    let searched = !info["search"].is_null();
+    let peak = if searched {
+        Value::from(1024)
+    } else {
+        Value::Null
+    };
+    assert_eq!(run["search_peak_kib"], peak, "{tool} {mode}");
+    assert_eq!(run["search_seconds"].is_f64(), searched, "{tool} {mode}");
 }
 
 /// Numbers only: no file name and no line content of the fixtures in the results.
 fn assert_numbers_only(results: &Path) {
     for file in ["values.json", "values.md"] {
         let text = fs::read_to_string(results.join(file)).unwrap();
-        for secret in ["agent-a", "session-1", "trace-1", "archive", "\"type\""] {
+        // The fixture directory `archive/`, not the option `--single-file-archive` of clp-s.
+        let names = ["agent-a", "session-0", "session-1", "trace-1", "archive/"];
+        for secret in names.into_iter().chain(["\"type\""]) {
             assert!(!text.contains(secret), "{secret} in {file}");
         }
     }
@@ -239,36 +270,63 @@ fn fixtures_with_the_built_in_tools() {
     });
     assert_eq!(values["split"], split);
     assert_eq!(values["inputs_changed"], 0);
+    check_fixture_tools(&values);
+    let runs = runs(&values);
+    assert_eq!(runs.len(), BUILT_IN_RUNS);
+    for (tool, mode, run) in &runs {
+        check_fixture_run(tool_info(&values, tool), mode, run);
+    }
+    let clp: Vec<&String> = runs
+        .iter()
+        .filter(|(tool, _, _)| tool.starts_with("clp-s"))
+        .map(|(_, mode, _)| mode)
+        .collect();
+    assert_eq!(clp, ["per-file"]);
+}
+
+/// The tools of a run on the fixtures with the stand-ins: their versions, every file back.
+fn check_fixture_tools(values: &Value) {
     let versions: Vec<&Value> = values["tools"]
         .as_array()
         .unwrap()
         .iter()
         .map(|tool| &tool["version"])
         .collect();
-    let (zstd, xz) = ("zstd fake v0.0.0", "xz fake v0.0.0");
-    assert_eq!(versions, [zstd, xz, zstd, zstd, zstd]);
-    let runs = runs(&values);
-    assert_eq!(runs.len(), 10);
-    for (tool, mode, run) in &runs {
-        check_fixture_run(tool, mode, run);
+    let (zstd, xz, zli) = ("zstd fake v0.0.0", "xz fake v0.0.0", "zli fake v0.0.0");
+    assert_eq!(
+        versions,
+        [zstd, xz, zstd, zstd, zstd, zli, zli, zli, "0.0-fake"]
+    );
+    for info in values["tools"].as_array().unwrap() {
+        assert_eq!(info["bit_exact"], "yes", "{info}");
     }
 }
 
+/// The stand-in that changes bytes adds a newline to what it unpacks: each file still holds the
+/// same JSON records, but a tar archive no longer ends where it should.
 #[test]
 fn files_that_come_back_different_are_counted() {
     let root = Root::new("differs");
     root.fixtures("fixtures");
-    let out = root.run(&root.fake_path(), &[("FAKE_CHANGE", "xz")], &["fixtures"]);
-    assert!(out.status.success(), "{out:?}");
-    for (tool, mode, run) in runs(&root.values("fixtures")) {
-        let identical = if tool == "xz -9e" {
-            0
-        } else {
-            run["file_count"].as_u64().unwrap()
-        };
-        assert_eq!(run["files_identical"], identical, "{tool} {mode}");
+    let path = root.fake_path();
+    for (changed, name) in [("xz", "xz -9e"), ("clp-s", "clp-s --compression-level 19")] {
+        let out = root.run(&path, &[("FAKE_CHANGE", changed)], &["fixtures"]);
+        assert!(out.status.success(), "{out:?}");
+        let values = root.values("fixtures");
+        for (tool, mode, run) in runs(&values) {
+            let count = run["file_count"].as_u64().unwrap();
+            let (identical, json_equal) = match (tool == name, mode.as_str()) {
+                (false, _) => (count, 0),
+                (true, "tar") => (0, 0),
+                (true, _) => (0, count),
+            };
+            assert_eq!(run["files_identical"], identical, "{tool} {mode}");
+            assert_eq!(run["files_json_equal"], json_equal, "{tool} {mode}");
+        }
+        let verdict = if changed == "xz" { "no" } else { "json-equal" };
+        assert_eq!(tool_info(&values, name)["bit_exact"], verdict);
+        assert_eq!(tool_info(&values, "zstd -19 --long=31")["bit_exact"], "yes");
     }
-    assert!(text(&out.stdout).contains("| xz -9e                             | per-file |"));
 }
 
 #[test]
@@ -280,7 +338,7 @@ fn a_failing_tool_fails_the_run_and_the_results_stay() {
     let stderr = text(&out.stderr);
     let results = root.results("fixtures");
     let summary = format!(
-        "bench run: 8 of 10 runs failed, see {}\n",
+        "bench run: 8 of {BUILT_IN_RUNS} runs failed, see {}\n",
         Path::new("results")
             .join(results.file_name().unwrap())
             .join("values.json")
@@ -291,15 +349,17 @@ fn a_failing_tool_fails_the_run_and_the_results_stay() {
         text(&out.stdout),
         fs::read_to_string(results.join("values.md")).unwrap()
     );
-    for (tool, mode, run) in runs(&root.values("fixtures")) {
-        if tool == "xz -9e" {
-            assert_eq!(run["files_identical"], 3, "{mode}");
-        } else {
+    let values = root.values("fixtures");
+    for (tool, mode, run) in runs(&values) {
+        if tool.starts_with("zstd") {
             assert_eq!(
                 run["error"], "unpack: ended with exit status: 1",
                 "{tool} {mode}"
             );
             assert!(run.get("total_bytes").is_none());
+            assert!(tool_info(&values, &tool)["bit_exact"].is_null());
+        } else {
+            assert_eq!(run["files_identical"], run["file_count"], "{tool} {mode}");
         }
     }
 }
@@ -308,11 +368,19 @@ fn a_failing_tool_fails_the_run_and_the_results_stay() {
 fn gnu_time_must_be_there_and_report_the_peak() {
     let root = Root::new("time");
     root.fixtures("fixtures");
-    let bin = root.bin("no-time", &["zstd", "xz"], &["sh", "bash"]);
+    let bin = root.bin("no-time", TOOLS, &["sh", "bash"]);
     let out = root.run(&bin.display().to_string(), &[], &["fixtures"]);
     assert_eq!(out.status.code(), Some(1), "{out:?}");
-    for (tool, mode, run) in runs(&root.values("fixtures")) {
-        let step = if tool.contains("-D") { "train" } else { "pack" };
+    let first_step = |values: &Value, tool: &str| {
+        if tool_info(values, tool)["train"].is_null() {
+            "pack"
+        } else {
+            "train"
+        }
+    };
+    let values = root.values("fixtures");
+    for (tool, mode, run) in runs(&values) {
+        let step = first_step(&values, &tool);
         let error =
             format!("{step}: GNU time did not start: No such file or directory (os error 2)");
         assert_eq!(run["error"], error.as_str(), "{tool} {mode}");
@@ -320,8 +388,9 @@ fn gnu_time_must_be_there_and_report_the_peak() {
 
     let out = root.run(&root.fake_path(), &[("FAKE_CHANGE", "time")], &["fixtures"]);
     assert_eq!(out.status.code(), Some(1), "{out:?}");
-    for (tool, mode, run) in runs(&root.values("fixtures")) {
-        let step = if tool.contains("-D") { "train" } else { "pack" };
+    let values = root.values("fixtures");
+    for (tool, mode, run) in runs(&values) {
+        let step = first_step(&values, &tool);
         let error = format!("{step}: GNU time reported no peak memory");
         assert_eq!(run["error"], error.as_str(), "{tool} {mode}");
     }
@@ -349,13 +418,14 @@ fn training_samples_and_every_failing_step() {
         copy_tool("no pack", "all", false, Some(("pack", "exit 5"))),
         copy_tool("no output", "all", false, Some(("pack", "true"))),
         copy_tool("no unpack", "all", false, Some(("unpack", "exit 6"))),
+        copy_tool("no search", "all", false, Some(("search", "exit 7"))),
     ]);
     let tools_file = root.write_tools(&list);
     let bin = root.bin("bin", &["time"], &[]);
     let path = format!("{}:{SYSTEM_PATH}", bin.display());
     let out = root.run(&path, &[], &["generated", "--tools", &tools_file]);
     assert_eq!(out.status.code(), Some(1), "{out:?}");
-    assert!(text(&out.stderr).contains("bench run: 12 of 14 runs failed"));
+    assert!(text(&out.stderr).contains("bench run: 14 of 16 runs failed"));
 
     let values = root.values("generated");
     let train_bytes = values["split"]["train_bytes"].as_u64().unwrap();
@@ -375,12 +445,86 @@ fn training_samples_and_every_failing_step() {
             "no dictionary" => format!("train: {missing}"),
             "no pack" => "pack: ended with exit status: 5".to_owned(),
             "no output" => format!("pack: no output: {missing}"),
-            _ => "unpack: ended with exit status: 6".to_owned(),
+            "no unpack" => "unpack: ended with exit status: 6".to_owned(),
+            _ => "search: ended with exit status: 7".to_owned(),
         };
         assert_eq!(run["error"], error.as_str(), "{tool} {mode}");
     }
     assert!(values["tools"][1]["version"].is_null());
     assert_eq!(values["tools"][0]["version"], "copy 1.0");
+}
+
+/// A test set whose files hold tabs between JSON tokens, and a list of tools for it: `tabs`
+/// unpacks tabs as spaces (tar headers hold no tab, so they stay intact), `breaks` adds a byte
+/// that is not JSON, `searches` copies and searches, file by file only, and `fails` cannot pack.
+fn tabs(root: &Root) -> String {
+    let set = root.0.join("testdata/tabs");
+    fs::create_dir_all(&set).unwrap();
+    fs::write(set.join("a.jsonl"), "{\"a\":\t1}\n{\"b\":\t[1,\t2]}\n").unwrap();
+    fs::write(set.join("b.jsonl"), "{\"c\":\t\"x\"}").unwrap();
+    fs::write(set.join("c.jsonl"), "{\"d\":3}\n").unwrap();
+    let tabs = "tr '\\t' ' ' < \"$IN\" > \"$OUT\"";
+    let breaks = "cp \"$IN\" \"$OUT\" && printf x >> \"$OUT\"";
+    let list = tools(&[
+        copy_tool("tabs", "all", false, Some(("unpack", tabs))),
+        copy_tool("breaks", "all", false, Some(("unpack", breaks))),
+        copy_tool(
+            "searches",
+            "all",
+            false,
+            Some(("search", "cat \"$IN\" > \"$OUT\"")),
+        ),
+        copy_tool("fails", "all", false, Some(("pack", "exit 5"))),
+    ]);
+    let mut list: Value = serde_json::from_str(&list).unwrap();
+    list["tools"][2]["modes"] = serde_json::json!(["per-file"]);
+    root.write_tools(&list.to_string())
+}
+
+/// Files that come back with the same JSON records but other bytes, in both modes, and the
+/// verdict of each tool: `yes`, `json-equal`, `no`, or none when no run was measured.
+#[test]
+fn json_equal_files_and_the_verdict_of_each_tool() {
+    let root = Root::new("json");
+    let tools_file = tabs(&root);
+    let bin = root.bin("bin", &["time"], &[]);
+    let path = format!("{}:{SYSTEM_PATH}", bin.display());
+    let out = root.run(&path, &[], &["tabs", "--tools", &tools_file]);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert!(text(&out.stderr).contains("bench run: 2 of 7 runs failed"));
+
+    let values = root.values("tabs");
+    let verdicts: Vec<String> = values["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|info| info["bit_exact"].to_string())
+        .collect();
+    assert_eq!(verdicts, ["\"json-equal\"", "\"no\"", "\"yes\"", "null"]);
+    let back: Vec<String> = runs(&values)
+        .iter()
+        .map(|(tool, mode, run)| {
+            let (identical, json_equal) = (&run["files_identical"], &run["files_json_equal"]);
+            format!("{tool} {mode}: {identical} identical, {json_equal} JSON-equal")
+        })
+        .collect();
+    assert_eq!(
+        back,
+        [
+            "tabs tar: 1 identical, 2 JSON-equal",
+            "tabs per-file: 1 identical, 2 JSON-equal",
+            "breaks tar: 0 identical, 0 JSON-equal",
+            "breaks per-file: 0 identical, 0 JSON-equal",
+            "searches per-file: 3 identical, 0 JSON-equal",
+            "fails tar: null identical, null JSON-equal",
+            "fails per-file: null identical, null JSON-equal",
+        ]
+    );
+    let searched = &runs(&values)[4].2;
+    assert_eq!(searched["search_peak_kib"], 1024);
+    assert!(searched["search_seconds"].as_f64().unwrap() > 0.0);
+    let table = text(&out.stdout);
+    assert!(table.contains("| json-equal |"), "{table}");
 }
 
 #[test]
