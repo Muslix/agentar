@@ -1,113 +1,197 @@
 # agentar
 
-Packs JSONL logs and transcripts of AI agents much smaller than zstd, lets you append new
-lines and search the archive without unpacking it. Every file comes back bit for bit.
+**An archive for the logs of AI agents: smaller than zstd, appendable, searchable without
+unpacking, and every file comes back bit for bit.**
 
-**Status: experimental.** Nothing to use yet. Phase 0 measures whether the idea is worth
-building: against `zstd -19 --long`, zstd with a trained dictionary, `xz`, OpenZL and clp-s,
-on public agent trajectories only. Why measuring comes first, and the thresholds for going on:
-[ADR 0001](docs/adr/0001-measure-before-building.md).
+[![ci](https://github.com/Muslix/agentar/actions/workflows/ci.yml/badge.svg)](https://github.com/Muslix/agentar/actions/workflows/ci.yml)
+[![license: MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue)](#license)
+![status: research](https://img.shields.io/badge/status-research-orange)
+
+> [!IMPORTANT]
+> agentar is in its research phase. There is nothing to install yet. The line above is the
+> goal; the [benchmark](#benchmark) at the end shows how far the prototypes are, measured on
+> public data.
+
+## The problem
+
+Coding agents such as Claude Code or OpenHands record every session as JSON Lines: each
+prompt, each tool call, each tool output, often whole files and, with browser automation,
+screenshots as base64. A busy session runs into tens or hundreds of megabytes. People keep
+these logs to understand what an agent did, for audits, and as data for evaluations.
+
+To archive them today, you pick which property to give up:
+
+| Tool | Size vs `zstd -19 --long` | Search without unpacking | Append | Same bytes back |
+| --- | :---: | :---: | :---: | :---: |
+| `zstd -19 --long` | ✅ baseline | ❌ | ✅ concatenated frames | ✅ |
+| OpenZL | ⚠️ 1.5× larger | ❌ | ❌ | ✅ |
+| clp-s (CLP for JSON) | ⚠️ 1.3× larger | ✅ | ✅ | ❌ |
+| Parquet via DuckDB | not measured | ✅ SQL on converted data | ❌ | ❌ |
+| **agentar (goal)** | **2× smaller** | ✅ | ✅ | ✅ |
+
+Sizes from the [benchmark](#benchmark) on 100 MB of public agent logs. Why the others fall
+short, with sources and a round-trip test, is in [docs/competitors.md](docs/competitors.md).
+Two examples: clp-s rewrites what it stores (whitespace, `\uXXXX` escapes, final newlines)
+and returns `18446744073709551615` as `-1` without an error; OpenZL is bit-exact, but its
+command line has no JSON support yet, so on these logs it packs like a weaker zstd.
+
+## What agentar is meant to do
+
+- **Bit for bit.** Every file comes back with the same bytes, checked with a hash, never just
+  "the same JSON".
+- **Much smaller than `zstd -19 --long`.** Go on at 2× or more; stop below 1.3× unless append
+  and search make up for it. The thresholds were fixed before measuring:
+  [ADR 0001](docs/adr/0001-measure-before-building.md).
+- **Append** new lines and sessions without repacking the archive.
+- **Search** the archive without unpacking it.
+- **Screenshots** count apart: base64 images are stored as binary, and logs with and without
+  images are judged separately
+  ([ADR 0021](docs/adr/0021-base64-images-counted-and-measured-apart.md)).
+- **One binary**, written in Rust, licensed MIT or Apache-2.0.
+
+## How the first prototype works
+
+Agent logs repeat the same JSON structure over and over, filled with long strings that often
+repeat too: a file the agent read twice, the same tool output in two places. The prototype
+takes the structure apart and packs each part on its own:
+
+```mermaid
+flowchart LR
+    L["JSONL line"] --> S["Skeleton: keys and syntax"]
+    L --> V["One value stream per field path"]
+    V --> D["Long strings: stored once, then referenced"]
+    V --> C["Timestamps and UUIDs: compact codes"]
+    S --> Z["Each stream packed on its own"]
+    V --> Z
+    D --> Z
+    C --> Z
+```
+
+Lines that are not JSON are kept as they are, and every file is rebuilt and checked on the
+way back. Details: [ADR 0019](docs/adr/0019-field-streams-on-bytes.md),
+[ADR 0017](docs/adr/0017-long-strings-stored-once-per-source.md),
+[ADR 0018](docs/adr/0018-uuids-and-timestamps-as-codes-checked-on-the-way-back.md),
+[ADR 0020](docs/adr/0020-prototype-streams-each-compressed-with-zstd.md).
+
+## Status and plan
+
+The first prototype is bit-exact on all 988 files of the public test set, but packed as one
+tar it is only 3–12 % smaller than `zstd -19 --long`, and file by file not smaller at all:
+far from the 2× goal. After taking the structure apart, two thirds of the bytes are long
+strings: code, tool output and text written by a model. How small those get decides
+everything, so phase 0 now compares different ways of packing them:
+
+| Step | Method | State |
+| --- | --- | --- |
+| Measuring tools | `bench`: fetch, analyze, run, report; pinned image with zstd, xz, OpenZL, clp-s | ✅ done |
+| Prototype 1 | field streams, long strings stored once, zstd per stream | ✅ measured |
+| Wider baseline | brotli, bsc, PPMd, zpaq; paq8px as an upper bound on a sample | planned |
+| Prototype A | structure + LZ, with deltas for near-duplicate strings | planned |
+| Prototype B | structure + context mixing: bitwise prediction, arithmetic coding | planned |
+| Prototype C | a small language model as predictor, as a limit test | planned |
+| Screenshots | a public test set with images; base64 stored as binary | planned |
+| Go/no-go | the best prototype per class of logs against the thresholds | open |
+
+No code for the packer itself is written before the go/no-go decision.
 
 ## Development
 
-Needs Rust stable (see `rust-toolchain.toml`) and a C linker (`cc`). `scripts/ci.sh` runs
-every check that CI runs; `scripts/ci.sh static`, `tests` or `acceptance` runs one part.
-`scripts/ci.sh static` runs clippy with the lints of `[workspace.lints]` in `Cargo.toml` and
-the limits in `clippy.toml`: the pedantic group; outside tests no `unwrap`, `expect`, `panic`,
-indexing or arithmetic that can overflow; small functions; clock and environment read only at
-the edge. A lint exception is `#[expect(…, reason = "…")]` on an item, never `#[allow]` and
-never for a whole crate or module. `scripts/lint-exceptions.txt` says how many such exceptions
-each lint may have outside test code; one more or one less is red, so the counts only go down.
-The probes in `scripts/lint-probes/` and `scripts/exception-probes/` show each rule catching
-its case ([ADR 0006](docs/adr/0006-lint-gate.md)). `scripts/ci.sh static` also checks
-licenses, advisories and sources of every dependency with cargo-deny and `deny.toml`
-([ADR 0004](docs/adr/0004-dependency-gate-with-cargo-deny.md)).
-`scripts/ci.sh tests` measures coverage with cargo-llvm-cov and fails unless every line runs in
-a test; the report goes to `coverage/lcov.info`
-([ADR 0002](docs/adr/0002-line-coverage-gate.md)). It also runs the self-test of the benchmark
-image with stand-ins for its tools, see below. Both tools are installed at a fixed version
-on first use. `scripts/ci.sh acceptance` runs the release build on the invented fixtures and
-compares its output with the golden files in `bench/tests/golden/`
-([ADR 0005](docs/adr/0005-property-tests-golden-files-and-acceptance.md)).
-The external tools to measure against (zstd, xz, OpenZL, clp-s and GNU time for peak memory)
-live in a Docker image at fixed versions: `scripts/bench-image.sh` builds it from
-`bench/Dockerfile` without root, and `scripts/bench-image.sh --selftest` also packs and unpacks
-invented JSONL files with every tool and says which came back byte-identical. The build takes
-minutes, so it is not part of `scripts/ci.sh`; run it after changing the image. Versions and
-sources: [docs/tools.md](docs/tools.md)
-([ADR 0010](docs/adr/0010-benchmark-image-with-pinned-tools.md)).
-The benchmark tool: `cargo run -p bench -- --help`. `cargo run -p bench -- inventory <dir>`
-counts files, lines, bytes and line lengths per source (one subdirectory each) as a Markdown
-table, or as JSON with `--json`; it prints numbers and source names only
-([ADR 0003](docs/adr/0003-bench-output-tables-and-json.md)).
-`cargo run -p bench -- analyze <dir>` sorts every byte of the logs into one class (keys and
-syntax, long strings seen before in the same or another file, base64, tool outputs,
-timestamps, UUIDs, other values, lines not JSON) and prints the shares per source; the tool
-output fields per log format are in `bench/formats.json`
-([docs/analysis.md](docs/analysis.md),
-[ADR 0012](docs/adr/0012-bench-analyze-byte-classes.md)).
-Measuring needs Docker only: `scripts/bench-image.sh --fetch public-agents` runs
-`bench fetch` in the image, which downloads the public test set with `curl` into
-`testdata/public-agents/` and checks every file against the SHA-256 in the committed lock file
-`bench/testsets/public-agents.lock`; changed files are reported, never replaced
-([docs/testset.md](docs/testset.md),
-[ADR 0011](docs/adr/0011-bench-fetch-with-curl-and-a-lock-file.md)).
-`scripts/bench-image.sh --run public-agents` then runs `bench run` in the image without
-network: it writes the analysis of the test set, and every tool of
-`bench/tools.json` (`zstd -19 --long=31`, `xz -9e`, zstd with dictionaries trained on 80 % of
-the files, OpenZL, clp-s) packs the test set as one tar and file by file, and
-`results/<date>-<testset>/` gets `values.json` and `values.md` with size, times, peak memory,
-search time and bit-exactness: byte-identical, only JSON-equal, or neither
-([docs/measuring.md](docs/measuring.md),
-[ADR 0013](docs/adr/0013-bench-run-measures-in-the-image.md),
-[ADR 0014](docs/adr/0014-json-equality-and-search-in-bench-run.md),
-[ADR 0016](docs/adr/0016-one-command-per-step-in-the-image.md)). `public-agents-subset` is a
-fixed subset of about 100 MB for a shorter run.
-At its end it writes `report.md` as `bench report results/<date>-<testset>` does: machine,
-tool versions, and per mode the size, the ratio against `zstd -19 --long=31` on the same
-files, times, peak memory and bit-exactness of every tool
-([ADR 0015](docs/adr/0015-bench-report-from-values-json.md)).
-Base64 screenshots (`"data":"…"` strings of 1000 or more base64 characters) are counted apart:
-`bench analyze` shows their share per source, and when a set holds any, `bench run` measures
-every tool again on the files with every image emptied, so the report shows each ratio with and
-without them and the share of the images in the output of zstd
-([ADR 0021](docs/adr/0021-base64-images-counted-and-measured-apart.md)).
-`cargo run -p bench -- proto <dir>` runs the field-stream prototype: it splits every JSON line
-into a skeleton and one stream of values per field path, builds every file again from the
-streams and checks its BLAKE3; lines that are not JSON are stored unchanged and counted as
-fallback lines ([ADR 0019](docs/adr/0019-field-streams-on-bytes.md)). A string value with at
-least 64 bytes between its quotes is stored once per source, shared by all its lines and files,
-and its value stream holds a reference; `dedup saved bytes` is what the value streams and the
-store hold less than the value streams alone would, negative when long strings do not repeat
-([ADR 0017](docs/adr/0017-long-strings-stored-once-per-source.md)). A UUID becomes its 16 bytes
-and an RFC 3339 timestamp the difference to the timestamp before it in its path, in a code
-stream per path, but only when the code gives the value back as written; `code saved bytes` is
-what value and code streams hold less than the value streams would without codes
-([ADR 0018](docs/adr/0018-uuids-and-timestamps-as-codes-checked-on-the-way-back.md)).
-Stored strings that are base64 count before and after decoding. `bench proto pack`, `unpack`
-and `train` make it a packer that `bench run` measures next to the other tools: every stream
-compressed with zstd -19 on its own, with or without a trained dictionary, and `values.json`
-gets the counts of the prototype on the test set
-([docs/measuring.md](docs/measuring.md#prototype),
-[ADR 0020](docs/adr/0020-prototype-streams-each-compressed-with-zstd.md)).
-Checks of the repository itself are subcommands of the crate `xtask`, run by
-`scripts/ci.sh docs`: `cargo run -p xtask -- help` lists them; `check-adr-numbers` fails when
-two ADRs share a number ([ADR 0007](docs/adr/0007-xtask.md)); `check-editorconfig` fails when
-a file that git tracks breaks `.editorconfig` (UTF-8, LF, final newline, trailing whitespace,
-tabs in the indentation). Files marked `binary` in `.gitattributes` are skipped, and a file with
-a NUL byte must be marked so. `check-links` fails when a relative link or image in a Markdown
-file that git tracks leads to a path that does not exist; anchors are ignored, and links with a
-scheme (`https:`, `mailto:`) or to an anchor only are neither checked nor fetched.
-In CI, `scripts/ci.sh changes <base>` (`xtask changes`) prints `code=false` when only
-`README.md`, `LICENSE-*` or Markdown below `docs/` changed since the base, and the workflow then
-skips the jobs `static`, `cargo-test` and `acceptance`; without a base, or when in doubt, it
-prints `code=true` ([ADR 0008](docs/adr/0008-path-filter-for-documentation-only-changes.md)).
-For releases, `cargo run -p xtask -- release-version` proposes the next version from the
-Conventional Commits since the last tag `vX.Y.Z` (breaking: major, before 1.0.0 minor; `feat`:
-minor; anything else: patch), and `cargo run -p xtask -- release-notes <version>` prints the
-release notes of that version as Markdown, grouped by kind. Squash merges count with the
-commits listed in their body. Both only print; tags and releases are set by hand
-([ADR 0009](docs/adr/0009-release-helpers-from-conventional-commits.md)).
+Needs Rust stable (see `rust-toolchain.toml`), a C linker, and Docker for measuring.
+
+```sh
+scripts/ci.sh                                       # every check that CI runs
+cargo run -p bench -- --help                        # the benchmark tool
+scripts/bench-image.sh --fetch public-agents        # download the public test set
+scripts/bench-image.sh --run public-agents-subset   # measure 100 MB with every tool
+```
+
+Checks, lint rules, coverage, the benchmark image and every `bench` command:
+[docs/development.md](docs/development.md). How values are measured:
+[docs/measuring.md](docs/measuring.md). Decisions: [docs/adr/](docs/adr/).
+
+## Benchmark
+
+<!-- bench:start -->
+Measured on 2026-12-04 on the public test set ([docs/testset.md](docs/testset.md)): agent
+trajectories of Claude Code-style, OpenHands and DeepSWE runs, MIT-licensed, in three JSONL
+formats. Intel Core i3-12100, one thread per tool. **Ratio** is original size over packed
+size; **vs zstd** is the ratio over the ratio of `zstd -19 --long=31` on the same files, so
+above 1.00 means smaller than zstd.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/img/bench-size-tar-dark.svg">
+  <img alt="Packed size against zstd, 100 MB as one tar, higher is better: agentar prototype 1 1.09, xz -9e 1.06, zstd -19 --long=31 1.00, OpenZL 0.68; minimum 1.3, goal 2" src="docs/img/bench-size-tar-light.svg" width="720">
+</picture>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/img/bench-size-files-dark.svg">
+  <img alt="Packed size against zstd, 100 MB file by file, higher is better: xz -9e 1.04, zstd 1.00, agentar prototype 1 0.93, clp-s 0.77 (same JSON, not same bytes), OpenZL 0.75; minimum 1.3, goal 2" src="docs/img/bench-size-files-light.svg" width="720">
+</picture>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/img/bench-pack-time-dark.svg">
+  <img alt="Time to pack 100 MB as one tar, lower is better: OpenZL 1.3 s, agentar prototype 1 18.1 s, zstd 37.8 s, xz 60.7 s" src="docs/img/bench-pack-time-light.svg" width="49%">
+</picture>
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/img/bench-pack-memory-dark.svg">
+  <img alt="Peak memory while packing 100 MB as one tar, lower is better: OpenZL 212 MiB, zstd 248 MiB, agentar prototype 1 455 MiB, xz 674 MiB" src="docs/img/bench-pack-memory-light.svg" width="49%">
+</picture>
+
+In short: prototype 1 packs 9 % smaller than zstd as one tar and twice as fast, but needs
+almost twice the memory, and file by file it is 8 % larger. OpenZL is by far the fastest
+and clp-s the only one that searches, but both pack larger than plain zstd on these logs.
+
+<details>
+<summary>All numbers as tables</summary>
+
+**Subset: 499 files, 100 MB, packed as one tar**
+
+| Tool | Packed | Ratio | vs zstd | Pack | Unpack | Peak memory | Same bytes |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | :---: |
+| **agentar prototype 1** | **4.51 MB** | **22.2×** | **1.09** | 18.1 s | 0.48 s | 455 MiB | ✅ |
+| `xz -9e` | 4.64 MB | 21.5× | 1.06 | 60.7 s | 0.29 s | 674 MiB | ✅ |
+| `zstd -19 --long=31` | 4.94 MB | 20.3× | 1.00 | 37.8 s | 0.19 s | 248 MiB | ✅ |
+| OpenZL `serial -l 9` | 7.30 MB | 13.7× | 0.68 | 1.3 s | 0.27 s | 212 MiB | ✅ |
+
+**Subset, file by file** (clp-s packs only this way)
+
+| Tool | Packed | Ratio | vs zstd | Pack | Unpack | Peak memory | Same bytes |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | :---: |
+| `xz -9e` | 6.16 MB | 16.2× | 1.04 | 61.6 s | 1.6 s | 656 MiB | ✅ |
+| `zstd -19 --long=31` | 6.40 MB | 15.6× | 1.00 | 42.2 s | 2.5 s | 230 MiB | ✅ |
+| **agentar prototype 1** | **6.91 MB** | **14.5×** | **0.93** | 19.5 s | 1.8 s | 304 MiB | ✅ |
+| clp-s, level 19 | 8.30 MB | 12.0× | 0.77 | 186.6 s | 6.0 s | 640 MiB | ❌ same JSON only |
+| OpenZL `serial -l 9` | 8.54 MB | 11.7× | 0.75 | 4.0 s | 2.6 s | 176 MiB | ✅ |
+
+**Trained dictionaries (measure split)**
+
+Dictionaries are trained on 80 % of the subset and measured on the other 20 % (100 files,
+86 MB); the dictionary counts in the size.
+
+| Tool, measure split, one tar | Ratio | vs zstd |
+| --- | ---: | ---: |
+| agentar prototype 1 | 25.5× | 1.13 |
+| agentar prototype 1, 110 KiB dictionary | 23.3× | 1.03 |
+| `zstd -19 --long=31` | 22.6× | 1.00 |
+| `zstd -19 --long=31`, 110 KiB dictionary | 21.1× | 0.93 |
+| `zstd -19 --long=31`, 1 MiB dictionary | 20.6× | 0.91 |
+| OpenZL `lz`, trained (309 s of training) | 15.4× | 0.68 |
+
+Whole test set, 988 files, 610 MB (xz, OpenZL and clp-s would take more than an hour here):
+
+| Tool | One tar | vs zstd | File by file | vs zstd |
+| --- | ---: | ---: | ---: | ---: |
+| agentar prototype 1 | 19.9× | 1.03 | 15.4× | 0.98 |
+| `zstd -19 --long=31` | 19.3× | 1.00 | 15.8× | 1.00 |
+
+</details>
+
+Search on the packed subset (pattern `error`): `zstd -19 --long=31` piped into `grep` takes
+0.19 s as one tar; clp-s searches its archives without unpacking in 5.5 s. Full reports with
+versions, training times and every column:
+[subset](results/2026-12-04-public-agents-subset/report.md),
+[whole set](results/2026-12-04-public-agents/report.md).
+<!-- bench:end -->
 
 ## License
 
