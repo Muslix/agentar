@@ -113,8 +113,8 @@ for z in "$work"/blocks/b.*.zst; do zstd -q -d -c -D "$work/agents-110k.dict" "$
 - Not evaluated: the `json_extract` custom transform (`custom_transforms/json_extract/`),
   which splits JSON-like input into structure, integer, float and string streams and
   round-trips any input. It is built only with Buck and needs a program that registers it
-  on both sides. Measuring it would mean writing such a program for the image; LP-12 decides
-  whether that is worth it.
+  on both sides. Measuring it would mean writing such a program for the image; LP-12 left it
+  out, so `bench run` measures only what `zli` offers.
 
 Same inputs as for zstd (`train/`, `file.jsonl`), again in a fresh directory per run:
 
@@ -132,7 +132,8 @@ zli compress --compressor "$work/lz.zli" file.jsonl -o "$work/file.lz.zl"
 zli decompress "$work/file.lz.zl" -o "$work/file.lz.out"
 cmp file.jsonl "$work/file.lz.out"
 
-# zstd dictionary trained by OpenZL; the .zd bundle is needed to decompress.
+# zstd dictionary trained by OpenZL; the .zd bundle is needed to decompress. Not in bench run:
+# this training ignores --max-time-secs and is slow with one thread (docs/measuring.md).
 zli train --profile zstd train/ -o "$work/zstd.zli" -O "$work/zstd.zd"
 zli compress --compressor "$work/zstd.zli" -D "$work/zstd.zd" file.jsonl -o "$work/file.zstd.zl"
 zli decompress -D "$work/zstd.zd" "$work/file.zstd.zl" -o "$work/file.zstd.out"
@@ -177,7 +178,7 @@ outs=("$work"/out/*.jsonl)
 [ "${#outs[@]}" -eq 1 ] && cmp file.jsonl "${outs[0]}"
 # If not identical: compare as JSON, line by line, in bench (not with jq, which reformats).
 
-# Search on the compressed archive (pattern fixed in LP-12), and the zstd baseline.
+# Search on the compressed archive (bench run uses the pattern `error`), and the zstd baseline.
 clp-s s "$work/archives" '*: "*pattern*"'
 clp-s s --count "$work/archives" '*: "*pattern*"'
 zstd -q -19 --long=31 file.jsonl -o "$work/file.zst"
@@ -185,8 +186,9 @@ zstd -q -d -c --long=31 "$work/file.zst" | grep -F -c 'pattern'
 ```
 
 The two searches answer different questions: `grep -F` matches the raw line bytes, including
-keys and text that is still escaped, while the KQL query matches decoded values. LP-12
-compares only the time of the two; the counts may differ.
+keys and text that is still escaped, while the KQL query matches decoded values. `bench run`
+compares only the time of the two; the counts may differ. How `bench run` calls each tool, and
+how it tells byte-identical from JSON-equal files: [measuring](measuring.md).
 
 Appending means another `clp-s c` call into the same archive directory, which adds a second
 archive; `clp-s s` then searches both, and `clp-s x` writes one output file per archive.

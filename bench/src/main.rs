@@ -67,10 +67,13 @@ enum Command {
     /// Run from the repository root, in the benchmark image (scripts/bench-image.sh --run
     /// <TESTSET>), where the tools are. Measures every tool of the list on the files in
     /// testdata/<TESTSET>/, once as one tar archive (files in path order, fixed metadata) and
-    /// once file by file. Tools that train a dictionary train on 80 % of the files and are
-    /// measured on the other 20 %, split by path with a fixed seed; the dictionary counts in
-    /// the size. Every run records size, pack and unpack time, peak memory (GNU time) and
-    /// threads, and checks the SHA-256 of every file after unpacking.
+    /// once file by file, or in the one mode its entry names. Tools that train a dictionary
+    /// train on 80 % of the files and are measured on the other 20 %, split by path with a
+    /// fixed seed; the dictionary counts in the size. Every run records size, pack and unpack
+    /// time, peak memory (GNU time), threads and, for tools that search, the time of a search
+    /// on the packed output. It checks the SHA-256 of every file after unpacking, and whether a
+    /// file that differs still holds the same JSON records; each tool gets the verdict yes,
+    /// json-equal or no.
     ///
     /// Writes results/<DATE>-<TESTSET>/values.json and values.md and prints the Markdown table.
     /// Numbers, tool names and commands only, never file names or line content. Fails when a
