@@ -19,7 +19,11 @@
 #               report in coverage/lcov.info (ADR 0002)
 #   acceptance  builds bench in release mode, runs it on the invented fixtures and compares
 #               every output byte for byte with its golden file (ADR 0005)
-#   changes     path filter for the `changes` job: prints code=true|false
+#   changes     path filter for the `changes` job (xtask changes, ADR 0008): prints only the
+#               line code=false when nothing but documentation changed since <base> (README.md,
+#               LICENSE-*, Markdown below docs/), else code=true; always code=true without
+#               <base>. The workflow appends it to $GITHUB_OUTPUT; the build and the reason go
+#               to standard error
 #   gate        gate job: green if every result is success or skipped
 #
 # The jobs in .github/workflows/ci.yml call exactly these modes; agents cannot change the
@@ -657,8 +661,12 @@ mode="${1:-all}"
 case "$mode" in
   changes)
     [ "$#" -le 1 ] || usage
-    # No filter yet: every change runs the heavy checks.
-    echo "code=true"
+    # Standard output is the one line for $GITHUB_OUTPUT: the build writes to standard error.
+    # In doubt every check runs, also when xtask cannot be built or fails.
+    if ! { cargo build --locked --quiet -p xtask >&2 && xtask changes "$@"; }; then
+      echo "changes: xtask changes failed, every check runs" >&2
+      echo "code=true"
+    fi
     ;;
   gate)
     [ "$#" -gt 0 ] || { echo "gate: no results given" >&2; exit 1; }

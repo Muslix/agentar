@@ -5,13 +5,14 @@
 //! reads the command line, and the subcommand's `run` reads the files.
 
 mod adr_numbers;
+mod changes;
 mod editorconfig;
 mod links;
 mod repo;
 
 use std::env;
 use std::ffi::OsString;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 const HELP: &str = "\
@@ -20,6 +21,8 @@ Checks of the agentar repository itself, run by scripts/ci.sh.
 Usage: xtask <COMMAND>
 
 Commands:
+  changes [BASE]            Print code=false when only documentation changed since BASE,
+                            else code=true (always without BASE); the reason goes to stderr
   check-adr-numbers [DIR]   Fail when two ADRs in DIR share a number (default: docs/adr)
   check-editorconfig [DIR]  Fail when a file git tracks in DIR breaks .editorconfig
                             (default: the current directory)
@@ -34,6 +37,8 @@ const USAGE_ERROR: u8 = 2;
 #[derive(Debug, PartialEq, Eq)]
 enum Command {
     Help,
+    /// The base to compare with, `None` when none or an empty one is given.
+    Changes(Option<String>),
     CheckAdrNumbers(PathBuf),
     CheckEditorconfig(PathBuf),
     CheckLinks(PathBuf),
@@ -46,6 +51,7 @@ fn parse(args: &[OsString]) -> Result<Command, String> {
     };
     let command = match name.to_str() {
         Some("help" | "--help" | "-h") => rest.is_empty().then_some(Command::Help),
+        Some("changes") => changes(rest),
         Some("check-adr-numbers") => {
             dir(rest, adr_numbers::DEFAULT_DIR).map(Command::CheckAdrNumbers)
         }
@@ -64,6 +70,20 @@ fn dir(rest: &[OsString], default: &str) -> Option<PathBuf> {
     match rest {
         [] => Some(PathBuf::from(default)),
         [dir] => Some(PathBuf::from(dir)),
+        _ => None,
+    }
+}
+
+/// `changes` with its optional base: no base when none or an empty one is given (the workflow
+/// passes an empty one on a push), `None` when there are more arguments. A base that is not
+/// UTF-8 gets replacement characters; git then fails, and every check runs.
+fn changes(rest: &[OsString]) -> Option<Command> {
+    match rest {
+        [] => Some(Command::Changes(None)),
+        [base] => {
+            let base = base.to_string_lossy().into_owned();
+            Some(Command::Changes((!base.is_empty()).then_some(base)))
+        }
         _ => None,
     }
 }
@@ -92,6 +112,13 @@ fn main() -> ExitCode {
             print!("{HELP}");
             ExitCode::SUCCESS
         }
+        Ok(Command::Changes(base)) => {
+            let (code, reason) = changes::run(Path::new("."), base.as_deref());
+            // Standard output is the line for $GITHUB_OUTPUT and nothing else.
+            eprintln!("xtask changes: {reason}");
+            println!("code={code}");
+            ExitCode::SUCCESS
+        }
         Ok(Command::CheckAdrNumbers(dir)) => finish("check-adr-numbers", adr_numbers::run(&dir)),
         Ok(Command::CheckEditorconfig(dir)) => {
             finish("check-editorconfig", editorconfig::run(&dir))
@@ -117,6 +144,16 @@ mod tests {
         for spelling in ["help", "--help", "-h"] {
             assert_eq!(parsed(&[spelling]), Ok(Command::Help), "{spelling}");
         }
+    }
+
+    #[test]
+    fn changes_takes_an_optional_base() {
+        assert_eq!(parsed(&["changes"]), Ok(Command::Changes(None)));
+        assert_eq!(parsed(&["changes", ""]), Ok(Command::Changes(None)));
+        assert_eq!(
+            parsed(&["changes", "origin/main"]),
+            Ok(Command::Changes(Some("origin/main".to_owned())))
+        );
     }
 
     #[test]
@@ -159,6 +196,10 @@ mod tests {
     fn wrong_command_lines_say_what_is_wrong() {
         assert_eq!(parsed(&[]), Err("no command given".to_owned()));
         assert_eq!(
+            parsed(&["changes", "a", "b"]),
+            Err("too many arguments for 'changes'".to_owned())
+        );
+        assert_eq!(
             parsed(&["check-adr-numbers", "a", "b"]),
             Err("too many arguments for 'check-adr-numbers'".to_owned())
         );
@@ -194,6 +235,11 @@ mod tests {
         assert_eq!(
             parse(&args),
             Ok(Command::CheckAdrNumbers(PathBuf::from(dir)))
+        );
+        let base = OsString::from_vec(b"origin/\xff".to_vec());
+        assert_eq!(
+            parse(&[OsString::from("changes"), base]),
+            Ok(Command::Changes(Some("origin/\u{fffd}".to_owned())))
         );
         let unknown = OsString::from_vec(b"check-\xff".to_vec());
         assert_eq!(
