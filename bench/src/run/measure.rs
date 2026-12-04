@@ -422,9 +422,9 @@ fn same_records(original: &Path, unpacked: impl BufRead) -> io::Result<bool> {
     equal::json_equal(original, unpacked)
 }
 
-/// Packs `input` to `packed` and unpacks that to `unpacked` in the scratch directory, all
-/// three removed first with the file `$STREAMS`. Returns the packed size, per kind of stream
-/// when the pack wrote them to `$STREAMS`, and the usage of both commands.
+/// Packs `input` to `packed` and unpacks that to `unpacked` in the scratch directory; both and
+/// the file `$STREAMS` are removed first. Returns the packed size, per kind of stream when the
+/// pack wrote them to `$STREAMS`, and the usage of both commands.
 fn round_trip(tool: &Tool, bench: &Bench, input: &Path) -> Result<Trip, String> {
     let (packed, unpacked) = (bench.path("packed"), bench.path("unpacked"));
     let streams = bench.path("streams");

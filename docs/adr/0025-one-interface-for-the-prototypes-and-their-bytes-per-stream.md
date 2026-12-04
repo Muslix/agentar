@@ -27,7 +27,7 @@ its own, under GNU time, so a prototype cannot hand numbers to it as Rust values
 - **The kinds of stream are fixed:** skeleton, values, store (long strings), codes, fallback,
   tar (the tar frame) and index. Each frame counts with its framing and the start of the
   packed file counts for the index, so the kinds add up to the packed size.
-- **The counts go through a file:** `bench run` sets `$STREAMS` for every command;
+- **The counts go through a file:** `bench run` sets `$STREAMS` for pack, unpack and search;
   `bench proto pack --streams "$STREAMS"` writes the bytes per kind there as JSON. After a
   pack, `bench run` reads that file if it is there, checks that the kinds add up to the size
   of the output, and keeps them in the run as `streams`, summed over the files in per-file
