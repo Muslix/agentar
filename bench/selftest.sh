@@ -3,8 +3,9 @@
 #
 # Packs and unpacks two small invented JSONL files with every tool, using the commands of
 # docs/competitors.md, and prints Markdown: the version of each tool and whether each file came
-# back byte-identical. zstd and xz compress bytes, so a file that comes back different means a
-# broken image (red); for OpenZL and clp-s "differs" is a result, not an error. A tool that
+# back byte-identical. zstd, xz, brotli, bsc, 7-Zip (PPMd), zpaq and paq8px compress bytes, so
+# a file that comes back different means a broken image (red); for OpenZL and clp-s "differs" is
+# a result, not an error. A tool that
 # fails is red, and so is GNU time when it reports no peak memory. Works in a temporary
 # directory only and prints no line content (ADR 0010).
 set -euo pipefail
@@ -53,17 +54,27 @@ first_match() {
   printf '%s' "${BASH_REMATCH[0]}"
 }
 
-# versions: the versions the image holds. zstd and zli are built from source, so they say it
-# themselves; xz, GNU time and clp-s are packages, so their package version is the pinned one.
+# versions: the versions the image holds. zstd, zli, bsc and paq8px are built from source, so
+# they say it themselves (bsc and paq8px in the first line of their usage, which ends with an
+# error status); xz, brotli, 7-Zip, zpaq, GNU time and clp-s are packages, so their package
+# version is the pinned one.
 versions() {
-  local zstd_version zli_version xz_version clp_version time_version
+  local zstd_version zli_version bsc_version paq8px_version xz_version brotli_version
+  local sevenzip_version zpaq_version clp_version time_version
   zstd_version="$(first_match 'v[0-9]+(\.[0-9]+)+' zstd -V)"
   zli_version="$(first_match '[0-9]+(\.[0-9]+)+' zli --version)"
+  bsc_version="$(first_match '[0-9]+(\.[0-9]+)+' sh -c 'bsc 2>&1 | head -n 1')"
+  paq8px_version="$(first_match 'v[0-9]+' sh -c 'paq8px 2>&1 | head -n 1')"
   xz_version="$(dpkg-query -W -f '${Version}' xz-utils)"
+  brotli_version="$(dpkg-query -W -f '${Version}' brotli)"
+  sevenzip_version="$(dpkg-query -W -f '${Version}' 7zip)"
+  zpaq_version="$(dpkg-query -W -f '${Version}' zpaq)"
   clp_version="$(dpkg-query -W -f '${Version}' clp-core)"
   time_version="$(dpkg-query -W -f '${Version}' time)"
   printf '%s\n' '| Tool | Version |' '| --- | --- |'
   printf '| %s | %s |\n' zstd "$zstd_version" 'xz (xz-utils)' "$xz_version" \
+    brotli "$brotli_version" 'bsc (libbsc)' "$bsc_version" '7-Zip (7zip)' "$sevenzip_version" \
+    zpaq "$zpaq_version" paq8px "$paq8px_version" \
     'OpenZL (zli)' "$zli_version" 'clp-s (clp-core)' "$clp_version" 'GNU time' "$time_version"
 }
 
@@ -101,6 +112,33 @@ zstd_dict() {
 xz_9e() {
   xz -9e -c "$1" >"$2/packed" &&
     xz -d -c "$2/packed" >"$2/out"
+}
+
+brotli_11() {
+  brotli -c -q 11 --large_window=30 "$1" >"$2/packed" &&
+    brotli -d -c "$2/packed" >"$2/out"
+}
+
+bsc_e2() {
+  bsc e "$1" "$2/packed" -b1024 -e2 &&
+    bsc d "$2/packed" "$2/out"
+}
+
+ppmd() {
+  7z a -t7z -m0=PPMd -mx=9 -mmt=1 -bso0 -bsp0 "$2/packed.7z" "$1" &&
+    7z e -so -bsp0 "$2/packed.7z" >"$2/out"
+}
+
+# zpaq stores the path it was given; the one file below the target directory is the output.
+zpaq_m5() {
+  zpaq a "$2/packed.zpaq" "$1" -m5 -t1 &&
+    zpaq x "$2/packed.zpaq" -to "$2/x" -t1 &&
+    find "$2/x" -type f -exec mv {} "$2/out" \;
+}
+
+paq8px_8() {
+  paq8px -8 "$1" "$2/packed" &&
+    paq8px -d "$2/packed" "$2/out"
 }
 
 zli_serial() {
@@ -171,6 +209,11 @@ printf '%s\n' '| Command | File | Result |' '| --- | --- | --- |'
 roundtrip 'zstd -19 --long=31' bytes zstd_long
 roundtrip 'zstd -19 --long=31 -D <trained>' bytes zstd_dict
 roundtrip 'xz -9e' bytes xz_9e
+roundtrip 'brotli -q 11 --large_window=30' bytes brotli_11
+roundtrip 'bsc -b1024 -e2' bytes bsc_e2
+roundtrip '7z -m0=PPMd -mx=9' bytes ppmd
+roundtrip 'zpaq -m5' bytes zpaq_m5
+roundtrip 'paq8px -8' bytes paq8px_8
 roundtrip 'zli --profile serial -l 9' any zli_serial
 roundtrip 'zli --profile lz <trained>' any zli_lz
 roundtrip 'zli --profile zstd <trained> -D' any zli_zstd
