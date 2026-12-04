@@ -38,26 +38,26 @@ Baseline of `vs baseline`: `zstd -19 --long=31` (files: all), `zstd -19 --long=3
 
 ### tar
 
-| tool                               |   files | original bytes | total bytes | ratio | vs baseline | pack s | unpack s | pack peak MiB | unpack peak MiB |                                bit-exact |
-| :--------------------------------- | ------: | -------------: | ----------: | ----: | ----------: | -----: | -------: | ------------: | --------------: | ---------------------------------------: |
-| zstd -19 --long=31                 |     all |        1000000 |      100000 | 10.00 |        1.00 |  2.500 |    0.125 |         100.0 |             8.0 |                                      yes |
-| xz -9e                             |     all |        1000000 |       80000 | 12.50 |        1.25 | 30.000 |    1.500 |          93.8 |            10.0 |                                      yes |
-| zstd -19 --long=31 (measure split) | measure |         200000 |       25000 |  8.00 |        1.00 |  0.500 |    0.031 |          20.0 |             2.0 |                                      yes |
-| zstd -19 --long=31 -D 110 KiB      | measure |         200000 |       20000 | 10.00 |        1.25 |  0.750 |    0.047 |          30.0 |             3.0 |                                      yes |
-| zli --profile serial -l 9          |     all |        1000000 |       90000 | 11.11 |        1.11 |  4.000 |    0.500 |          80.0 |            16.0 |                                      yes |
-| zli --profile lz (trained)         | measure |         200000 |             |       |             |        |          |               |                 | failed: train: ended with exit status: 1 |
+| tool                               |   files | original bytes | total bytes | ratio | bits/byte | vs baseline | pack s | unpack s | pack peak MiB | unpack peak MiB |                                bit-exact |
+| :--------------------------------- | ------: | -------------: | ----------: | ----: | --------: | ----------: | -----: | -------: | ------------: | --------------: | ---------------------------------------: |
+| zstd -19 --long=31                 |     all |        1000000 |      100000 | 10.00 |     0.800 |        1.00 |  2.500 |    0.125 |         100.0 |             8.0 |                                      yes |
+| xz -9e                             |     all |        1000000 |       80000 | 12.50 |     0.640 |        1.25 | 30.000 |    1.500 |          93.8 |            10.0 |                                      yes |
+| zstd -19 --long=31 (measure split) | measure |         200000 |       25000 |  8.00 |     1.000 |        1.00 |  0.500 |    0.031 |          20.0 |             2.0 |                                      yes |
+| zstd -19 --long=31 -D 110 KiB      | measure |         200000 |       20000 | 10.00 |     0.800 |        1.25 |  0.750 |    0.047 |          30.0 |             3.0 |                                      yes |
+| zli --profile serial -l 9          |     all |        1000000 |       90000 | 11.11 |     0.720 |        1.11 |  4.000 |    0.500 |          80.0 |            16.0 |                                      yes |
+| zli --profile lz (trained)         | measure |         200000 |             |       |           |             |        |          |               |                 | failed: train: ended with exit status: 1 |
 
 ### per-file
 
-| tool                               |   files | original bytes | total bytes | ratio | vs baseline | pack s | unpack s | pack peak MiB | unpack peak MiB |                                bit-exact |
-| :--------------------------------- | ------: | -------------: | ----------: | ----: | ----------: | -----: | -------: | ------------: | --------------: | ---------------------------------------: |
-| zstd -19 --long=31                 |     all |        1000000 |      120000 |  8.33 |        1.00 |  2.750 |    0.250 |          50.0 |             4.0 |                                      yes |
-| xz -9e                             |     all |        1000000 |       95000 | 10.53 |        1.26 | 31.500 |    1.750 |          46.9 |             5.0 |                                      yes |
-| zstd -19 --long=31 (measure split) | measure |         200000 |       30000 |  6.67 |        1.00 |  0.625 |    0.062 |          10.0 |             1.0 |                                      yes |
-| zstd -19 --long=31 -D 110 KiB      | measure |         200000 |       21000 |  9.52 |        1.43 |  0.875 |    0.078 |          15.0 |             1.5 |                                      yes |
-| zli --profile serial -l 9          |     all |        1000000 |      110000 |  9.09 |        1.09 |  4.500 |    0.625 |          40.0 |             8.0 |                               json-equal |
-| zli --profile lz (trained)         | measure |         200000 |             |       |             |        |          |               |                 | failed: train: ended with exit status: 1 |
-| clp-s --compression-level 19       |     all |        1000000 |       60000 | 15.83 |        1.90 |  6.000 |    3.000 |         200.0 |           150.0 |                            no (1 failed) |
+| tool                               |   files | original bytes | total bytes | ratio | bits/byte | vs baseline | pack s | unpack s | pack peak MiB | unpack peak MiB |                                bit-exact |
+| :--------------------------------- | ------: | -------------: | ----------: | ----: | --------: | ----------: | -----: | -------: | ------------: | --------------: | ---------------------------------------: |
+| zstd -19 --long=31                 |     all |        1000000 |      120000 |  8.33 |     0.960 |        1.00 |  2.750 |    0.250 |          50.0 |             4.0 |                                      yes |
+| xz -9e                             |     all |        1000000 |       95000 | 10.53 |     0.760 |        1.26 | 31.500 |    1.750 |          46.9 |             5.0 |                                      yes |
+| zstd -19 --long=31 (measure split) | measure |         200000 |       30000 |  6.67 |     1.200 |        1.00 |  0.625 |    0.062 |          10.0 |             1.0 |                                      yes |
+| zstd -19 --long=31 -D 110 KiB      | measure |         200000 |       21000 |  9.52 |     0.840 |        1.43 |  0.875 |    0.078 |          15.0 |             1.5 |                                      yes |
+| zli --profile serial -l 9          |     all |        1000000 |      110000 |  9.09 |     0.880 |        1.09 |  4.500 |    0.625 |          40.0 |             8.0 |                               json-equal |
+| zli --profile lz (trained)         | measure |         200000 |             |       |           |             |        |          |               |                 | failed: train: ended with exit status: 1 |
+| clp-s --compression-level 19       |     all |        1000000 |       60000 | 15.83 |     0.505 |        1.90 |  6.000 |    3.000 |         200.0 |           150.0 |                            no (1 failed) |
 
 ## Base64 images
 
@@ -116,6 +116,7 @@ Every tool was measured again on the files with every image emptied to `"data":"
 
 - **total bytes**: the packed output plus the dictionary.
 - **ratio**: (original bytes - bytes of failed files) / total bytes.
+- **bits/byte**: total bytes * 8 / (original bytes - bytes of failed files), the bits spent on each byte of the files; lower is better.
 - **vs baseline**: the ratio over the ratio of the baseline in the same mode on the same files; 2.00 is half the size of the baseline.
 - **s**: wall-clock seconds. **peak MiB**: the largest resident set (GNU time).
 - **bit-exact**: per run, `yes` when every file came back byte-identical, `json-equal` when every other file came back with the same JSON records, else `no`. `(N failed)`: N files failed to pack or unpack and are left out of the sizes and times. `failed: ...`: the step that failed; the run has no numbers.

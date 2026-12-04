@@ -17,6 +17,10 @@ scripts/bench-image.sh --run <testset>   # builds it and runs bench run <testset
 The first build compiles OpenZL and xgboost and takes several minutes; later builds come from
 Docker's cache. The image is for amd64.
 
+The image also holds paq8px, a context-mixing compressor, which is not in the built-in list of
+`bench run`: it packs and unpacks a few kilobytes per second on one core, so it is only for a
+measurement on a small sample ([ADR 0023](adr/0023-stronger-text-compressors-in-the-bar.md)).
+
 ## Versions and sources
 
 Retrieved and checked 2026-12-04. Tools used only for measuring may have any open-source
@@ -28,6 +32,11 @@ license: they are run, never linked into agentar or copied into this repository.
 | Debian packages | as of `20261123T000000Z` | apt reads snapshot.debian.org at the date of the base image | <https://snapshot.debian.org/archive/debian/20261123T000000Z/> | per package |
 | zstd | v1.6.0 | release tarball `zstd-1.6.0.tar.gz`, SHA-256 `2ba599ae2a257976278e7e71e998433a387bfd18aa7b78678229fd5d84f5e9b8`; built with `make zstd-release` (includes `--train`) | <https://github.com/facebook/zstd/releases/tag/v1.6.0> | BSD-3-Clause OR GPL-2.0-only |
 | xz (xz-utils) | 5.8.1-1+deb13u2 (upstream 5.8.1) | Debian package version, from the snapshot | <https://snapshot.debian.org/package/xz-utils/5.8.1-1%2Bdeb13u2/> | 0BSD (xz, liblzma); GPL-2.0-or-later (helper scripts) |
+| brotli | 1.1.0-2+deb13u1 (upstream 1.1.0) | Debian package version, from the snapshot | <https://snapshot.debian.org/package/brotli/1.1.0-2%2Bdeb13u1/> | MIT |
+| bsc (libbsc) | 3.4.1 | commit `6542faafd0c235975e77e219c77f8227f770fe91` (tag v3.4.1); built with its CMake file without OpenMP, CUDA and `-march=native`, so it runs in one thread | <https://github.com/IlyaGrebnov/libbsc/releases/tag/v3.4.1> | Apache-2.0 |
+| 7-Zip (package 7zip) | 25.01+dfsg-1~deb13u2 (upstream 25.01) | Debian package version, from the snapshot; the command is `7z` | <https://snapshot.debian.org/package/7zip/25.01%2Bdfsg-1~deb13u2/> | LGPL-2.1-or-later; BSD-3-Clause (some codecs) |
+| zpaq | 7.15+repack-1 (upstream 7.15) | Debian package version, from the snapshot | <https://snapshot.debian.org/package/zpaq/7.15%2Brepack-1/> | public domain; MIT (libzpaq) |
+| paq8px | v217 | commit `c84f576fc2c522194cd320743708652a154daf6b` (tag v217); built with its CMake file for any amd64 CPU (`-DNATIVECPU=OFF`), against Debian's zlib1g-dev | <https://github.com/hxim/paq8px/releases/tag/v217> | GPL-2.0-or-later; measuring only, never linked or copied |
 | OpenZL (`zli`) | 0.3.0 | commit `32246b48faee46807f84183dac4db479089f5445` (tag v0.3.0); built with `make zli` | <https://github.com/facebook/openzl/releases/tag/v0.3.0> | BSD-3-Clause |
 | OpenZL submodule zstd | v1.5.7 | commit `f8745da6ff1ad1e7bab384bd1f9d742439278e99`, recorded by the OpenZL commit | <https://github.com/facebook/zstd/tree/f8745da6ff1ad1e7bab384bd1f9d742439278e99> | BSD-3-Clause OR GPL-2.0-only |
 | OpenZL submodule lz4 | v1.10.0 | commit `ebb370ca83af193212df4dcbadcc5d87bc0de2f0`, recorded by the OpenZL commit | <https://github.com/lz4/lz4/tree/ebb370ca83af193212df4dcbadcc5d87bc0de2f0> | BSD-2-Clause (library) |
@@ -45,7 +54,7 @@ of a pinned image on the same Debian release:
 | Rust image (build stage only) | Rust 1.100.1, Debian 13 (trixie) slim | digest `sha256:391b75c3f92c9be38199a8c5b93a4e05394f1b33e288aac99f327706f918a578` (retrieved as `rust:1-slim`); `RUSTUP_TOOLCHAIN` keeps rust-toolchain.toml from downloading another compiler; crates from `Cargo.lock` | <https://hub.docker.com/_/rust> | MIT OR Apache-2.0 (Rust) |
 
 Only the build stages have a compiler: `build-essential`, `cmake`, `git`, `curl` and
-`ca-certificates` from the same snapshot. The image itself has the tools above and their
+`ca-certificates` from the same snapshot, and `zlib1g-dev` in the stage of paq8px. The image itself has the tools above and their
 runtime libraries; curl and the CA certificates are in it at the versions above, for
 `bench fetch`.
 
@@ -59,8 +68,9 @@ image without network. It writes two invented files: `compact.jsonl` as JavaScri
 JSON, and `formatted.jsonl` as Python's `json.dumps` does (spaces, `\u` escapes, `\/`), with a
 CRLF line and no final newline. Each tool packs and unpacks both, the dictionaries and trained
 OpenZL compressors are trained on invented samples, and the output says whether each file came
-back byte-identical. A tool that fails is red, and so is zstd or xz changing a byte; for OpenZL
-and clp-s "differs" is a result, not an error. `scripts/ci.sh tests` runs the same script with
+back byte-identical. A tool that fails is red, and so is a byte compressor (zstd, xz, brotli,
+bsc, 7-Zip, zpaq, paq8px) changing a byte; for OpenZL and clp-s "differs" is a result, not an
+error. `scripts/ci.sh tests` runs the same script with
 stand-ins for the tools (no Docker), so its logic is checked on every change.
 
 Result on 2026-12-04:
@@ -69,6 +79,11 @@ Result on 2026-12-04:
 | --- | --- |
 | zstd | v1.6.0 |
 | xz (xz-utils) | 5.8.1-1+deb13u2 |
+| brotli | 1.1.0-2+deb13u1 |
+| bsc (libbsc) | 3.4.1 |
+| 7-Zip (7zip) | 25.01+dfsg-1~deb13u2 |
+| zpaq | 7.15+repack-1 |
+| paq8px | v217 |
 | OpenZL (zli) | 0.3.0 |
 | clp-s (clp-core) | 0.14.1-1 |
 | GNU time | 1.9-0.2 |
@@ -81,6 +96,16 @@ Result on 2026-12-04:
 | `zstd -19 --long=31 -D <trained>` | formatted.jsonl | identical |
 | `xz -9e` | compact.jsonl | identical |
 | `xz -9e` | formatted.jsonl | identical |
+| `brotli -q 11 --large_window=30` | compact.jsonl | identical |
+| `brotli -q 11 --large_window=30` | formatted.jsonl | identical |
+| `bsc -b1024 -e2` | compact.jsonl | identical |
+| `bsc -b1024 -e2` | formatted.jsonl | identical |
+| `7z -m0=PPMd -mx=9` | compact.jsonl | identical |
+| `7z -m0=PPMd -mx=9` | formatted.jsonl | identical |
+| `zpaq -m5` | compact.jsonl | identical |
+| `zpaq -m5` | formatted.jsonl | identical |
+| `paq8px -8` | compact.jsonl | identical |
+| `paq8px -8` | formatted.jsonl | identical |
 | `zli --profile serial -l 9` | compact.jsonl | identical |
 | `zli --profile serial -l 9` | formatted.jsonl | identical |
 | `zli --profile lz <trained>` | compact.jsonl | identical |
