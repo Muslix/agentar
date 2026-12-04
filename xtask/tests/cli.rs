@@ -122,6 +122,8 @@ fn help_lists_the_commands() {
             "{spelling}"
         );
         assert!(help.contains("\n  check-links [DIR]  "), "{spelling}");
+        assert!(help.contains("\n  release-notes VERSION  "), "{spelling}");
+        assert!(help.contains("\n  release-version  "), "{spelling}");
         assert_eq!(text(&out.stderr), "", "{spelling}");
     }
 }
@@ -147,6 +149,18 @@ fn a_wrong_command_line_prints_help_and_fails() {
         (
             &["check-links", "a", "b"][..],
             "xtask: too many arguments for 'check-links'\n",
+        ),
+        (
+            &["release-notes"][..],
+            "xtask: the version is missing for 'release-notes'\n",
+        ),
+        (
+            &["release-notes", "next"][..],
+            "xtask: 'next' is not a version, write X.Y.Z or vX.Y.Z\n",
+        ),
+        (
+            &["release-version", "minor"][..],
+            "xtask: too many arguments for 'release-version'\n",
         ),
     ] {
         let out = xtask(&cwd, args);
@@ -578,4 +592,284 @@ fn an_unknown_base_runs_every_check() {
     let stderr = changes(&dir, &["--output=written"], true);
     assert!(stderr.ends_with(": every check runs\n"), "{stderr}");
     assert!(!dir.join("written...HEAD").exists());
+}
+
+/// A git repository of its own for each test, with one commit for each of `messages`, oldest
+/// first.
+fn history(test: &str, messages: &[&str]) -> PathBuf {
+    let dir = scratch(test);
+    git(&dir, &["init", "--quiet"]);
+    for message in messages {
+        commit(&dir, message);
+    }
+    dir
+}
+
+/// Merges `branch` into the branch checked out in `dir` with a merge commit.
+fn merge(dir: &Path, branch: &str, message: &str) {
+    git(
+        dir,
+        &[
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.invalid",
+            "merge",
+            "--quiet",
+            "--no-ff",
+            "--message",
+            message,
+            branch,
+        ],
+    );
+}
+
+/// Runs a release helper with `args` in `dir`: it must succeed. Gives what it printed to
+/// standard output and to standard error.
+fn release(dir: &Path, args: &[&str]) -> (String, String) {
+    let out = xtask(dir, args);
+    let (stdout, stderr) = (text(&out.stdout), text(&out.stderr));
+    assert!(out.status.success(), "{stderr}");
+    (stdout, stderr)
+}
+
+/// Runs a release helper with `args` in `dir`: it must fail with `error` alone.
+fn release_fails(dir: &Path, args: &[&str], error: &str) {
+    let out = xtask(dir, args);
+    assert_eq!(text(&out.stderr), error);
+    assert_eq!(out.status.code(), Some(1));
+    assert_eq!(text(&out.stdout), "");
+}
+
+/// `release-version` in `dir` must print `version` and give `reason`.
+fn proposes(dir: &Path, version: &str, reason: &str) {
+    assert_eq!(
+        release(dir, &["release-version"]),
+        (
+            format!("{version}\n"),
+            format!("xtask release-version: {reason}\n")
+        )
+    );
+}
+
+#[test]
+fn without_a_release_tag_the_first_version_is_0_1_0() {
+    let dir = history("release-first", &["feat!: a", "fix: b"]);
+    // Neither a pre-release nor another tag is a release.
+    git(&dir, &["tag", "v1.0.0-rc.1"]);
+    git(&dir, &["tag", "latest"]);
+    proposes(
+        &dir,
+        "0.1.0",
+        "no release tag vX.Y.Z reachable from HEAD: the first version is 0.1.0",
+    );
+}
+
+#[test]
+fn the_next_version_follows_the_commits_since_the_last_release() {
+    let dir = history("release-next", &["feat!: before the release"]);
+    git(&dir, &["tag", "v0.9.0"]);
+    git(&dir, &["tag", "v1.2.3"]);
+    // A release on another branch is not reachable from HEAD.
+    git(&dir, &["checkout", "--quiet", "-b", "side"]);
+    commit(&dir, "feat: on the side");
+    git(&dir, &["tag", "v5.0.0"]);
+    git(&dir, &["checkout", "--quiet", "-"]);
+    commit(&dir, "docs: a");
+    proposes(
+        &dir,
+        "1.2.4",
+        "since v1.2.3: 1 commit(s), 1 change(s): 0 breaking, 0 feat, 0 fix, 1 other: patch",
+    );
+    commit(&dir, "fix(cli): b");
+    proposes(
+        &dir,
+        "1.2.4",
+        "since v1.2.3: 2 commit(s), 2 change(s): 0 breaking, 0 feat, 1 fix, 1 other: patch",
+    );
+    // A squash merge: the subject is the pull request, the body lists its commits.
+    commit(&dir, "LP-7: Squashed (#7)\n\n* feat: c\n\n* test: d\n");
+    proposes(
+        &dir,
+        "1.3.0",
+        "since v1.2.3: 3 commit(s), 4 change(s): 0 breaking, 1 feat, 1 fix, 2 other: minor",
+    );
+    commit(&dir, "refactor: e\n\nBREAKING CHANGE: f is gone");
+    proposes(
+        &dir,
+        "2.0.0",
+        "since v1.2.3: 4 commit(s), 5 change(s): 1 breaking, 1 feat, 1 fix, 2 other: major",
+    );
+}
+
+#[test]
+fn before_1_0_0_a_breaking_change_raises_the_minor_number() {
+    let dir = history("release-before-1", &["chore: start"]);
+    git(&dir, &["tag", "v0.4.1"]);
+    commit(&dir, "feat(format)!: version 2");
+    proposes(
+        &dir,
+        "0.5.0",
+        "since v0.4.1: 1 commit(s), 1 change(s): 1 breaking, 0 feat, 0 fix, 0 other: \
+         minor (breaking before 1.0.0)",
+    );
+}
+
+#[test]
+fn merge_commits_do_not_count_the_commits_they_bring_in_do() {
+    let dir = history("release-merge", &["chore: start"]);
+    git(&dir, &["tag", "v1.0.0"]);
+    git(&dir, &["checkout", "--quiet", "-b", "topic"]);
+    commit(&dir, "fix: on the branch");
+    git(&dir, &["checkout", "--quiet", "-"]);
+    commit(&dir, "docs: on the base");
+    merge(&dir, "topic", "feat: a merge commit that would be minor");
+    proposes(
+        &dir,
+        "1.0.1",
+        "since v1.0.0: 2 commit(s), 2 change(s): 0 breaking, 0 feat, 1 fix, 1 other: patch",
+    );
+}
+
+#[test]
+fn no_commit_since_the_last_release_is_an_error() {
+    let dir = history("release-nothing", &["feat: a"]);
+    git(&dir, &["tag", "v0.1.0"]);
+    release_fails(
+        &dir,
+        &["release-version"],
+        "xtask release-version: no changes since v0.1.0: nothing to release\n",
+    );
+    release_fails(
+        &dir,
+        &["release-notes", "0.2.0"],
+        "xtask release-notes: no changes since v0.1.0 up to HEAD: nothing to write\n",
+    );
+}
+
+#[test]
+fn the_release_notes_group_the_changes_since_the_release_before() {
+    let dir = history("release-notes", &["feat: before the first release"]);
+    git(&dir, &["tag", "v0.1.0"]);
+    commit(
+        &dir,
+        "fix(cli): exit status 2\n\nBREAKING CHANGE: scripts must check it",
+    );
+    commit(
+        &dir,
+        "LP-23: Release helpers (#17)\n\n* feat: release-version\n\n* docs: ADR 0009\n",
+    );
+    commit(&dir, "Update the README");
+    let notes = "## Breaking changes\n\n- **cli:** exit status 2\n\n\
+                 ## Features\n\n- release-version\n\n\
+                 ## Documentation\n\n- ADR 0009\n\n\
+                 ## Other changes\n\n- Update the README\n";
+    let counts = "3 commit(s), 4 change(s): 1 breaking, 1 feat, 0 fix, 2 other";
+    for spelling in ["0.2.0", "v0.2.0"] {
+        assert_eq!(
+            release(&dir, &["release-notes", spelling]),
+            (
+                notes.to_owned(),
+                format!("xtask release-notes: 0.2.0, since v0.1.0 up to HEAD: {counts}\n")
+            )
+        );
+    }
+    // Once the release is tagged, its notes end at the tag, also an annotated one.
+    git(
+        &dir,
+        &[
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.invalid",
+            "tag",
+            "--annotate",
+            "--message",
+            "Release 0.2.0",
+            "v0.2.0",
+        ],
+    );
+    commit(&dir, "feat: after the release");
+    assert_eq!(
+        release(&dir, &["release-notes", "0.2.0"]),
+        (
+            notes.to_owned(),
+            format!("xtask release-notes: 0.2.0, since v0.1.0 up to v0.2.0: {counts}\n")
+        )
+    );
+    assert_eq!(
+        release(&dir, &["release-notes", "0.1.0"]),
+        (
+            "## Features\n\n- before the first release\n".to_owned(),
+            "xtask release-notes: 0.1.0, since the first commit up to v0.1.0: 1 commit(s), \
+             1 change(s): 0 breaking, 1 feat, 0 fix, 0 other\n"
+                .to_owned()
+        )
+    );
+    assert_eq!(
+        release(&dir, &["release-notes", "0.3.0"]).0,
+        "## Features\n\n- after the release\n"
+    );
+}
+
+#[test]
+fn release_notes_need_a_version_above_the_last_release() {
+    let dir = history("release-notes-below", &["feat: a"]);
+    git(&dir, &["tag", "v0.2.0"]);
+    commit(&dir, "fix: b");
+    release_fails(
+        &dir,
+        &["release-notes", "0.1.5"],
+        "xtask release-notes: 0.1.5 is below the release v0.2.0: give the version of a \
+         release tag or a new one above the last release\n",
+    );
+}
+
+#[test]
+fn release_helpers_need_a_git_repository() {
+    let dir = scratch("release-no-git");
+    for (args, failed) in [
+        (
+            &["release-version"][..],
+            "git tag --list --merged HEAD failed",
+        ),
+        (&["release-notes", "0.1.0"][..], "git tag --list failed"),
+    ] {
+        let out = Command::new(env!("CARGO_BIN_EXE_xtask"))
+            .current_dir(&dir)
+            // Keeps git from finding a repository around the scratch directory.
+            .env("GIT_CEILING_DIRECTORIES", dir.parent().unwrap())
+            .args(args)
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(1), "{args:?}");
+        let stderr = text(&out.stderr);
+        assert!(
+            stderr.starts_with(&format!("xtask {}: {failed}: fatal: ", args[0])),
+            "{stderr}"
+        );
+        assert_eq!(text(&out.stdout), "");
+    }
+}
+
+#[test]
+fn a_version_is_proposed_for_this_repository() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let out = xtask(&root, &["release-version"]);
+    let (stdout, stderr) = (text(&out.stdout), text(&out.stderr));
+    // Right after a release is tagged at HEAD there is nothing to propose.
+    if out.status.code() == Some(1) {
+        assert!(stderr.ends_with(": nothing to release\n"), "{stderr}");
+        return;
+    }
+    assert!(out.status.success(), "{stderr}");
+    let version = stdout.strip_suffix('\n').unwrap();
+    let parts: Vec<&str> = version.split('.').collect();
+    assert_eq!(parts.len(), 3, "{stdout}");
+    assert!(
+        parts
+            .iter()
+            .all(|part| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit())),
+        "{stdout}"
+    );
 }
