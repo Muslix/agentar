@@ -15,7 +15,9 @@ the benchmark Docker image and are never linked or vendored.
 | `clap` 4.6 (feature `derive`) | `bench` | command line parsing, help texts and errors | MIT OR Apache-2.0 | <https://crates.io/crates/clap> |
 | `serde` 1.0 (feature `derive`) | `bench` | derives serialization for the JSON output ([ADR 0003](adr/0003-bench-output-tables-and-json.md)) | MIT OR Apache-2.0 | <https://crates.io/crates/serde> |
 | `serde_json` 1.0 | `bench` | writes the JSON output (`--json`), escapes names correctly | MIT OR Apache-2.0 | <https://crates.io/crates/serde_json> |
-| `proptest` 1.11 (no default features, feature `std`) | `bench` (tests only) | property tests for round trips ([ADR 0005](adr/0005-property-tests-golden-files-and-acceptance.md)) | MIT OR Apache-2.0 | <https://crates.io/crates/proptest> |
+| `proptest` 1.11 (no default features, feature `std`) | `bench`, `xtask` (tests only) | property tests for round trips ([ADR 0005](adr/0005-property-tests-golden-files-and-acceptance.md)) | MIT OR Apache-2.0 | <https://crates.io/crates/proptest> |
+
+`xtask` has no other dependencies on purpose ([ADR 0007](adr/0007-xtask.md)).
 
 `proptest` 1.11 is the newest version that builds with the workspace's `rust-version` (1.85).
 It brings `rand`, `rand_chacha`, `rand_core`, `rand_xorshift`, `regex-syntax`, `num-traits`,
