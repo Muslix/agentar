@@ -409,6 +409,10 @@ fn year_length(year: u64) -> u64 {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
+    use proptest::prelude::*;
+
     use super::*;
 
     fn measured() -> Measured {
@@ -535,6 +539,38 @@ mod tests {
             table.ends_with("| failed: pack: ended with exit status: 1 |            |        |\n"),
             "{table}"
         );
+    }
+
+    proptest! {
+        /// Round trip for `bench report`: names of any characters, any sizes and counts, and
+        /// times as `bench run` takes them (a `Duration` in seconds) read back as written.
+        #[test]
+        fn json_reads_back_any_values(
+            name in any::<String>(),
+            bytes in any::<u64>(),
+            nanos in prop::collection::vec(0_u64..1_000_000_000_000_000, 3),
+            count in prop::option::of(any::<u64>()),
+            failure in prop::option::of(any::<String>()),
+        ) {
+            let seconds = |index: usize| Duration::from_nanos(nanos[index]).as_secs_f64();
+            let mut values = values();
+            values.testset.clone_from(&name);
+            values.tools[0].version = Some(name.clone());
+            values.runs[1].outcome = Outcome::Failed { error: name.clone(), lost: false };
+            values.runs[0].tool = name;
+            values.runs[0].outcome = Outcome::Measured(Measured {
+                total_bytes: bytes,
+                train_seconds: Some(seconds(0)),
+                pack_seconds: seconds(1),
+                unpack_seconds: seconds(2),
+                search_count: count,
+                failure,
+                ..measured()
+            });
+            let text = json(&values).expect("serializable");
+            let read: Values = serde_json::from_str(&text).expect("reads back");
+            prop_assert_eq!(json(&read).expect("serializable"), text);
+        }
     }
 
     #[test]

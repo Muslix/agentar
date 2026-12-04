@@ -16,6 +16,16 @@
 //! `run-values.md` and `run-values.json` are not command output: they are what `bench run`
 //! writes for the invented values in the tests of `bench/src/run/render.rs`, which compare
 //! with them (the times of a real run differ every time).
+//!
+//! `report-values.json` is an invented `values.json` with every case the report shows, and
+//! `report.md` the report `bench report` writes for it; `tests/report.rs`, the tests of
+//! `bench/src/report/render.rs` and `scripts/ci.sh acceptance` compare with it. Write it again
+//! with:
+//!
+//! ```text
+//! dir="$(mktemp -d)" && cp bench/tests/golden/report-values.json "$dir/values.json"
+//! cargo run -q -p bench -- report "$dir" > bench/tests/golden/report.md
+//! ```
 // Cargo builds this file for tests only; the attribute tells clippy, so helpers may unwrap,
 // expect, panic and index like the tests themselves (clippy.toml).
 #![cfg(test)]
