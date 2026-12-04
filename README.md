@@ -44,6 +44,12 @@ In CI, `scripts/ci.sh changes <base>` (`xtask changes`) prints `code=false` when
 `README.md`, `LICENSE-*` or Markdown below `docs/` changed since the base, and the workflow then
 skips the jobs `static`, `cargo-test` and `acceptance`; without a base, or when in doubt, it
 prints `code=true` ([ADR 0008](docs/adr/0008-path-filter-for-documentation-only-changes.md)).
+For releases, `cargo run -p xtask -- release-version` proposes the next version from the
+Conventional Commits since the last tag `vX.Y.Z` (breaking: major, before 1.0.0 minor; `feat`:
+minor; anything else: patch), and `cargo run -p xtask -- release-notes <version>` prints the
+release notes of that version as Markdown, grouped by kind. Squash merges count with the
+commits listed in their body. Both only print; tags and releases are set by hand
+([ADR 0009](docs/adr/0009-release-helpers-from-conventional-commits.md)).
 
 ## License
 
