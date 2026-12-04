@@ -1,0 +1,81 @@
+# Tools in the benchmark image
+
+The benchmark image holds every external tool that agentar is measured against, each at a
+fixed version, so that anyone can rebuild the same tools with one command. It is defined in
+[`bench/Dockerfile`](../bench/Dockerfile); why it looks the way it does:
+[ADR 0010](adr/0010-benchmark-image-with-pinned-tools.md). Which commands the benchmark runs
+with these tools: [competitors](competitors.md).
+
+```sh
+scripts/bench-image.sh             # builds the image agentar-bench (Docker, no root)
+scripts/bench-image.sh --selftest  # builds it and round-trips invented JSONL with every tool
+```
+
+The first build compiles OpenZL and xgboost and takes several minutes; later builds come from
+Docker's cache. The image is for amd64.
+
+## Versions and sources
+
+Retrieved and checked 2026-12-04. Tools used only for measuring may have any open-source
+license: they are run, never linked into agentar or copied into this repository.
+
+| Tool | Version | Pinned by | Source | License |
+| --- | --- | --- | --- | --- |
+| Base image | Debian 13 (trixie) slim, `debian:trixie-20261123-slim` | digest `sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0` | <https://hub.docker.com/_/debian> | Debian main (DFSG-free) |
+| Debian packages | as of `20261123T000000Z` | apt reads snapshot.debian.org at the date of the base image | <https://snapshot.debian.org/archive/debian/20261123T000000Z/> | per package |
+| zstd | v1.6.0 | release tarball `zstd-1.6.0.tar.gz`, SHA-256 `2ba599ae2a257976278e7e71e998433a387bfd18aa7b78678229fd5d84f5e9b8`; built with `make zstd-release` (includes `--train`) | <https://github.com/facebook/zstd/releases/tag/v1.6.0> | BSD-3-Clause OR GPL-2.0-only |
+| xz (xz-utils) | 5.8.1-1+deb13u2 (upstream 5.8.1) | Debian package version, from the snapshot | <https://snapshot.debian.org/package/xz-utils/5.8.1-1%2Bdeb13u2/> | 0BSD (xz, liblzma); GPL-2.0-or-later (helper scripts) |
+| OpenZL (`zli`) | 0.3.0 | commit `32246b48faee46807f84183dac4db479089f5445` (tag v0.3.0); built with `make zli` | <https://github.com/facebook/openzl/releases/tag/v0.3.0> | BSD-3-Clause |
+| OpenZL submodule zstd | v1.5.7 | commit `f8745da6ff1ad1e7bab384bd1f9d742439278e99`, recorded by the OpenZL commit | <https://github.com/facebook/zstd/tree/f8745da6ff1ad1e7bab384bd1f9d742439278e99> | BSD-3-Clause OR GPL-2.0-only |
+| OpenZL submodule lz4 | v1.10.0 | commit `ebb370ca83af193212df4dcbadcc5d87bc0de2f0`, recorded by the OpenZL commit | <https://github.com/lz4/lz4/tree/ebb370ca83af193212df4dcbadcc5d87bc0de2f0> | BSD-2-Clause (library) |
+| OpenZL submodule xgboost | v3.1.0 | commit `ccb511768e13d1670c10be07dea89d0edca138f3`, recorded by the OpenZL commit; its submodules dmlc-core `8986b0598df709117570984571476c3614f55724` and gputreeshap `40eae8c4c45974705f8053e4d3d05b88e3cfaefd` | <https://github.com/dmlc/xgboost/tree/ccb511768e13d1670c10be07dea89d0edca138f3> | Apache-2.0 |
+| clp-s (package clp-core) | 0.14.1-1 | release package `clp-core_0.14.1-1_amd64.deb`, SHA-256 `b04653c8e4ccc6fcdbda37e1d8f626e2d0e9af2b8b54fa6dc00c629871a47a7f` | <https://github.com/y-scope/clp/releases/tag/v0.14.1> | Apache-2.0 (bundles its own shared libraries) |
+| GNU time | 1.9-0.2 | Debian package version, from the snapshot; `/usr/bin/time -f %M` reports the peak memory in KiB | <https://snapshot.debian.org/package/time/1.9-0.2/> | GPL-3.0-or-later |
+
+Only the build stages have a compiler: `build-essential`, `cmake`, `git`, `curl` and
+`ca-certificates` from the same snapshot. The image itself has the tools above and their
+runtime libraries.
+
+To change a version: change its `ARG` in `bench/Dockerfile` and its row here in the same pull
+request, run `scripts/bench-image.sh --selftest`, and replace the result below.
+
+## Self-test
+
+`scripts/bench-image.sh --selftest` runs [`bench/selftest.sh`](../bench/selftest.sh) in the
+image without network. It writes two invented files: `compact.jsonl` as JavaScript or Rust write
+JSON, and `formatted.jsonl` as Python's `json.dumps` does (spaces, `\u` escapes, `\/`), with a
+CRLF line and no final newline. Each tool packs and unpacks both, the dictionaries and trained
+OpenZL compressors are trained on invented samples, and the output says whether each file came
+back byte-identical. A tool that fails is red, and so is zstd or xz changing a byte; for OpenZL
+and clp-s "differs" is a result, not an error. `scripts/ci.sh tests` runs the same script with
+stand-ins for the tools (no Docker), so its logic is checked on every change.
+
+Result on 2026-12-04:
+
+| Tool | Version |
+| --- | --- |
+| zstd | v1.6.0 |
+| xz (xz-utils) | 5.8.1-1+deb13u2 |
+| OpenZL (zli) | 0.3.0 |
+| clp-s (clp-core) | 0.14.1-1 |
+| GNU time | 1.9-0.2 |
+
+| Command | File | Result |
+| --- | --- | --- |
+| `zstd -19 --long=31` | compact.jsonl | identical |
+| `zstd -19 --long=31` | formatted.jsonl | identical |
+| `zstd -19 --long=31 -D <trained>` | compact.jsonl | identical |
+| `zstd -19 --long=31 -D <trained>` | formatted.jsonl | identical |
+| `xz -9e` | compact.jsonl | identical |
+| `xz -9e` | formatted.jsonl | identical |
+| `zli --profile serial -l 9` | compact.jsonl | identical |
+| `zli --profile serial -l 9` | formatted.jsonl | identical |
+| `zli --profile lz <trained>` | compact.jsonl | identical |
+| `zli --profile lz <trained>` | formatted.jsonl | identical |
+| `zli --profile zstd <trained> -D` | compact.jsonl | identical |
+| `zli --profile zstd <trained> -D` | formatted.jsonl | identical |
+| `clp-s c --single-file-archive --compression-level 19 / x --ordered` | compact.jsonl | identical |
+| `clp-s c --single-file-archive --compression-level 19 / x --ordered` | formatted.jsonl | differs |
+
+GNU time reported a peak memory. clp-s returns the compact file byte for byte but not the
+Python-style one, as [competitors](competitors.md#round-trip-check) found by hand.
