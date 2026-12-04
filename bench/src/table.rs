@@ -1,5 +1,6 @@
 //! Markdown tables as `bench` prints them: padded so they also read well in a terminal, the
-//! first column aligned left, every other column (numbers) aligned right (ADR 0003).
+//! first column aligned left, every other column (numbers) aligned right (ADR 0003); and the
+//! numbers in their cells.
 
 /// A Markdown table with `header` and one line per row. Every row has as many cells as the
 /// header; a missing cell is printed empty, an extra one is dropped. A column is at least two
@@ -65,6 +66,38 @@ pub fn cell(name: &str) -> String {
     out
 }
 
+/// Seconds with three decimals.
+pub fn seconds(value: f64) -> String {
+    format!("{value:.3}")
+}
+
+/// `value / unit` with one decimal, rounded half up; `-` for unit 0.
+pub fn tenths(value: u64, unit: u64) -> String {
+    fixed(u128::from(value), u128::from(unit), 10)
+}
+
+/// `value / unit` with two decimals, rounded half up; `-` for unit 0.
+pub fn hundredths(value: u128, unit: u128) -> String {
+    fixed(value, unit, 100)
+}
+
+/// `value / unit` with `scale` (10 or 100) steps per unit, rounded half up; `-` for unit 0.
+fn fixed(value: u128, unit: u128, scale: u128) -> String {
+    let steps = value
+        .saturating_mul(scale)
+        .saturating_add(unit / 2)
+        .checked_div(unit);
+    let digits = if scale == 100 { 2 } else { 1 };
+    steps.map_or_else(
+        || "-".to_owned(),
+        |steps| {
+            let whole = steps.checked_div(scale).unwrap_or_default();
+            let part = steps.checked_rem(scale).unwrap_or_default();
+            format!("{whole}.{part:0digits$}")
+        },
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -103,5 +136,16 @@ mod tests {
     fn names_are_escaped() {
         assert_eq!(cell("a|b\n\tc"), "a\\|b\\n\\tc");
         assert_eq!(cell("plain"), "plain");
+    }
+
+    #[test]
+    fn numbers_round_half_up() {
+        assert_eq!(hundredths(1000, 3), "333.33");
+        assert_eq!(hundredths(2, 3), "0.67");
+        assert_eq!(hundredths(1, 0), "-");
+        assert_eq!(tenths(1536, 1024), "1.5");
+        assert_eq!(tenths(0, 1024), "0.0");
+        assert_eq!(tenths(1, 0), "-");
+        assert_eq!(seconds(1.25), "1.250");
     }
 }

@@ -15,7 +15,14 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use measure::{Bench, Input};
-use render::{Outcome, SplitInfo, Values};
+use render::SplitInfo;
+/// The layout of `values.json` and the cells `values.md` shares with the report, for
+/// `bench report`.
+pub use render::{
+    BitExact, FORMAT, Measured, Outcome, Run, ToolInfo, Values, machine_table, packed_original,
+    ratio, strings,
+};
+pub use tools::{Files, Mode};
 
 use crate::{sources, testset};
 
