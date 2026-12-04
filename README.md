@@ -24,10 +24,18 @@ licenses, advisories and sources of every dependency with cargo-deny and `deny.t
 ([ADR 0004](docs/adr/0004-dependency-gate-with-cargo-deny.md)).
 `scripts/ci.sh tests` measures coverage with cargo-llvm-cov and fails unless every line runs in
 a test; the report goes to `coverage/lcov.info`
-([ADR 0002](docs/adr/0002-line-coverage-gate.md)). Both tools are installed at a fixed version
+([ADR 0002](docs/adr/0002-line-coverage-gate.md)). It also runs the self-test of the benchmark
+image with stand-ins for its tools, see below. Both tools are installed at a fixed version
 on first use. `scripts/ci.sh acceptance` runs the release build on the invented fixtures and
 compares its output with the golden files in `bench/tests/golden/`
 ([ADR 0005](docs/adr/0005-property-tests-golden-files-and-acceptance.md)).
+The external tools to measure against (zstd, xz, OpenZL, clp-s and GNU time for peak memory)
+live in a Docker image at fixed versions: `scripts/bench-image.sh` builds it from
+`bench/Dockerfile` without root, and `scripts/bench-image.sh --selftest` also packs and unpacks
+invented JSONL files with every tool and says which came back byte-identical. The build takes
+minutes, so it is not part of `scripts/ci.sh`; run it after changing the image. Versions and
+sources: [docs/tools.md](docs/tools.md)
+([ADR 0010](docs/adr/0010-benchmark-image-with-pinned-tools.md)).
 The benchmark tool: `cargo run -p bench -- --help`. `cargo run -p bench -- inventory <dir>`
 counts files, lines, bytes and line lengths per source (one subdirectory each) as a Markdown
 table, or as JSON with `--json`; it prints numbers and source names only

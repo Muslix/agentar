@@ -1,0 +1,30 @@
+## Versions
+
+| Tool | Version |
+| --- | --- |
+| zstd | v0.0.0 |
+| xz (xz-utils) | 0.0-fake |
+| OpenZL (zli) | 0.0.0 |
+| clp-s (clp-core) | 0.0-fake |
+| GNU time | 0.0-fake |
+
+GNU time reports the peak memory of a command: yes
+
+## Round trip of invented JSONL files
+
+| Command | File | Result |
+| --- | --- | --- |
+| `zstd -19 --long=31` | compact.jsonl | identical |
+| `zstd -19 --long=31` | formatted.jsonl | identical |
+| `zstd -19 --long=31 -D <trained>` | compact.jsonl | identical |
+| `zstd -19 --long=31 -D <trained>` | formatted.jsonl | identical |
+| `xz -9e` | compact.jsonl | identical |
+| `xz -9e` | formatted.jsonl | identical |
+| `zli --profile serial -l 9` | compact.jsonl | identical |
+| `zli --profile serial -l 9` | formatted.jsonl | identical |
+| `zli --profile lz <trained>` | compact.jsonl | identical |
+| `zli --profile lz <trained>` | formatted.jsonl | identical |
+| `zli --profile zstd <trained> -D` | compact.jsonl | identical |
+| `zli --profile zstd <trained> -D` | formatted.jsonl | identical |
+| `clp-s c --single-file-archive --compression-level 19 / x --ordered` | compact.jsonl | identical |
+| `clp-s c --single-file-archive --compression-level 19 / x --ordered` | formatted.jsonl | identical |

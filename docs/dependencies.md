@@ -8,7 +8,8 @@ Only permissive licenses compatible with "MIT OR Apache-2.0" are allowed: MIT, A
 BSD-2-Clause, BSD-3-Clause, ISC, Zlib and Unicode-3.0. This holds for transitive and
 dev-dependencies too, and `scripts/ci.sh static` enforces it with cargo-deny and `deny.toml`
 ([ADR 0004](adr/0004-dependency-gate-with-cargo-deny.md)). Tools used only for measuring run in
-the benchmark Docker image and are never linked or vendored.
+the benchmark Docker image and are never linked or vendored; their versions, sources and licenses
+are in [tools.md](tools.md).
 
 | Crate | Used by | Purpose | License | Source |
 | --- | --- | --- | --- | --- |
