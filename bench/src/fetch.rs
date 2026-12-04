@@ -9,6 +9,8 @@ use std::path::{Path, PathBuf};
 
 use store::State;
 
+use crate::testset;
+
 /// Arguments of `bench fetch`.
 #[derive(Debug, Clone, PartialEq, Eq, clap::Args)]
 pub struct Args {
@@ -26,7 +28,7 @@ struct Paths {
 
 impl Paths {
     fn of(name: &str) -> Result<Self, String> {
-        check_name(name)?;
+        testset::check_name(name)?;
         Ok(Self {
             list: PathBuf::from(format!("bench/testsets/{name}.csv")),
             lock: PathBuf::from(format!("bench/testsets/{name}.lock")),
@@ -34,18 +36,6 @@ impl Paths {
             partial: PathBuf::from(format!("testdata/{name}.partial")),
         })
     }
-}
-
-/// A test set name has only lowercase letters, digits and `-`, so it stays inside its
-/// directories.
-pub fn check_name(name: &str) -> Result<(), String> {
-    let safe = |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-';
-    if name.is_empty() || !name.bytes().all(safe) {
-        return Err(format!(
-            "test set name '{name}' must be lowercase letters, digits and '-'"
-        ));
-    }
-    Ok(())
 }
 
 /// Fetches and checks every file of the test set, printing one line per downloaded file and

@@ -23,7 +23,8 @@
 #   acceptance  builds bench in release mode, runs it on the invented fixtures and compares
 #               every output byte for byte with its golden file (ADR 0005); runs bench fetch
 #               on the fixtures as a test set that is in place already, without network
-#               (ADR 0011)
+#               (ADR 0011); runs bench run on the fixtures with stand-ins for the tools and
+#               checks values.json and values.md (ADR 0013)
 #   changes     path filter for the `changes` job (xtask changes, ADR 0008): prints only the
 #               line code=false when nothing but documentation changed since <base> (README.md,
 #               LICENSE-*, Markdown below docs/), else code=true; always code=true without
@@ -624,7 +625,7 @@ check_bench_image() {
     "docker run ${user} --volume ${PWD}/bench/selftest.sh:/selftest.sh:ro agentar-bench bash /selftest.sh"
   expect_fake_run "$tmp" 0 "" scripts/bench-image.sh --run public-agents
   expect_docker_calls "$tmp" "$build" \
-    "docker run ${user} --volume ${PWD}:/work agentar-bench bench run public-agents"
+    "docker run ${user} --volume ${PWD}:/work --volume ${PWD}/testdata:/work/testdata:ro agentar-bench bench run public-agents"
   local wrong
   for wrong in "--selftest --other" "--run" "--run a b" "--other"; do
     # Word splitting on purpose: each case is a list of arguments.
@@ -723,6 +724,7 @@ check_acceptance() {
   expect_output "${GOLDEN}/analyze-json.stdout" analyze bench/fixtures/ --json
 
   check_fetch_acceptance
+  check_run_acceptance
 
   step "acceptance: a wrong output is red"
   # Checks the check: a golden file with one byte more than bench prints must fail.
@@ -732,6 +734,73 @@ check_acceptance() {
     exit 1
   fi
   echo "acceptance: a wrong output is caught"
+}
+
+# bench run with the release binary $bin on the invented fixtures as the test set `fixtures`,
+# with the stand-ins in $IMAGE_PROBES for zstd, xz and GNU time first on PATH; they pack by
+# copying (ADR 0013). It must succeed without a word on standard error, print exactly the
+# values.md it wrote, write a values.json with format 1 and ten runs that each got every file
+# back, and name no fixture file in either. Then the check of values.json is checked: a run in
+# which xz changes a byte must be red. Scratch files go to $out.
+check_run_acceptance() {
+  step "acceptance: bench run on the invented fixtures, with stand-ins for the tools"
+  local root="$out/run" tool results
+  mkdir -p "$root/testdata" "$root/bin"
+  cp -R bench/fixtures "$root/testdata/fixtures"
+  for tool in zstd xz time; do
+    ln -s "${PWD}/${IMAGE_PROBES}/fake-tool" "$root/bin/${tool}"
+  done
+  run_fixtures "$root"
+  results=("$root"/results/*-fixtures)
+  if [ "${#results[@]}" -ne 1 ] || ! diff -u "${results[0]}/values.md" "$out/stdout" >&2; then
+    echo "acceptance: bench run fixtures did not print the values.md it wrote" >&2
+    exit 1
+  fi
+  check_run_values "${results[0]}/values.json"
+  if grep -E 'agent-a|agent-b|session-|trace-|archive' \
+    "${results[0]}/values.json" "${results[0]}/values.md" >&2; then
+    echo "acceptance: a fixture name is in the results of bench run, see above" >&2
+    exit 1
+  fi
+  echo "acceptance: bench run fixtures wrote values.json and values.md, every file came back"
+
+  step "acceptance: a tool that changes a byte is red"
+  run_fixtures "$root" FAKE_CHANGE=xz
+  if check_run_values "${results[0]}/values.json" 2>/dev/null; then
+    echo "acceptance: xz changing a byte went unnoticed in values.json" >&2
+    exit 1
+  fi
+  echo "acceptance: a changed byte is caught"
+}
+
+# run_fixtures <root> [<VAR=value>...]: runs `bench run fixtures` from <root> with the
+# stand-ins in <root>/bin first on PATH and the variables set; it must succeed and write
+# nothing to standard error. Output goes to $out/stdout and $out/stderr.
+run_fixtures() {
+  local root="$1" status=0
+  shift
+  (cd "$root" && env -u FAKE_CHANGE -u FAKE_FAIL PATH="${root}/bin:${PATH}" "$@" "$bin" run fixtures) \
+    >"$out/stdout" 2>"$out/stderr" || status=$?
+  if [ "$status" -ne 0 ] || [ -s "$out/stderr" ]; then
+    echo "acceptance: bench run fixtures $* exited with status ${status}, standard error:" >&2
+    cat "$out/stderr" >&2
+    exit 1
+  fi
+}
+
+# check_run_values <values.json>: format 1 and ten runs, each with files_identical equal to
+# file_count. Reads the pretty-printed layout bench writes, one field per line.
+check_run_values() {
+  awk '
+    /^  "format": 1,$/ { format = 1 }
+    /^      "file_count": / { count = $2 + 0; runs++ }
+    /^      "files_identical": / { if ($2 + 0 == count) back++ }
+    END {
+      if (format && runs == 10 && back == 10) exit 0
+      printf "acceptance: %s: format 1: %s, runs: %d, runs with every file back: %d; expected yes, 10, 10\n", \
+        FILENAME, (format ? "yes" : "no"), runs, back > "/dev/stderr"
+      exit 1
+    }' "$1"
 }
 
 # bench fetch with the release binary $bin on a test set made of the invented fixtures, every

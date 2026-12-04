@@ -238,6 +238,7 @@ fn fixtures_with_the_built_in_tools() {
         "measure_bytes": 3347,
     });
     assert_eq!(values["split"], split);
+    assert_eq!(values["inputs_changed"], 0);
     let versions: Vec<&Value> = values["tools"]
         .as_array()
         .unwrap()
@@ -380,6 +381,31 @@ fn training_samples_and_every_failing_step() {
     }
     assert!(values["tools"][1]["version"].is_null());
     assert_eq!(values["tools"][0]["version"], "copy 1.0");
+}
+
+#[test]
+fn a_tool_that_changes_its_input_spoils_the_run() {
+    let root = Root::new("input");
+    root.fixtures("fixtures");
+    let list = tools(&[copy_tool(
+        "appends",
+        "all",
+        false,
+        Some(("pack", "cp \"$IN\" \"$OUT\" && printf x >> \"$IN\"")),
+    )]);
+    let tools_file = root.write_tools(&list);
+    let bin = root.bin("bin", &["time"], &[]);
+    let path = format!("{}:{SYSTEM_PATH}", bin.display());
+    let out = root.run(&path, &[], &["fixtures", "--tools", &tools_file]);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    let stderr = text(&out.stderr);
+    assert!(
+        stderr.contains("bench run: 3 of 3 input files changed during the run, fetch the test set again, see results/"),
+        "{stderr}"
+    );
+    let values = root.values("fixtures");
+    assert_eq!(values["inputs_changed"], 3);
+    assert!(text(&out.stdout).contains("Input files changed during the run: 3."));
 }
 
 #[test]

@@ -18,6 +18,8 @@ pub struct Values {
     pub date: String,
     pub machine: Machine,
     pub split: SplitInfo,
+    /// Input files whose size or SHA-256 differed after the run; anything but 0 spoils it.
+    pub inputs_changed: usize,
     pub tools: Vec<ToolInfo>,
     pub runs: Vec<Run>,
 }
@@ -149,13 +151,14 @@ pub fn markdown(values: &Values) -> String {
         tools(&values.tools),
         format!(
             "\n## Split\n\nSeed `{}`, {} % measured: train files {} ({} bytes), measure files \
-             {} ({} bytes).\n\n## Runs\n\n",
+             {} ({} bytes). Input files changed during the run: {}.\n\n## Runs\n\n",
             split.seed,
             split.measure_percent,
             split.train_files,
             split.train_bytes,
             split.measure_files,
-            split.measure_bytes
+            split.measure_bytes,
+            values.inputs_changed
         ),
         runs(&values.runs),
     ]
@@ -356,6 +359,7 @@ mod tests {
                 memory_kib: Some(8_000_000),
             },
             split: SplitInfo::of(&[10, 20], &[30]),
+            inputs_changed: 0,
             tools: vec![ToolInfo {
                 name: "zstd -D".to_owned(),
                 version: Some("v1".to_owned()),
@@ -390,37 +394,20 @@ mod tests {
         }
     }
 
+    /// The exact outputs for the invented values above (ADR 0005). When an output changes on
+    /// purpose, write the golden file again from the actual value of the failing test and
+    /// review the diff.
+    const GOLDEN_TABLE: &str = include_str!("../../tests/golden/run-values.md");
+    const GOLDEN_JSON: &str = include_str!("../../tests/golden/run-values.json");
+
     #[test]
     fn the_table_holds_every_number() {
-        let expected = "\
-# bench run: demo\\|set, 2026-12-04
+        assert_eq!(markdown(&values()), GOLDEN_TABLE);
+    }
 
-## Machine
-
-| machine       |        value |
-| :------------ | -----------: |
-| CPU           | Invented CPU |
-| logical cores |            4 |
-| memory GiB    |          7.6 |
-
-## Tools
-
-| tool    | version | threads |   files |               train |         pack |    unpack |
-| :------ | ------: | ------: | ------: | ------------------: | -----------: | --------: |
-| zstd -D |      v1 |       1 | measure | `zstd --train \\| x` | `zstd \"$IN\"` | `zstd -d` |
-
-## Split
-
-Seed `agentar-split-1`, 20 % measured: train files 2 (30 bytes), measure files 1 (30 bytes).
-
-## Runs
-
-| tool    |     mode |   files | original bytes | dictionary bytes | total bytes | ratio | train s | pack s | unpack s | pack peak MiB | unpack peak MiB |                               identical |
-| :------ | -------: | ------: | -------------: | ---------------: | ----------: | ----: | ------: | -----: | -------: | ------------: | --------------: | --------------------------------------: |
-| zstd -D |      tar | measure |           3000 |              100 |        1000 |  3.00 |   0.500 |  1.250 |    0.062 |           1.5 |             1.0 |                                     2/2 |
-| zstd -D | per-file |     all |           3000 |                  |             |       |         |        |          |               |                 | failed: pack: ended with exit status: 1 |
-";
-        assert_eq!(markdown(&values()), expected);
+    #[test]
+    fn the_json_holds_every_number() {
+        assert_eq!(json(&values()).expect("serializable"), GOLDEN_JSON);
     }
 
     #[test]

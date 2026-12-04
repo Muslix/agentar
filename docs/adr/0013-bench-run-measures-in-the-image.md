@@ -37,7 +37,11 @@ The image had no `bench` in it, and its build had no context.
 - A change to `bench` needs `scripts/bench-image.sh` again before a measurement; Docker's cache
   rebuilds only the `bench-build` stage, and only when the workspace manifests or a crate change.
 - `scripts/ci.sh tests` checks `bench run` with the stand-ins of the image's tools (no Docker),
-  and the calls of `scripts/bench-image.sh --run`.
+  and the calls of `scripts/bench-image.sh --run`; `scripts/ci.sh acceptance` runs the release
+  build of `bench run` on the fixtures with the same stand-ins.
+- A tool gets the original file in per-file mode. The image mounts `testdata/` read-only, and
+  `bench run` checks every input again after the last tool, so a command that deletes or
+  rewrites its input fails the run instead of spoiling the test set unnoticed.
 - Times include starting GNU time and `sh`, about a millisecond per call; per-file numbers on
   many small files carry that overhead.
 - `values.json` has a format number; LP-24 (`bench report`) and later tools read it.

@@ -11,6 +11,7 @@ mod inventory;
 mod run;
 mod sources;
 mod table;
+mod testset;
 
 use std::process::ExitCode;
 

@@ -10,8 +10,9 @@
 #                    says which file came back byte-identical. Red when a tool fails or zstd or
 #                    xz change a byte
 #   --run <testset>  builds it, then runs `bench run <testset>` in it without network, with the
-#                    repository mounted as its working directory: reads testdata/<testset>/,
-#                    writes results/<date>-<testset>/ (docs/measuring.md)
+#                    repository mounted as its working directory and testdata/ read-only:
+#                    reads testdata/<testset>/, writes results/<date>-<testset>/
+#                    (docs/measuring.md)
 #
 # The first build compiles OpenZL and takes about ten minutes on four cores; later builds come
 # from Docker's cache in seconds. The build context is the files git tracks (bench is built
@@ -45,8 +46,11 @@ case "${1:-}" in
       "$IMAGE" bash /selftest.sh
     ;;
   --run)
+    # The test set is read-only inside, so a tool that deletes or rewrites its input cannot
+    # spoil it; the directory must exist, or Docker would create it as root.
+    mkdir -p testdata
     docker run --rm --network none --user "$(id -u):$(id -g)" \
-      --volume "${PWD}:/work" \
+      --volume "${PWD}:/work" --volume "${PWD}/testdata:/work/testdata:ro" \
       "$IMAGE" bench run "$2"
     ;;
 esac

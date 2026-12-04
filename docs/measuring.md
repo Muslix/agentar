@@ -12,10 +12,11 @@ scripts/bench-image.sh --run public-agents            # builds the image, runs b
 
 `scripts/bench-image.sh --run <testset>` builds the image with `bench` in it and runs
 `bench run <testset>` without network, as the calling user, with the repository as working
-directory. `bench run` reads `testdata/<testset>/`, works in `results/raw/<date>-<testset>/`
-(git-ignored, removed at the end) and writes `results/<date>-<testset>/values.json` and
-`values.md`; a second run on the same day replaces them. It prints the Markdown table, and it
-fails when a run failed (the results are written then too).
+directory and `testdata/` read-only. `bench run` reads `testdata/<testset>/`, works in
+`results/raw/<date>-<testset>/` (git-ignored, removed at the end) and writes
+`results/<date>-<testset>/values.json` and `values.md`; a second run on the same day replaces
+them. It prints the Markdown table, and it fails when a run failed or an input file is no
+longer what it was before the run (the results are written then too).
 
 The output holds numbers, tool names, versions and commands only, never a file name or line
 content, so it can run on private logs and be posted.
@@ -47,8 +48,13 @@ environment variables:
 | `unpack` | unpacks `$IN` into `$OUT` |
 
 Threads split the input into blocks, which costs size, and xz 5.6 and later use all cores
-unless told otherwise. The built-in entries say `-T1` through `$THREADS`, so every number is
-single-threaded and comparable.
+unless told otherwise. The built-in entries say `-T1` through `$THREADS`, training included,
+so every number is single-threaded and comparable. Training also gets `-19`, so zstd tunes the
+dictionary for the level it is used with.
+
+In per-file mode `$IN` is the original file. A command must leave it as it is: in the image
+`testdata/` is read-only, and outside it `bench run` checks the size and SHA-256 of every input
+again after the last tool and fails when one changed (`inputs_changed`).
 
 ## Modes
 
@@ -89,6 +95,10 @@ zstd needs many samples to train: on the invented fixtures (two training files) 
 
 ## `values.json`
 
+An example with every field, from invented values:
+[`bench/tests/golden/run-values.json`](../bench/tests/golden/run-values.json), and the table
+made from it: [`run-values.md`](../bench/tests/golden/run-values.md). The layout:
+
 ```json
 {
   "format": 1,
@@ -99,6 +109,7 @@ zstd needs many samples to train: on the invented fixtures (two training files) 
     "seed": "agentar-split-1", "measure_percent": 20,
     "train_files": 790, "train_bytes": 0, "measure_files": 198, "measure_bytes": 0
   },
+  "inputs_changed": 0,
   "tools": [
     { "name": "xz -9e", "version": "xz (XZ Utils) 5.8.1", "threads": 1, "files": "all",
       "train": null, "pack": "…", "unpack": "…" }
@@ -120,6 +131,7 @@ zstd needs many samples to train: on the invented fixtures (two training files) 
 | `testset`, `date` | the test set and the day of the run (UTC) |
 | `machine` | CPU model (`/proc/cpuinfo`), threads the process may use (as `nproc`), `MemTotal` of `/proc/meminfo` in KiB; `null` where unknown |
 | `split` | the seed, the measured share and the files and bytes on each side |
+| `inputs_changed` | input files whose size or SHA-256 differed after the run; anything but 0 spoils the run |
 | `tools` | every entry of the list as run, with the version it printed (`null` when that failed) |
 | `runs` | one per tool and mode, in the order of the list, tar before per-file |
 | `file_count`, `original_bytes` | the files the run measured and the sum of their sizes, the base of every ratio |
@@ -130,4 +142,9 @@ zstd needs many samples to train: on the invented fixtures (two training files) 
 | `error` | instead of the numbers, when a step failed: `version`, `train`, `tar`, `pack` or `unpack`, and why |
 
 `values.md` has the same numbers as Markdown tables: machine, tools with versions and
-commands, split, and one row per run with the ratio `original bytes / total bytes`.
+commands, split and changed inputs, and one row per run with the ratio
+`original bytes / total bytes`.
+
+`scripts/ci.sh tests` runs `bench run` on the fixtures with stand-ins for the tools, and
+`scripts/ci.sh acceptance` does the same with the release build and checks `values.json`
+and `values.md`.

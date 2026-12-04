@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 use measure::{Bench, Input};
 use render::{Outcome, SplitInfo, Values};
 
-use crate::sources;
+use crate::{sources, testset};
 
 /// Arguments of `bench run`.
 #[derive(Debug, Clone, PartialEq, Eq, clap::Args)]
@@ -38,7 +38,7 @@ pub fn run(args: &Args) -> Result<String, String> {
         }),
     }?;
     let name = &args.testset;
-    crate::fetch::check_name(name)?;
+    testset::check_name(name)?;
     let dir = Path::new("testdata").join(name);
     let inputs = at(&dir, inputs(&dir))?;
     let date = exec::today();
@@ -65,6 +65,7 @@ pub fn run(args: &Args) -> Result<String, String> {
         date,
         machine: exec::machine(),
         split: SplitInfo::of(&sizes(&bench.train), &sizes(&bench.measure)),
+        inputs_changed: 0,
         tools: Vec::new(),
         runs: Vec::new(),
     };
@@ -75,22 +76,56 @@ pub fn run(args: &Args) -> Result<String, String> {
         values.runs.extend(runs);
     }
     let _ = fs::remove_dir_all(&work);
+    values.inputs_changed = changed(&inputs);
     let table = render::markdown(&values);
     at(&results, write(&results, &values, &table))?;
+    verdict(&values, inputs.len(), &results, table)
+}
+
+/// The table to print, or the error when a run failed or an input changed; the table is printed
+/// then too.
+fn verdict(
+    values: &Values,
+    inputs: usize,
+    results: &Path,
+    table: String,
+) -> Result<String, String> {
     let failed = values
         .runs
         .iter()
         .filter(|run| matches!(run.outcome, Outcome::Failed { .. }))
         .count();
+    let mut problems = Vec::new();
     if failed > 0 {
-        print!("{table}");
-        return Err(format!(
-            "{failed} of {} runs failed, see {}",
-            values.runs.len(),
-            results.join("values.json").display()
+        problems.push(format!("{failed} of {} runs failed", values.runs.len()));
+    }
+    if values.inputs_changed > 0 {
+        problems.push(format!(
+            "{} of {inputs} input files changed during the run, fetch the test set again",
+            values.inputs_changed
         ));
     }
-    Ok(table)
+    if problems.is_empty() {
+        return Ok(table);
+    }
+    print!("{table}");
+    Err(format!(
+        "{}, see {}",
+        problems.join("; "),
+        results.join("values.json").display()
+    ))
+}
+
+/// How many inputs no longer have the size and SHA-256 they had before the run: a tool that
+/// deletes or rewrites its input would spoil the test set and every run after it.
+fn changed(inputs: &[Input]) -> usize {
+    inputs
+        .iter()
+        .filter(|input| {
+            let now = File::open(&input.source).and_then(measure::digest);
+            !now.is_ok_and(|(bytes, sha256)| bytes == input.bytes && sha256 == input.sha256)
+        })
+        .count()
 }
 
 /// Every regular file below `dir`, sorted by its path below `dir`, with size and SHA-256.
