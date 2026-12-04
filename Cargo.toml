@@ -17,8 +17,8 @@ sha2 = { version = "0.10.9", default-features = false }
 # 1.8.3 exactly: later versions need cpufeatures 0.3, while sha2 0.10 (used by `bench fetch`)
 # needs 0.2, and cargo deny allows one version per crate.
 blake3 = { version = "=1.8.3", default-features = false, features = ["std", "pure"] }
-# zstd 1.5.7 (C, built by zstd-sys with cc) for the per-stream compression of `bench proto`.
-zstd = { version = "0.13.3", default-features = false, features = ["zdict_builder"] }
+# zstd 1.6.0 (C, built by zstd-sys with cc) for the per-stream compression of `bench proto`.
+zstd = { version = "0.13.6", default-features = false, features = ["zdict_builder"] }
 proptest = { version = "1.11.0", default-features = false, features = ["std"] }
 
 # The lint gate, run by `scripts/ci.sh static` with `-D warnings`. Every crate inherits it with

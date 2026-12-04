@@ -161,8 +161,10 @@ order or the contents of the files. Training files are cut at line boundaries in
 at most 64 KiB (a longer line is one sample), written to `$SAMPLES`. The dictionary counts in
 the size of every run of its tool.
 
-zstd needs many samples to train: on the invented fixtures (two training files) it stops with
-`nb of samples too low`, and the dictionary runs fail. The public test set has enough.
+zstd needs many samples to train: on the invented fixtures (four training files)
+`zstd --train` stops with `nb of samples too low`, and the runs of the zstd dictionary entries
+fail. The entry `bench proto, zstd -19 per stream -D 110 KiB` makes a dictionary there, because
+each stream of each sample is a sample of its own. The public test set has enough for both.
 
 ## What is measured
 
@@ -182,12 +184,16 @@ zstd needs many samples to train: on the invented fixtures (two training files) 
 [ADR 0017](adr/0017-long-strings-stored-once-per-source.md),
 [ADR 0018](adr/0018-uuids-and-timestamps-as-codes-checked-on-the-way-back.md)) and compresses
 every stream with zstd -19 on its own, the dictionary if given
-([ADR 0020](adr/0020-prototype-streams-each-compressed-with-zstd.md)). In tar mode `$IN` is the
-tar archive: its files are split as one text, so a value stream and the store of long strings
-cover every file, and the tar headers and padding are a stream of their own. A long string
+([ADR 0020](adr/0020-prototype-streams-each-compressed-with-zstd.md)), with long-distance
+matching and a window of up to 2 GiB like `zstd -19 --long=31`. In tar mode `$IN` is the tar
+archive: its files are split as one text, so a value stream and the store of long strings
+cover every file, and the tar headers and padding are a stream of their own. Unlike
+`bench proto <dir>`, which keeps a store per source and a timestamp delta state per file, tar
+mode keeps one store and one delta state for all files of all sources. A long string
 that is base64 (alone or after `data:…;base64,`) is kept as the bytes it decodes to, when they
 encode back to the same text; nothing else happens to images. `bench proto unpack` gives the
-input back; packing unpacks again and keeps the input unchanged if it would not come back.
+input back; packing unpacks again and fails if the input would not come back, so `bench run`
+counts the file or the run as failed.
 `bench proto train SAMPLES DICT` trains one zstd dictionary on the streams of the samples; it
 writes an empty one when zstd finds the samples too few, so `dictionary_bytes` shows it. Pack,
 unpack and train run in one thread, like the other entries.
@@ -254,7 +260,9 @@ made from it: [`run-values.md`](../bench/tests/golden/run-values.md). The layout
 `long_strings`, `stored_strings`, `store_bytes` and `dedup_saved_bytes` (what the store saves,
 negative when long strings do not repeat), `timestamps`, `uuids` and `code_saved_bytes`, and
 the base64 among the stored strings: `base64_strings`, `base64_bytes` (the text, before
-unpacking) and `base64_binary_bytes` (after). Sizes, times and peak memory of the prototype are
+unpacking) and `base64_binary_bytes` (after). They are counted per source and per file as
+`bench proto <dir>` does, so they do not describe the packed run in tar mode, which shares one
+store and one delta state across all files. Sizes, times and peak memory of the prototype are
 in its runs like those of every tool.
 
 `values.md` has the same numbers as Markdown tables: machine, tools with versions, verdicts and

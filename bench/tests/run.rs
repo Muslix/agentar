@@ -336,6 +336,7 @@ fn fixtures_with_the_built_in_tools() {
     assert_eq!(values["split"], split);
     assert_eq!(values["inputs_changed"], 0);
     check_fixture_tools(&values);
+    check_fixture_proto(&values);
     let runs = runs(&values);
     assert_eq!(runs.len(), BUILT_IN_RUNS);
     for (tool, mode, run) in &runs {
@@ -347,6 +348,28 @@ fn fixtures_with_the_built_in_tools() {
         .map(|(_, mode, _)| mode)
         .collect();
     assert_eq!(clp, ["per-file"]);
+}
+
+/// The prototype numbers of a run on the fixtures: the `total` row of `bench proto --json`.
+fn check_fixture_proto(values: &Value) {
+    let out = Command::new(env!("CARGO_BIN_EXE_bench"))
+        .args(["proto", FIXTURES, "--json"])
+        .output()
+        .expect("the bench binary starts");
+    assert!(out.status.success(), "{out:?}");
+    let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let proto = &values["proto"];
+    assert_eq!(proto, &report["total"]);
+    let counts = [
+        ("files", 5),
+        ("files_bit_exact", 5),
+        ("fallback_lines", 4),
+        ("base64_bytes", 120),
+        ("base64_binary_bytes", 90),
+    ];
+    for (name, count) in counts {
+        assert_eq!(proto[name], count, "{name}");
+    }
 }
 
 /// The tools of a run on the fixtures with the stand-ins: their versions, every file back.
