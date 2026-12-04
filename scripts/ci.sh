@@ -3,7 +3,8 @@
 #
 # Usage: scripts/ci.sh [all|docs|static|tests|acceptance|changes [<base>]|gate <result>...]
 #   all         (default) docs, static, tests, acceptance in this order
-#   docs        light checks: no local-only agent files tracked, test set lists, every
+#   docs        light checks: no local-only agent files tracked, test set lists (the subset
+#               and the sample are exactly their seeded selection), every
 #               coverage exclusion has a reason, no ADR number used twice (xtask
 #               check-adr-numbers), every file git tracks keeps to .editorconfig and
 #               .gitattributes (xtask check-editorconfig), every relative link in a tracked
@@ -76,6 +77,16 @@ IMAGE_PROBES="scripts/bench-image-probes"
 SUBSET_SEED="agentar-subset-1"
 SUBSET_MAX_BYTES=100000000
 
+# The fixed sample of a subset (ADR 0023, LP-57): bench/testsets/<set>-subset-sample.csv holds
+# whole files of the measure split of <set>-subset.csv (as bench run splits it: the seed and the
+# share of bench/src/run/split.rs), taken in the order of the SHA-256 of the seed, a newline and
+# the path, each kept while the total stays at most the limit, listed in path order; in total at
+# least SAMPLE_MIN_BYTES. See sample_of.
+SAMPLE_SEED="agentar-sample-1"
+SAMPLE_MAX_BYTES=4000000
+SAMPLE_MIN_BYTES=2000000
+SPLIT_SOURCE="bench/src/run/split.rs"
+
 # Runs of the built-in list of bench run (bench/tools.json), checked by the acceptance: two per
 # tool, one for clp-s, which runs file by file only.
 RUNS=29
@@ -113,6 +124,16 @@ check_docs() {
           exit 1
         fi
         echo "docs: ${list} is the subset of ${full}"
+        ;;
+      *-subset-sample.csv)
+        full="${list%-sample.csv}.csv"
+        check_testset "$list" "$SAMPLE_MIN_BYTES"
+        if ! sample_of "$full" | diff -u - "$list" >&2; then
+          echo "docs: ${list} is not the sample of the measure split of ${full} (seed" \
+            "${SAMPLE_SEED}, at most ${SAMPLE_MAX_BYTES} bytes), see above (-expected +actual)" >&2
+          exit 1
+        fi
+        echo "docs: ${list} is the sample of the measure split of ${full}"
         ;;
       *) check_testset "$list" 300000000 ;;
     esac
@@ -947,12 +968,42 @@ expect_fetch() {
 # subset_of <list>: the subset of the test set list <list> with $SUBSET_SEED and
 # $SUBSET_MAX_BYTES, header first, as bench/testsets/<set>-subset.csv must hold it.
 subset_of() {
-  local row
   head -n 1 "$1"
-  tail -n +2 "$1" | while IFS= read -r row; do
-    printf '%s %s\n' "$(printf '%s\n%s' "$SUBSET_SEED" "${row%%,*}" | sha256sum | cut -c1-64)" "$row"
-  done | LC_ALL=C sort | cut -d' ' -f2- |
-    awk -F, -v max="$SUBSET_MAX_BYTES" 'total + $6 <= max { total += $6; print }' | LC_ALL=C sort
+  tail -n +2 "$1" | seeded_order "$SUBSET_SEED" | at_most "$SUBSET_MAX_BYTES" | LC_ALL=C sort
+}
+
+# sample_of <list>: the sample of the measure split of the test set list <list> with
+# $SAMPLE_SEED and $SAMPLE_MAX_BYTES, header first, as bench/testsets/<set>-subset-sample.csv
+# must hold it. The split is bench run's: the first ⌈MEASURE_PERCENT %⌉ of the rows in the order
+# of its SEED, both read from $SPLIT_SOURCE so that they cannot drift apart.
+sample_of() {
+  local seed percent rows measured
+  seed="$(sed -n 's/^pub const SEED: &str = "\([^"]*\)";$/\1/p' "$SPLIT_SOURCE")"
+  percent="$(sed -n 's/^pub const MEASURE_PERCENT: usize = \([0-9][0-9]*\);$/\1/p' "$SPLIT_SOURCE")"
+  if [ -z "$seed" ] || [ -z "$percent" ]; then
+    echo "docs: no SEED or MEASURE_PERCENT in ${SPLIT_SOURCE}" >&2
+    return 1
+  fi
+  rows=$(($(wc -l <"$1") - 1))
+  measured=$(((rows * percent + 99) / 100))
+  head -n 1 "$1"
+  tail -n +2 "$1" | seeded_order "$seed" | awk -v n="$measured" 'NR <= n' |
+    seeded_order "$SAMPLE_SEED" | at_most "$SAMPLE_MAX_BYTES" | LC_ALL=C sort
+}
+
+# seeded_order <seed>: the rows of a test set list on standard input, in the order of the
+# SHA-256 of <seed>, a newline and the path (the first field).
+seeded_order() {
+  local row
+  while IFS= read -r row; do
+    printf '%s %s\n' "$(printf '%s\n%s' "$1" "${row%%,*}" | sha256sum | cut -c1-64)" "$row"
+  done | LC_ALL=C sort | cut -d' ' -f2-
+}
+
+# at_most <bytes>: the rows on standard input in their order, each kept while the total of their
+# sizes stays at most <bytes>; a row that would cross it is skipped.
+at_most() {
+  awk -F, -v max="$1" 'total + $6 <= max { total += $6; print }'
 }
 
 # check_testset <list> <min bytes>: a test set list (bench/testsets/*.csv): fixed header, eight

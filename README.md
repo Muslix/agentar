@@ -85,7 +85,7 @@ everything, so phase 0 now compares different ways of packing them:
 | --- | --- | --- |
 | Measuring tools | `bench`: fetch, analyze, run, report; pinned image with zstd, xz, brotli, bsc, 7-Zip, zpaq, paq8px, OpenZL, clp-s | ✅ done |
 | Prototype 1 | field streams, long strings stored once, zstd per stream | ✅ measured |
-| Wider baseline | brotli, bsc, PPMd, zpaq on the subset; paq8px as an upper bound on a sample | ✅ measured; sample open |
+| Wider baseline | brotli, bsc, PPMd, zpaq on the subset; paq8px as an upper bound on a sample | ✅ measured |
 | Prototype A | structure + LZ, with deltas for near-duplicate strings | planned |
 | Prototype B | structure + context mixing: bitwise prediction, arithmetic coding | planned |
 | Prototype C | a small language model as predictor, as a limit test | planned |
@@ -99,6 +99,14 @@ against `zstd -19 --long=31`: `zpaq -m5` (context mixing) 1.38 at 0.287 bits per
 ([report](results/2026-12-04-public-agents-subset-text-compressors/report.md),
 `scripts/bench-image.sh --run public-agents-subset`,
 [ADR 0023](docs/adr/0023-stronger-text-compressors-in-the-bar.md)).
+
+How far context mixing gets, the upper bound for the prototypes: on a fixed sample of 99
+Claude Code-style sessions (3.5 MB, whole files from the measure split of the subset) as one
+tar, `paq8px -8` needs 0.415 bits per byte, 1.95 times smaller than `zstd -19 --long=31` at
+0.811, but takes 601 s to pack and 539 s to unpack with 2.3 GiB of memory (zstd: 1.2 s and
+0.02 s); `zpaq -m5` gets 1.34 there, `bsc` 1.08, `brotli` 1.07, `7z` PPMd 1.05, `xz -9e` 1.04
+([report](results/2026-12-04-public-agents-subset-sample/report.md), sample and command in
+[docs/testset.md](docs/testset.md#fixed-sample)).
 
 The rules of the comparison, so that the winner is not just tuned to the test data: every
 prototype is measured the same way, tuned only on one subset and judged on data it never saw,
