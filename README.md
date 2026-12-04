@@ -40,6 +40,12 @@ The benchmark tool: `cargo run -p bench -- --help`. `cargo run -p bench -- inven
 counts files, lines, bytes and line lengths per source (one subdirectory each) as a Markdown
 table, or as JSON with `--json`; it prints numbers and source names only
 ([ADR 0003](docs/adr/0003-bench-output-tables-and-json.md)).
+`cargo run -p bench -- analyze <dir>` sorts every byte of the logs into one class (keys and
+syntax, long strings seen before in the same or another file, base64, tool outputs,
+timestamps, UUIDs, other values, lines not JSON) and prints the shares per source; the tool
+output fields per log format are in `bench/formats.json`
+([docs/analysis.md](docs/analysis.md),
+[ADR 0012](docs/adr/0012-bench-analyze-byte-classes.md)).
 `cargo run -p bench -- fetch public-agents` downloads the public test set with `curl` into
 `testdata/public-agents/` and checks every file against the SHA-256 in the committed lock file
 `bench/testsets/public-agents.lock`; changed files are reported, never replaced

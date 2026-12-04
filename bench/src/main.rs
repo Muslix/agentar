@@ -1,12 +1,15 @@
 //! `bench`, the benchmark tool of agentar.
 //!
 //! Phase 0 measures whether a structure-aware packer for agent logs is worth building, see
-//! `docs/adr/0001-measure-before-building.md`. `fetch` and `inventory` are implemented; the
-//! other subcommands are only a scaffold so far: each one has its help text and exits with an
-//! error when run.
+//! `docs/adr/0001-measure-before-building.md`. `fetch`, `inventory` and `analyze` are
+//! implemented; the other subcommands are only a scaffold so far: each one has its help text
+//! and exits with an error when run.
 
+mod analyze;
 mod fetch;
 mod inventory;
+mod sources;
+mod table;
 
 use std::process::ExitCode;
 
@@ -44,8 +47,19 @@ enum Command {
     ///
     /// Prints numbers and source names only, never file names or line content.
     Inventory(inventory::Args),
-    /// Analyse the structure of the logs: repeated keys and values, field types
-    Analyze,
+    /// Count where the bytes of the logs are: syntax, repeated strings, base64, tool outputs
+    ///
+    /// Sources and file order as in `inventory`. Every byte of every line lands in one class.
+    /// Keys and syntax: keys, quotes, `{}[]:,`, whitespace and newlines. Of the values, the
+    /// first class that fits wins: long strings (64 bytes or more between the quotes, as
+    /// written) seen before in the same file, or in another file of the run; base64 (64
+    /// characters or more, also after `data:...;base64,`); timestamps (ISO 8601 date and time,
+    /// or a Unix time in s, ms, µs or ns as a number); UUIDs; tool outputs (values of the
+    /// fields that --formats names for the format of the line); other values. Every byte of a
+    /// line that is not JSON (or nested deeper than 128 levels) counts as lines not JSON.
+    ///
+    /// Prints numbers and source names only, never file names or line content.
+    Analyze(analyze::Args),
     /// Run every compressor on a test set and measure size, time, memory and bit-exactness
     Run,
     /// Write the report from the measurements
@@ -58,7 +72,7 @@ impl Command {
         match self {
             Self::Fetch(_) => "fetch",
             Self::Inventory(_) => "inventory",
-            Self::Analyze => "analyze",
+            Self::Analyze(_) => "analyze",
             Self::Run => "run",
             Self::Report => "report",
         }
@@ -84,6 +98,16 @@ fn main() -> ExitCode {
             }
             Err(err) => {
                 eprintln!("bench inventory: {err}");
+                ExitCode::FAILURE
+            }
+        },
+        Command::Analyze(args) => match analyze::run(&args) {
+            Ok(report) => {
+                print!("{report}");
+                ExitCode::SUCCESS
+            }
+            Err(err) => {
+                eprintln!("bench analyze: {err}");
                 ExitCode::FAILURE
             }
         },
