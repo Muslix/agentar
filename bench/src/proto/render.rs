@@ -6,7 +6,7 @@ use super::streams::Counts;
 
 /// Label of the row that sums up all sources in the table.
 const TOTAL: &str = "**total**";
-const HEADER: [&str; 10] = [
+const HEADER: [&str; 14] = [
     "source",
     "files",
     "bit-exact files",
@@ -17,6 +17,10 @@ const HEADER: [&str; 10] = [
     "skeleton bytes",
     "value bytes",
     "fallback bytes",
+    "long strings",
+    "stored strings",
+    "store bytes",
+    "dedup saved bytes",
 ];
 
 /// A Markdown table, one row per source and a last row for the total, padded so that it also
@@ -65,9 +69,13 @@ fn row(label: String, counts: &Counts) -> Vec<String> {
         counts.skeleton_bytes,
         counts.value_bytes,
         counts.fallback_bytes,
+        counts.long_strings,
+        counts.stored_strings,
+        counts.store_bytes,
     ];
     std::iter::once(label)
         .chain(numbers.iter().map(u64::to_string))
+        .chain(std::iter::once(counts.dedup_saved_bytes.to_string()))
         .collect()
 }
 
@@ -140,6 +148,7 @@ mod tests {
             files_bit_exact: files,
             lines: 12_345,
             fallback_lines: 1,
+            dedup_saved_bytes: -7,
             ..Counts::default()
         }
     }
@@ -154,6 +163,7 @@ mod tests {
         assert!(lines[1].starts_with("| :-------- | ----: | --------------: |"));
         assert!(lines[2].starts_with("| a\\|b\\n    |     1 |               1 | 12345 |"));
         assert!(lines[4].starts_with("| **total** |     3 |"));
+        assert!(lines[4].ends_with("|                -7 |"));
         assert!(lines.iter().all(|line| line.len() == lines[0].len()));
     }
 
@@ -165,6 +175,7 @@ mod tests {
         assert_eq!(value["sources"][0]["fallback_lines"], 1);
         assert_eq!(value["total"]["files_bit_exact"], 1);
         assert_eq!(value["total"]["value_bytes"], 0);
+        assert_eq!(value["total"]["dedup_saved_bytes"], -7);
         assert!(json.ends_with("}\n"));
     }
 }

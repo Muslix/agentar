@@ -1,6 +1,6 @@
-| source    | files | bit-exact files | lines | fallback lines | value streams | bytes | skeleton bytes | value bytes | fallback bytes |
-| :-------- | ----: | --------------: | ----: | -------------: | ------------: | ----: | -------------: | ----------: | -------------: |
-| agent-a   |     2 |               2 |     8 |              0 |            23 |  1687 |            575 |        1207 |              0 |
-| agent-b   |     1 |               1 |     4 |              0 |            12 |  1264 |            676 |         658 |              0 |
-| agent-c   |     1 |               1 |    14 |              3 |            31 |  1330 |            565 |         710 |            152 |
-| **total** |     4 |               4 |    26 |              3 |            66 |  4281 |           1816 |        2575 |            152 |
+| source    | files | bit-exact files | lines | fallback lines | value streams | bytes | skeleton bytes | value bytes | fallback bytes | long strings | stored strings | store bytes | dedup saved bytes |
+| :-------- | ----: | --------------: | ----: | -------------: | ------------: | ----: | -------------: | ----------: | -------------: | -----------: | -------------: | ----------: | ----------------: |
+| agent-a   |     2 |               2 |     8 |              0 |            23 |  1687 |            575 |         993 |              0 |            3 |              3 |         223 |                -9 |
+| agent-b   |     1 |               1 |     4 |              0 |            12 |  1264 |            676 |         658 |              0 |            0 |              0 |           0 |                 0 |
+| agent-c   |     1 |               1 |    14 |              3 |            31 |  1330 |            565 |         558 |            152 |            2 |              2 |         158 |                -6 |
+| **total** |     4 |               4 |    26 |              3 |            66 |  4281 |           1816 |        2209 |            152 |            5 |              5 |         381 |               -15 |

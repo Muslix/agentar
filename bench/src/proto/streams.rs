@@ -1,13 +1,15 @@
 //! One file as field streams and back: pure, gets the bytes of a file, knows no paths.
 //!
 //! Every stream is a list of records, each followed by a newline byte. No record holds one: a
-//! line ends at a newline, and skeletons and values are parts of a line.
+//! line ends at a newline, and skeletons and values are parts of a line. A long string goes to
+//! the [`Store`] of its source, and its value stream holds a reference instead.
 
 use std::collections::BTreeMap;
 
 use serde::Serialize;
 
 use super::json;
+use super::store::Store;
 
 /// A file split into streams, with the BLAKE3 of the original to check the way back.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -16,21 +18,25 @@ pub struct Streams {
     skeletons: Vec<u8>,
     /// The lines stored unchanged: not JSON, or not given back byte for byte by the split.
     fallback: Vec<u8>,
-    /// The values of each path, in line order.
+    /// The values of each path, in line order; a long string as a reference into the store.
     values: BTreeMap<Vec<u8>, Vec<u8>>,
     /// Whether the last line has no newline.
     unterminated: bool,
     lines: u64,
     fallback_lines: u64,
     bytes: u64,
+    /// Long strings replaced by a reference.
+    long_strings: u64,
+    /// Bytes the references save in the value streams: each long string less its reference.
+    referenced_bytes: u64,
     checksum: blake3::Hash,
 }
 
 impl Streams {
     /// Splits every line of `file` into its skeleton and values. A line that [`json::split`]
     /// refuses goes to the fallback unchanged; a skeleton is never empty, so an empty skeleton
-    /// record marks it.
-    pub fn split(file: &[u8]) -> Self {
+    /// record marks it. Long strings go to `store`, which may hold strings of other files.
+    pub fn split(file: &[u8], store: &mut Store) -> Self {
         let mut streams = Self {
             skeletons: Vec::new(),
             fallback: Vec::new(),
@@ -39,6 +45,8 @@ impl Streams {
             lines: 0,
             fallback_lines: 0,
             bytes: len_u64(file.len()),
+            long_strings: 0,
+            referenced_bytes: 0,
             checksum: blake3::hash(file),
         };
         for line in records(file) {
@@ -46,9 +54,7 @@ impl Streams {
             if let Some(split) = json::split(line) {
                 streams.skeletons.extend_from_slice(&split.skeleton);
                 for (path, value) in split.values {
-                    let stream = streams.values.entry(path).or_default();
-                    stream.extend_from_slice(value);
-                    stream.push(b'\n');
+                    streams.push(path, value, store);
                 }
             } else {
                 streams.fallback_lines = streams.fallback_lines.saturating_add(1);
@@ -60,9 +66,23 @@ impl Streams {
         streams
     }
 
-    /// Builds the file again from the streams alone. `None` when a stream ends too early or a
-    /// skeleton is broken.
-    pub fn rebuild(&self) -> Option<Vec<u8>> {
+    /// Adds `value` to the stream of `path`: a long string as its reference into `store`.
+    fn push(&mut self, path: Vec<u8>, value: &[u8], store: &mut Store) {
+        let stream = self.values.entry(path).or_default();
+        if let Some(reference) = store.reference(value) {
+            stream.extend_from_slice(&reference);
+            self.long_strings = self.long_strings.saturating_add(1);
+            let saved = value.len().saturating_sub(reference.len());
+            self.referenced_bytes = self.referenced_bytes.saturating_add(len_u64(saved));
+        } else {
+            stream.extend_from_slice(value);
+        }
+        stream.push(b'\n');
+    }
+
+    /// Builds the file again from the streams and the store of its source. `None` when a
+    /// stream ends too early, a skeleton is broken or a reference names no entry.
+    pub fn rebuild(&self, store: &Store) -> Option<Vec<u8>> {
         let mut out = Vec::with_capacity(usize::try_from(self.bytes).unwrap_or_default());
         let mut fallback = records(&self.fallback);
         let mut values: BTreeMap<&[u8], _> = self
@@ -74,7 +94,7 @@ impl Streams {
             if skeleton.is_empty() {
                 out.extend_from_slice(fallback.next()?);
             } else {
-                let line = json::fill(skeleton, |path| values.get_mut(path)?.next())?;
+                let line = json::fill(skeleton, |path| store.value(values.get_mut(path)?.next()?))?;
                 out.extend_from_slice(&line);
             }
             out.push(b'\n');
@@ -87,16 +107,17 @@ impl Streams {
 
     /// Whether [`Self::rebuild`] gives the file back byte for byte: its BLAKE3 is the
     /// original's.
-    pub fn bit_exact(&self) -> bool {
-        self.rebuild()
+    pub fn bit_exact(&self, store: &Store) -> bool {
+        self.rebuild(store)
             .is_some_and(|file| blake3::hash(&file) == self.checksum)
     }
 
-    /// The numbers of this file.
-    pub fn counts(&self) -> Counts {
+    /// The numbers of this file, rebuilt with `store`. The store itself counts on its own,
+    /// once per source: [`Counts::store`].
+    pub fn counts(&self, store: &Store) -> Counts {
         Counts {
             files: 1,
-            files_bit_exact: u64::from(self.bit_exact()),
+            files_bit_exact: u64::from(self.bit_exact(store)),
             lines: self.lines,
             fallback_lines: self.fallback_lines,
             value_streams: len_u64(self.values.len()),
@@ -107,6 +128,9 @@ impl Streams {
                 .values()
                 .fold(0, |sum, stream| sum.saturating_add(len_u64(stream.len()))),
             fallback_bytes: len_u64(self.fallback.len()),
+            long_strings: self.long_strings,
+            dedup_saved_bytes: i64::try_from(self.referenced_bytes).unwrap_or(i64::MAX),
+            ..Counts::default()
         }
     }
 }
@@ -126,11 +150,33 @@ pub struct Counts {
     /// Size of the original files.
     pub bytes: u64,
     pub skeleton_bytes: u64,
+    /// Value streams with references in place of long strings.
     pub value_bytes: u64,
     pub fallback_bytes: u64,
+    /// String values with at least 64 bytes between their quotes, each replaced by a reference.
+    pub long_strings: u64,
+    /// Distinct long strings, each stored once per source.
+    pub stored_strings: u64,
+    /// The store: each distinct long string once, as written, plus a newline.
+    pub store_bytes: u64,
+    /// Bytes that value streams and store hold less than the value streams would without the
+    /// store; negative when long strings seldom repeat. A file counts what its references save,
+    /// the store what it holds.
+    pub dedup_saved_bytes: i64,
 }
 
 impl Counts {
+    /// The numbers of the store of a source.
+    pub fn store(store: &Store) -> Self {
+        let bytes = store.bytes();
+        Self {
+            stored_strings: len_u64(store.len()),
+            store_bytes: len_u64(bytes),
+            dedup_saved_bytes: 0_i64.saturating_sub_unsigned(len_u64(bytes)),
+            ..Self::default()
+        }
+    }
+
     /// Adds the numbers of `other`, saturating.
     pub fn add(&mut self, other: &Self) {
         for (sum, value) in [
@@ -143,9 +189,15 @@ impl Counts {
             (&mut self.skeleton_bytes, other.skeleton_bytes),
             (&mut self.value_bytes, other.value_bytes),
             (&mut self.fallback_bytes, other.fallback_bytes),
+            (&mut self.long_strings, other.long_strings),
+            (&mut self.stored_strings, other.stored_strings),
+            (&mut self.store_bytes, other.store_bytes),
         ] {
             *sum = sum.saturating_add(value);
         }
+        self.dedup_saved_bytes = self
+            .dedup_saved_bytes
+            .saturating_add(other.dedup_saved_bytes);
     }
 }
 
@@ -170,9 +222,15 @@ mod tests {
 
     const FILE: &[u8] = b"{\"type\":\"user\",\"n\":1}\nnot json\n\n[\"a\",{\"type\":\"x\"}]";
 
+    /// Splits `file` with a store of its own.
+    fn split(file: &[u8]) -> (Streams, Store) {
+        let mut store = Store::default();
+        (Streams::split(file, &mut store), store)
+    }
+
     #[test]
     fn values_go_to_one_stream_per_path() {
-        let streams = Streams::split(FILE);
+        let (streams, store) = split(FILE);
         assert_eq!(
             streams.skeletons,
             b"{\"type\":\0,\"n\":\0}\n\n\n[\0,{\"type\":\0}]\n"
@@ -193,12 +251,14 @@ mod tests {
             ]
         );
         assert!(streams.unterminated);
-        assert_eq!(streams.rebuild().as_deref(), Some(FILE));
+        assert_eq!(streams.rebuild(&store).as_deref(), Some(FILE));
+        assert_eq!(store, Store::default());
     }
 
     #[test]
     fn counts_hold_the_fallback_and_the_stream_sizes() {
-        let counts = Streams::split(FILE).counts();
+        let (streams, store) = split(FILE);
+        let counts = streams.counts(&store);
         assert_eq!(
             counts,
             Counts {
@@ -211,6 +271,10 @@ mod tests {
                 skeleton_bytes: 34,
                 value_bytes: 17,
                 fallback_bytes: 10,
+                long_strings: 0,
+                stored_strings: 0,
+                store_bytes: 0,
+                dedup_saved_bytes: 0,
             }
         );
         let mut sum = counts;
@@ -218,41 +282,126 @@ mod tests {
         assert_eq!((sum.files, sum.lines, sum.bytes), (2, 8, 100));
         sum.add(&Counts {
             bytes: u64::MAX,
+            dedup_saved_bytes: i64::MIN,
             ..Counts::default()
         });
-        assert_eq!(sum.bytes, u64::MAX);
+        assert_eq!((sum.bytes, sum.dedup_saved_bytes), (u64::MAX, i64::MIN));
         assert_eq!(len_u64(7), 7);
     }
 
     #[test]
     fn empty_files_and_lines_come_back() {
         for file in [&b""[..], b"\n", b"\n\n", b"{}", b"{}\n", b"x"] {
-            let streams = Streams::split(file);
-            assert_eq!(streams.rebuild().as_deref(), Some(file), "{file:?}");
-            assert!(streams.bit_exact());
+            let (streams, store) = split(file);
+            assert_eq!(streams.rebuild(&store).as_deref(), Some(file), "{file:?}");
+            assert!(streams.bit_exact(&store));
         }
-        assert_eq!(Streams::split(b"").lines, 0);
-        assert_eq!(Streams::split(b"\n").fallback_lines, 1);
+        assert_eq!(split(b"").0.lines, 0);
+        assert_eq!(split(b"\n").0.fallback_lines, 1);
     }
 
     #[test]
     fn broken_streams_are_caught() {
-        let streams = Streams::split(FILE);
+        let (streams, store) = split(FILE);
         let mut short = streams.clone();
         short.fallback.clear();
-        assert_eq!(short.rebuild(), None);
-        assert!(!short.bit_exact());
+        assert_eq!(short.rebuild(&store), None);
+        assert!(!short.bit_exact(&store));
         let mut missing = streams.clone();
         missing.values.clear();
-        assert_eq!(missing.rebuild(), None);
+        assert_eq!(missing.rebuild(&store), None);
         let mut changed = streams;
         changed.unterminated = false;
-        assert!(changed.rebuild().is_some());
-        assert!(!changed.bit_exact());
+        assert!(changed.rebuild(&store).is_some());
+        assert!(!changed.bit_exact(&store));
     }
 
-    /// Lines of JSON objects as agents write them, mixed with lines that are not JSON.
+    /// A system prompt with escapes as written (94 bytes between its quotes), a task of exactly
+    /// 64 bytes and one of 63 bytes, too short to be stored.
+    const PROMPT: &str = r#"You are a careful coding agent. Read every file before you change it, then run \"cargo test\"."#;
+    const TASK: &str = "Rename the config key api_token to access_token in every module.";
+    const SHORT: &str = "Rename the config key api_token to access_token in all modules.";
+
+    /// Two invented files of one source that share the prompt and the tasks.
+    fn two_files() -> [Vec<u8>; 2] {
+        let system = format!(r#"{{"role":"system","text":"{PROMPT}"}}"#);
+        let user = format!(r#"{{"role":"user","text":"{TASK}","note":"{SHORT}"}}"#);
+        let first = format!("{system}\n{user}\n{system}\n");
+        let second = format!("{system}\n[\"{TASK}\", \"{SHORT}\"]");
+        [first.into_bytes(), second.into_bytes()]
+    }
+
+    #[test]
+    fn long_strings_shared_by_lines_and_files_are_stored_once() {
+        assert_eq!((PROMPT.len(), TASK.len(), SHORT.len()), (94, 64, 63));
+        let [first, second] = two_files();
+        let mut store = Store::default();
+        let one = Streams::split(&first, &mut store);
+        let two = Streams::split(&second, &mut store);
+        // Each long string is in the store once, the value streams hold references only.
+        assert_eq!(store.len(), 2);
+        let prompt = format!("\"{PROMPT}\"");
+        let task = format!("\"{TASK}\"");
+        assert_eq!(store.value(b"\x000"), Some(prompt.as_bytes()));
+        assert_eq!(store.value(b"\x001"), Some(task.as_bytes()));
+        assert_eq!(one.values[&b"\x01text"[..]], b"\x000\n\x001\n\x000\n");
+        assert_eq!(
+            one.values[&b"\x01note"[..]],
+            format!("\"{SHORT}\"\n").as_bytes()
+        );
+        assert_eq!(two.values[&b"\x01text"[..]], b"\x000\n");
+        assert_eq!(
+            two.values[&b"\x02"[..]],
+            format!("\x001\n\"{SHORT}\"\n").as_bytes()
+        );
+        // Both files come back byte for byte with the store of their source.
+        assert_eq!(one.rebuild(&store), Some(first));
+        assert_eq!(two.rebuild(&store), Some(second));
+        // What falls away: each reference saves its string less two bytes; the store holds
+        // each string once with quotes and a newline.
+        let mut counts = one.counts(&store);
+        counts.add(&two.counts(&store));
+        counts.add(&Counts::store(&store));
+        assert_eq!(counts.files_bit_exact, 2);
+        assert_eq!((counts.long_strings, counts.stored_strings), (5, 2));
+        assert_eq!(counts.store_bytes, 97 + 67);
+        assert_eq!(counts.dedup_saved_bytes, 94 * 3 + 64 * 2 - (97 + 67));
+    }
+
+    #[test]
+    fn a_file_needs_the_store_of_its_source() {
+        let [first, _] = two_files();
+        let (streams, store) = split(&first);
+        assert!(streams.bit_exact(&store));
+        assert_eq!(streams.rebuild(&Store::default()), None);
+        // Another store numbers the same strings in another order: the file comes out
+        // different, and its BLAKE3 tells.
+        let mut other = Store::default();
+        Streams::split(format!("\"{TASK}\"").as_bytes(), &mut other);
+        Streams::split(&first, &mut other);
+        assert_eq!(other.len(), 2);
+        assert!(streams.rebuild(&other).is_some());
+        assert!(!streams.bit_exact(&other));
+    }
+
+    #[test]
+    fn a_store_alone_costs_its_bytes() {
+        let mut store = Store::default();
+        assert_eq!(Counts::store(&store), Counts::default());
+        Streams::split(format!("\"{TASK}\"").as_bytes(), &mut store);
+        let counts = Counts::store(&store);
+        assert_eq!((counts.stored_strings, counts.store_bytes), (1, 67));
+        assert_eq!(counts.dedup_saved_bytes, -67);
+    }
+
+    /// Lines of JSON objects as agents write them, mixed with lines that are not JSON. Long
+    /// strings come from a small set, so that they repeat, or are around the length limit.
     fn line() -> impl Strategy<Value = String> {
+        let long = prop::sample::select(vec![
+            format!("\"{PROMPT}\""),
+            format!("\"{TASK}\""),
+            format!("\"{SHORT}\""),
+        ]);
         let value = prop_oneof![
             "\"[a-z0-9 .:\\\\/\u{e9}-]{0,12}\"",
             "-?[0-9]{1,25}(\\.[0-9]{1,3})?([eE][+-]?[0-9]{1,3})?",
@@ -260,6 +409,8 @@ mod tests {
             Just("null".to_owned()),
             Just("[]".to_owned()),
             Just("{\"k\":[1, {\"k\":2}]}".to_owned()),
+            long,
+            "\"[a-z ]{62,66}\"",
         ];
         let member = ("[a-c]{1,2}", " ?", value).prop_map(|(k, ws, v)| format!("\"{k}\":{ws}{v}"));
         prop_oneof![
@@ -269,19 +420,29 @@ mod tests {
         ]
     }
 
-    proptest! {
-        #[test]
-        fn any_file_comes_back_byte_for_byte(
-            lines in prop::collection::vec(line(), 0..12),
-            newline in any::<bool>(),
-        ) {
+    /// A file of such lines, with or without a newline at the end.
+    fn file() -> impl Strategy<Value = Vec<u8>> {
+        (prop::collection::vec(line(), 0..12), any::<bool>()).prop_map(|(lines, newline)| {
             let mut file = lines.join("\n");
             if newline {
                 file.push('\n');
             }
-            let streams = Streams::split(file.as_bytes());
-            prop_assert_eq!(streams.rebuild(), Some(file.into_bytes()));
-            prop_assert!(streams.bit_exact());
+            file.into_bytes()
+        })
+    }
+
+    proptest! {
+        #[test]
+        fn any_files_of_a_source_come_back_byte_for_byte(files in prop::collection::vec(file(), 1..4)) {
+            let mut store = Store::default();
+            let streams: Vec<Streams> = files
+                .iter()
+                .map(|file| Streams::split(file, &mut store))
+                .collect();
+            for (file, streams) in files.iter().zip(&streams) {
+                prop_assert_eq!(streams.rebuild(&store), Some(file.clone()));
+                prop_assert!(streams.bit_exact(&store));
+            }
         }
     }
 }

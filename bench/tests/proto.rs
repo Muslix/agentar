@@ -5,7 +5,8 @@
 //! and control escapes, `\/`, integers beyond 64 bits, exponents, `-0.0`, duplicate keys,
 //! whitespace around every token, values that are not objects, and three lines stored
 //! unchanged (an empty line, a plain log line and a line cut off in the middle). The exact
-//! output on the fixtures is compared with golden files in `golden.rs`.
+//! output on the fixtures is compared with golden files in `golden.rs`. Long strings shared by
+//! files are written by the tests themselves.
 // Cargo builds this file for tests only; the attribute tells clippy, so helpers may unwrap,
 // expect, panic and index like the tests themselves (clippy.toml).
 #![cfg(test)]
@@ -93,6 +94,45 @@ fn files_that_git_cannot_hold_come_back_too() {
     assert_eq!(total["fallback_lines"], 2, "{report}");
 }
 
+#[test]
+fn long_strings_are_stored_once_per_source() {
+    // Invented: a system prompt (74 bytes between its quotes) in every file and a tool output
+    // with escapes (93 bytes), in two files of one source and in a second source.
+    let prompt = "You are an example agent. Keep answers short and name every file you read.";
+    let output = r"src/cart.rs:12: warning: unused variable `discount`\n  --> help: prefix it with an underscore";
+    assert_eq!((prompt.len(), output.len()), (74, 93));
+    let scratch = Scratch::new("dedup");
+    let first =
+        format!("{{\"system\":\"{prompt}\",\"n\":1}}\n{{\"system\":\"{prompt}\",\"n\":2}}\n");
+    let second = format!("{{\"system\": \"{prompt}\", \"out\": [\"{output}\"]}}\n");
+    scratch.file("one/a.jsonl", first.as_bytes());
+    scratch.file("one/b.jsonl", second.as_bytes());
+    scratch.file("two/c.jsonl", format!("[\"{prompt}\"]").as_bytes());
+    let report = json(&scratch.0);
+    let numbers = |row: &serde_json::Value| {
+        [
+            "files_bit_exact",
+            "long_strings",
+            "stored_strings",
+            "store_bytes",
+            "dedup_saved_bytes",
+        ]
+        .map(|key| row[key].as_i64().expect("a number"))
+    };
+    // Source one: the prompt three times and the output once, each stored once. A reference
+    // is two bytes; an entry is the string with its quotes and a newline.
+    assert_eq!(
+        numbers(&report["sources"][0]),
+        [2, 4, 2, 77 + 96, 74 * 3 + 93 - (77 + 96)]
+    );
+    // Source two has a store of its own, so its single prompt costs the reference.
+    assert_eq!(numbers(&report["sources"][1]), [1, 1, 1, 77, -3]);
+    assert_eq!(
+        numbers(&report["total"]),
+        [3, 5, 3, 77 + 96 + 77, 74 * 2 - 9]
+    );
+}
+
 #[cfg(unix)]
 #[test]
 fn files_in_the_directory_itself_are_the_source_dot_and_links_are_not_followed() {
@@ -132,7 +172,7 @@ fn output_has_numbers_and_source_names_only() {
             if key == "source" {
                 assert!(sources.contains(&value.as_str().expect("a name")));
             } else {
-                assert!(value.is_u64(), "{key}: {value}");
+                assert!(value.is_i64(), "{key}: {value}");
             }
         }
     }
@@ -143,7 +183,8 @@ fn output_has_numbers_and_source_names_only() {
         let cells: Vec<&str> = line.split('|').map(str::trim).collect();
         assert!(sources.contains(&cells[1]) || cells[1] == "**total**");
         for cell in &cells[2..cells.len() - 1] {
-            assert!(cell.chars().all(|c| c.is_ascii_digit()), "{line}");
+            let digits = cell.strip_prefix('-').unwrap_or(cell);
+            assert!(digits.chars().all(|c| c.is_ascii_digit()), "{line}");
         }
     }
     for text in [table, report.to_string()] {

@@ -1,0 +1,152 @@
+//! The store of long strings: every string value with at least [`MIN_LEN`] bytes between its
+//! quotes is kept once, found again by its BLAKE3, and its value stream holds only a reference
+//! to it. One store serves every file of a source, so a string shared by lines or by files is
+//! stored once. Pure: knows no files.
+
+use std::collections::HashMap;
+use std::collections::hash_map::Entry;
+
+/// A string value is long when the bytes between its quotes, as written, are at least this
+/// many.
+pub const MIN_LEN: usize = 64;
+
+/// Marks a reference in a value stream; the entry number follows in decimal digits. A value as
+/// written starts with `"`, `-`, a digit or a letter, never with a byte below 0x20.
+const REFERENCE: u8 = 0x00;
+
+/// Every long string once, as written with its quotes and escapes, in the order first seen.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Store {
+    entries: Vec<Vec<u8>>,
+    /// The entry number of each long string, by its BLAKE3.
+    numbers: HashMap<blake3::Hash, usize>,
+}
+
+impl Store {
+    /// The reference that stands for `value` in its value stream, `None` when `value` is not a
+    /// long string. A long string that the store does not hold yet becomes its next entry.
+    pub fn reference(&mut self, value: &[u8]) -> Option<Vec<u8>> {
+        if !is_long(value) {
+            return None;
+        }
+        let next = self.entries.len();
+        let number = match self.numbers.entry(blake3::hash(value)) {
+            Entry::Occupied(entry) => *entry.get(),
+            Entry::Vacant(entry) => {
+                self.entries.push(value.to_vec());
+                *entry.insert(next)
+            }
+        };
+        let mut reference = vec![REFERENCE];
+        reference.extend_from_slice(number.to_string().as_bytes());
+        Some(reference)
+    }
+
+    /// The value a record of a value stream stands for: the entry a reference names, else the
+    /// record itself. `None` when the store has no such entry.
+    pub fn value<'a>(&'a self, record: &'a [u8]) -> Option<&'a [u8]> {
+        match record.split_first() {
+            Some((&REFERENCE, digits)) => self.entries.get(number(digits)?).map(Vec::as_slice),
+            _ => Some(record),
+        }
+    }
+
+    /// The number of entries: distinct long strings.
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    /// The size of the store as a stream: every entry followed by a newline, as in the value
+    /// streams. No entry holds one: it is part of a line.
+    pub fn bytes(&self) -> usize {
+        self.entries.iter().fold(0, |sum, entry| {
+            sum.saturating_add(entry.len()).saturating_add(1)
+        })
+    }
+}
+
+/// Whether `value` is a string with at least [`MIN_LEN`] bytes between its quotes.
+fn is_long(value: &[u8]) -> bool {
+    value.first() == Some(&b'"') && value.len().saturating_sub(2) >= MIN_LEN
+}
+
+/// The entry number in the digits of a reference.
+fn number(digits: &[u8]) -> Option<usize> {
+    std::str::from_utf8(digits).ok()?.parse().ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeSet;
+
+    use proptest::prelude::*;
+
+    use super::*;
+
+    /// A string value as written with `len` bytes between its quotes.
+    fn string(fill: char, len: usize) -> Vec<u8> {
+        format!("\"{}\"", fill.to_string().repeat(len)).into_bytes()
+    }
+
+    #[test]
+    fn long_strings_are_stored_once_and_referenced_by_number() {
+        let mut store = Store::default();
+        let (a, b) = (string('a', MIN_LEN), string('b', 100));
+        assert_eq!(store.reference(&a), Some(b"\x000".to_vec()));
+        assert_eq!(store.reference(&b), Some(b"\x001".to_vec()));
+        assert_eq!(store.reference(&a), Some(b"\x000".to_vec()));
+        assert_eq!(store.entries, [a.clone(), b.clone()]);
+        assert_eq!(store.len(), 2);
+        // Each entry with its quotes and a newline.
+        assert_eq!(store.bytes(), 67 + 103);
+        assert_eq!(store.value(b"\x000"), Some(a.as_slice()));
+        assert_eq!(store.value(b"\x001"), Some(b.as_slice()));
+    }
+
+    #[test]
+    fn short_strings_and_other_values_stay_in_the_stream() {
+        let mut store = Store::default();
+        let number = vec![b'1'; 200];
+        for value in [&string('a', 63)[..], b"\"\"", b"true", &number, b""] {
+            assert_eq!(store.reference(value), None, "{value:?}");
+            assert_eq!(store.value(value), Some(value));
+        }
+        assert_eq!(store, Store::default());
+        assert_eq!(store.bytes(), 0);
+    }
+
+    #[test]
+    fn references_to_no_entry_are_refused() {
+        let mut store = Store::default();
+        store.reference(&string('a', 80));
+        for record in [&b"\x001"[..], b"\x00", b"\x00x", b"\x00\xff", b"\x00-1"] {
+            assert_eq!(store.value(record), None, "{record:?}");
+        }
+    }
+
+    proptest! {
+        #[test]
+        fn every_long_string_is_stored_once_and_every_value_comes_back(
+            values in prop::collection::vec(prop_oneof![
+                prop::sample::select(vec![63, 64, 90]).prop_map(|len| String::from_utf8(string('x', len)).unwrap()),
+                "\"[ab]{62,66}\"",
+                "[0-9]{60,70}",
+            ], 0..20),
+        ) {
+            let mut store = Store::default();
+            for value in &values {
+                let value = value.as_bytes();
+                let record = store.reference(value).unwrap_or_else(|| value.to_vec());
+                prop_assert_eq!(store.value(&record), Some(value));
+            }
+            let long: BTreeSet<&[u8]> = values
+                .iter()
+                .filter(|value| value.starts_with('"') && value.len() >= 66)
+                .map(String::as_bytes)
+                .collect();
+            let stored: BTreeSet<&[u8]> = store.entries.iter().map(Vec::as_slice).collect();
+            prop_assert_eq!(store.len(), long.len());
+            prop_assert_eq!(stored, long);
+        }
+    }
+}
