@@ -40,6 +40,11 @@ The benchmark tool: `cargo run -p bench -- --help`. `cargo run -p bench -- inven
 counts files, lines, bytes and line lengths per source (one subdirectory each) as a Markdown
 table, or as JSON with `--json`; it prints numbers and source names only
 ([ADR 0003](docs/adr/0003-bench-output-tables-and-json.md)).
+`cargo run -p bench -- fetch public-agents` downloads the public test set with `curl` into
+`testdata/public-agents/` and checks every file against the SHA-256 in the committed lock file
+`bench/testsets/public-agents.lock`; changed files are reported, never replaced
+([docs/testset.md](docs/testset.md),
+[ADR 0011](docs/adr/0011-bench-fetch-with-curl-and-a-lock-file.md)).
 Checks of the repository itself are subcommands of the crate `xtask`, run by
 `scripts/ci.sh docs`: `cargo run -p xtask -- help` lists them; `check-adr-numbers` fails when
 two ADRs share a number ([ADR 0007](docs/adr/0007-xtask.md)); `check-editorconfig` fails when
