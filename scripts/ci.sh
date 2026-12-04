@@ -15,8 +15,10 @@
 #               non-test code matches scripts/lint-exceptions.txt; the probes show each rule
 #               catching its case; ADR 0006) and the dependency gate (cargo deny: licenses, advisories,
 #               duplicates, sources; ADR 0004)
-#   tests       all tests of the workspace under cargo-llvm-cov: red below 100 % of lines,
-#               report in coverage/lcov.info (ADR 0002)
+#   tests       bench/selftest.sh and scripts/bench-image.sh with stand-ins for the tools of the
+#               benchmark image, no Docker needed (ADR 0010); then all tests of the workspace
+#               under cargo-llvm-cov: red below 100 % of lines, report in coverage/lcov.info
+#               (ADR 0002)
 #   acceptance  builds bench in release mode, runs it on the invented fixtures and compares
 #               every output byte for byte with its golden file (ADR 0005)
 #   changes     path filter for the `changes` job (xtask changes, ADR 0008): prints only the
@@ -56,6 +58,10 @@ EXCEPTIONS="scripts/lint-exceptions.txt"
 # Exception probes: sources with a list of what check_exceptions must count in them, see
 # check_exception_probes.
 EXCEPTION_PROBES="scripts/exception-probes"
+
+# Benchmark image probes: a stand-in for its tools and the self-test's output with it, see
+# check_bench_image.
+IMAGE_PROBES="scripts/bench-image-probes"
 
 usage() {
   echo "usage: scripts/ci.sh [all|docs|static|tests|acceptance|changes [<base>]|gate <result>...]" >&2
@@ -566,7 +572,89 @@ install_tool() {
   fi
 }
 
+# The self-test of the benchmark image and the script that builds it, checked without Docker:
+# ${IMAGE_PROBES}/fake-tool stands in for every tool and packs by copying (ADR 0010). The image
+# itself is built and tested by hand with `scripts/bench-image.sh --selftest`.
+check_bench_image() {
+  step "tests: bench/selftest.sh and scripts/bench-image.sh with stand-ins for the tools"
+  local tmp tool clp_row
+  tmp="$(mktemp -d)"
+  # Expanded now: $tmp is local to this function.
+  trap "rm -rf '${tmp}'" EXIT
+  mkdir "${tmp}/bin"
+  for tool in zstd xz zli clp-s dpkg-query time docker; do
+    ln -s "${PWD}/${IMAGE_PROBES}/fake-tool" "${tmp}/bin/${tool}"
+  done
+
+  # Every tool returns every file: the whole output is known, and nothing goes to stderr.
+  expect_fake_run "$tmp" 0 "| \`xz -9e\` | formatted.jsonl | identical |" bash bench/selftest.sh
+  if [ -s "${tmp}/stderr" ] || ! diff -u "${IMAGE_PROBES}/selftest.stdout" "${tmp}/stdout" >&2; then
+    echo "tests: bench/selftest.sh differs from ${IMAGE_PROBES}/selftest.stdout (-expected +actual)" >&2
+    exit 1
+  fi
+  # OpenZL and clp-s may change bytes: a result, not an error. zstd and xz may not.
+  clp_row="| \`clp-s c --single-file-archive --compression-level 19 / x --ordered\` | compact.jsonl"
+  expect_fake_run "$tmp" 0 "${clp_row} | differs |" FAKE_CHANGE=clp-s bash bench/selftest.sh
+  expect_fake_run "$tmp" 0 "| \`zli --profile serial -l 9\` | compact.jsonl | differs |" \
+    FAKE_CHANGE=zli bash bench/selftest.sh
+  expect_fake_run "$tmp" 1 "selftest: zstd -19 --long=31 must return compact.jsonl byte-identical" \
+    FAKE_CHANGE=zstd bash bench/selftest.sh
+  expect_fake_run "$tmp" 1 "selftest: xz -9e must return formatted.jsonl byte-identical" \
+    FAKE_CHANGE=xz bash bench/selftest.sh
+  # A tool that fails is red, for OpenZL and clp-s too, and so is a missing peak memory.
+  expect_fake_run "$tmp" 1 "selftest: zli --profile lz <trained> failed on compact.jsonl" \
+    FAKE_FAIL=zli bash bench/selftest.sh
+  expect_fake_run "$tmp" 1 \
+    "selftest: clp-s c --single-file-archive --compression-level 19 / x --ordered failed on" \
+    FAKE_FAIL=clp-s bash bench/selftest.sh
+  expect_fake_run "$tmp" 1 "selftest: GNU time reported no peak memory" \
+    FAKE_CHANGE=time bash bench/selftest.sh
+
+  # The build script builds without context, runs the self-test only when asked, and runs it
+  # without network as the calling user.
+  expect_fake_run "$tmp" 0 "" scripts/bench-image.sh
+  expect_docker_calls "$tmp" "docker build --tag agentar-bench -"
+  expect_fake_run "$tmp" 0 "" scripts/bench-image.sh --selftest
+  expect_docker_calls "$tmp" "docker build --tag agentar-bench -" \
+    "docker run --rm --network none --user $(id -u):$(id -g) --volume ${PWD}/bench/selftest.sh:/selftest.sh:ro agentar-bench bash /selftest.sh"
+  expect_fake_run "$tmp" 2 "usage: scripts/bench-image.sh [--selftest]" \
+    scripts/bench-image.sh --selftest --other
+  expect_docker_calls "$tmp"
+  rm -rf "$tmp"
+  trap - EXIT
+}
+
+# expect_fake_run <dir> <status> <text> [<VAR=value>...] <command>...: runs <command> with the
+# stand-ins in <dir>/bin first on PATH and the variables set; it must end with <status> and
+# print <text> (unless empty) to standard output or error, kept in <dir>/stdout and <dir>/stderr.
+# The calls of the docker stand-in go to <dir>/docker.log, emptied first.
+expect_fake_run() {
+  local dir="$1" want="$2" text="$3" status=0
+  shift 3
+  : >"${dir}/docker.log"
+  env -u FAKE_CHANGE -u FAKE_FAIL PATH="${dir}/bin:${PATH}" FAKE_LOG="${dir}/docker.log" "$@" \
+    >"${dir}/stdout" 2>"${dir}/stderr" || status=$?
+  if [ "$status" -ne "$want" ] ||
+    { [ -n "$text" ] && ! grep -q -F -- "$text" "${dir}/stdout" "${dir}/stderr"; }; then
+    echo "tests: $* ended with status ${status}, expected ${want} and '${text}', output:" >&2
+    cat "${dir}/stdout" "${dir}/stderr" >&2
+    exit 1
+  fi
+  echo "tests: as expected: $*"
+}
+
+# expect_docker_calls <dir> [<call>...]: the docker stand-in was called exactly so, in order.
+expect_docker_calls() {
+  local dir="$1"
+  shift
+  if ! printf '%s\n' "$@" | sed '/^$/d' | diff -u - "${dir}/docker.log" >&2; then
+    echo "tests: unexpected docker calls (-expected +actual)" >&2
+    exit 1
+  fi
+}
+
 check_tests() {
+  check_bench_image
   install_tool cargo-llvm-cov "$LLVM_COV_VERSION"
   step "tests: cargo llvm-cov (all tests, report in coverage/lcov.info)"
   # The report is written before the gate decides, so CI uploads it even when red. Files are

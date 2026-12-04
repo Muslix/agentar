@@ -1,0 +1,90 @@
+#!/usr/bin/env bash
+# Stand-in for the tools of the benchmark image, so scripts/ci.sh can check bench/selftest.sh and
+# scripts/bench-image.sh without Docker. It is linked under the name of each tool it replaces
+# (zstd, xz, zli, clp-s, dpkg-query, time, docker) and packs by copying bytes.
+#   FAKE_CHANGE=<tool>  <tool> adds a byte to what it unpacks; GNU time reports no peak memory
+#   FAKE_FAIL=<tool>    <tool> fails when it unpacks
+#   FAKE_LOG=<file>     docker appends its arguments to <file> and does nothing else
+set -euo pipefail
+
+tool="${0##*/}"
+
+case "$tool" in
+  docker)
+    echo "docker $*" >>"$FAKE_LOG"
+    exit 0
+    ;;
+  dpkg-query)
+    printf '%s' "0.0-fake"
+    exit 0
+    ;;
+  time)
+    # time -f <format> -o <file> <command>...: runs the command, writes a peak of 1024 KiB.
+    [ "$1" = -f ] && [ "$3" = -o ] || exit 2
+    report="$4"
+    shift 4
+    "$@"
+    if [ "${FAKE_CHANGE:-}" = time ]; then : >"$report"; else echo 1024 >"$report"; fi
+    exit 0
+    ;;
+esac
+
+case "${1:-}" in
+  -V | --version)
+    echo "${tool} fake v0.0.0"
+    exit 0
+    ;;
+esac
+
+# Values of -o and -O are outputs, values of the other listed options are skipped, and every
+# other argument that is not an option is an operand: a subcommand, input, archive or directory.
+outputs=()
+operands=()
+unpack=0
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    -o | -O) outputs+=("$2") && shift 2 ;;
+    -D | -l | --profile | --compressor | --compression-level) shift 2 ;;
+    -d) unpack=1 && shift ;;
+    x | decompress) unpack=1 && operands+=("$1") && shift ;;
+    -*) shift ;;
+    *) operands+=("$1") && shift ;;
+  esac
+done
+
+if [ "$unpack" -eq 1 ] && [ "${FAKE_FAIL:-}" = "$tool" ]; then
+  echo "${tool}: fails on purpose" >&2
+  exit 1
+fi
+
+# emit <file>: writes <file> to standard output, with one byte more when unpacking for
+# FAKE_CHANGE=<tool>.
+emit() {
+  cat "$1"
+  if [ "$unpack" -eq 1 ] && [ "${FAKE_CHANGE:-}" = "$tool" ]; then printf '\n'; fi
+}
+
+last="${operands[${#operands[@]}-1]}"
+case "${tool}:${operands[0]}" in
+  zstd:* | zli:compress | zli:decompress)
+    if [ -d "$last" ]; then echo trained >"${outputs[0]}"; else emit "$last" >"${outputs[0]}"; fi
+    ;;
+  zli:train)
+    for output in "${outputs[@]}"; do echo trained >"$output"; done
+    ;;
+  xz:*)
+    emit "$last"
+    ;;
+  clp-s:c)
+    mkdir -p "${operands[1]}"
+    cp "${operands[2]}" "${operands[1]}/archive"
+    ;;
+  clp-s:x)
+    mkdir -p "${operands[2]}"
+    emit "${operands[1]}/archive" >"${operands[2]}/archive_0_1.jsonl"
+    ;;
+  *)
+    echo "${tool}: unexpected arguments" >&2
+    exit 2
+    ;;
+esac
