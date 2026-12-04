@@ -45,6 +45,12 @@ are not JSON and the **lines without a format**: JSON lines that no format in th
 Their tool outputs count as other values; a high number there means the formats list needs an
 entry for those logs.
 
+The last rows count the **base64 images** of each source apart from the classes: their number,
+their bytes and their share of all bytes (`base64_images` with `strings` and `bytes` in the
+JSON). An image is a `"data":"…"` string of 1000 or more base64 characters, in any line, JSON or
+not; the rule is in [measuring.md](measuring.md#base64-images). Its bytes are also in a class,
+usually base64 or, when the same image came before, a long string seen before.
+
 ## Tool output fields per format
 
 Which fields hold tool outputs depends on the agent. The built-in list is

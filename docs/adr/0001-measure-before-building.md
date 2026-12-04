@@ -65,3 +65,11 @@ Rejected:
   command; the repo and its pull requests only ever see public data.
 - A no-go stops the project while little code exists; the measurements remain as a public,
   reproducible comparison of the tools.
+
+## Addendum (2026-12-04): thresholds per class of logs
+
+Real agent sessions can be largely base64 screenshots, which no text packer shrinks
+([ADR 0021](0021-base64-images-counted-and-measured-apart.md)). The go/no-go thresholds above
+therefore apply per class of logs, each decided on its own: **text-only agent logs**, measured
+by the ratios without images, and **agent logs with screenshots**, measured by the ratios with
+them. The decision text above is otherwise unchanged.

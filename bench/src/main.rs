@@ -80,7 +80,9 @@ enum Command {
     /// number of matches of a search on the packed output. It checks the SHA-256 of every file
     /// after unpacking, and whether a file that differs still holds the same JSON records; each
     /// tool gets the verdict yes, json-equal or no. A file that fails to pack or unpack on its
-    /// own is counted as failed, and the other files are still measured.
+    /// own is counted as failed, and the other files are still measured. When the files hold
+    /// base64 images (`"data":"..."` with 1000 or more base64 characters), every tool is measured
+    /// again on the files with every image emptied to `"data":""`.
     ///
     /// Writes results/<DATE>-<TESTSET>/values.json and values.md and prints the Markdown table.
     /// Next to them it writes analysis.json and analysis.md, what `bench analyze --json` and
@@ -94,7 +96,8 @@ enum Command {
     /// writes DIR/report.md: the machine (CPU, logical cores, memory), the tools with their
     /// versions, the test set and its split, one table per mode with size, ratio, the ratio
     /// against the baseline, pack and unpack time, peak memory and whether every file came back
-    /// byte for byte, then training and search times. The baseline is the first tool of the list
+    /// byte for byte, the share of base64 images in the files and in the baseline's output with
+    /// every ratio with and without them, then training and search times. The baseline is the first tool of the list
     /// (zstd -19 --long=31), compared in the same mode on the same files; on the measure split
     /// it is the first tool with the same pack and unpack commands that trains nothing.
     ///
