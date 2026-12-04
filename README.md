@@ -67,6 +67,11 @@ At its end it writes `report.md` as `bench report results/<date>-<testset>` does
 tool versions, and per mode the size, the ratio against `zstd -19 --long=31` on the same
 files, times, peak memory and bit-exactness of every tool
 ([ADR 0015](docs/adr/0015-bench-report-from-values-json.md)).
+Base64 screenshots (`"data":"…"` strings of 1000 or more base64 characters) are counted apart:
+`bench analyze` shows their share per source, and when a set holds any, `bench run` measures
+every tool again on the files with every image emptied, so the report shows each ratio with and
+without them and the share of the images in the output of zstd
+([ADR 0021](docs/adr/0021-base64-images-counted-and-measured-apart.md)).
 `cargo run -p bench -- proto <dir>` runs the field-stream prototype: it splits every JSON line
 into a skeleton and one stream of values per field path, builds every file again from the
 streams and checks its BLAKE3; lines that are not JSON are stored unchanged and counted as

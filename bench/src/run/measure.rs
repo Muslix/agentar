@@ -12,10 +12,11 @@ use sha2::{Digest, Sha256};
 
 use super::equal;
 use super::exec::{self, Usage};
-use super::render::{BitExact, Measured, Outcome, Run, ToolInfo};
-use super::split::Chunker;
+use super::render::{BitExact, Images, Measured, Outcome, Run, ToolInfo};
+use super::split::{Chunker, Split};
 use super::tar;
 use super::tools::{Files, Mode, Tool};
+use crate::images;
 
 /// Largest training sample in bytes: training files are cut at line boundaries (zstd uses at
 /// most the first 128 KiB of a sample).
@@ -30,6 +31,8 @@ pub struct Input {
     pub source: PathBuf,
     pub bytes: u64,
     pub sha256: [u8; 32],
+    /// Its base64 images.
+    pub images: images::Found,
 }
 
 /// The files and the scratch directory of a run.
@@ -41,7 +44,36 @@ pub struct Bench<'a> {
     pub measure: Vec<&'a Input>,
 }
 
-impl Bench<'_> {
+impl<'a> Bench<'a> {
+    /// The files of `inputs`, split by `split` (indices into `inputs`), working in `work`.
+    pub fn new(work: &'a Path, inputs: &'a [Input], split: &Split) -> Self {
+        let pick = |indices: &[usize]| -> Vec<&'a Input> {
+            indices
+                .iter()
+                .filter_map(|&index| inputs.get(index))
+                .collect()
+        };
+        Self {
+            work,
+            all: inputs.iter().collect(),
+            train: pick(&split.train),
+            measure: pick(&split.measure),
+        }
+    }
+
+    /// The base64 images of all files and of the measure split.
+    pub fn images(&self) -> Images {
+        let sum = |set: &[&Input]| {
+            set.iter().fold(images::Found::default(), |found, input| {
+                found.and(input.images)
+            })
+        };
+        Images {
+            all: sum(&self.all),
+            measure: sum(&self.measure),
+        }
+    }
+
     fn files(&self, files: Files) -> &[&Input] {
         match files {
             Files::All => &self.all,
@@ -546,6 +578,7 @@ mod tests {
             source,
             bytes,
             sha256,
+            images: images::Found::default(),
         }
     }
 

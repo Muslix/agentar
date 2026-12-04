@@ -166,6 +166,33 @@ zstd needs many samples to train: on the invented fixtures (four training files)
 fail. The entry `bench proto, zstd -19 per stream -D 110 KiB` makes a dictionary there, because
 each stream of each sample is a sample of its own. The public test set has enough for both.
 
+## Base64 images
+
+Agent sessions can carry screenshots as base64 inside the JSON, and they can be a large part of
+the bytes and of what zstd writes. A packer that only packs text better gains little on them, so
+every measurement shows how much of a set they are and every ratio with and without them
+([ADR 0021](adr/0021-base64-images-counted-and-measured-apart.md)).
+
+**The rule.** An image is the string value of a member written exactly as `"data":"…"` (no
+space, no escape in the key) of at least 1000 characters of `A-Z a-z 0-9 + / =` and nothing
+else: the matches of the extended regular expression `"data":"[A-Za-z0-9+/=]{1000,}"`, leftmost
+first and without overlaps, in every line, JSON or not. Its bytes are its characters between the
+quotes. This is how Claude Code writes the images it sends to the model
+(`{"type":"base64","media_type":"image/png","data":"…"}`), and the rule of the first manual count
+on real sessions, which used `grep -ohE` and `sed -E 's/…/"data":""/g'` with this expression;
+that count also counted the 9 bytes of `"data":"` and the closing quote of each match.
+Base64 under another key, after `data:…;base64,`, or with escaped slashes (`\/`) does not count.
+The base64 class of `bench analyze` and the base64 strings of the prototype are wider (any key,
+64 characters, see [analysis.md](analysis.md)); images are counted apart from them.
+
+`bench analyze` shows per source and in total the number of images, their bytes and their share
+of all bytes. `bench run` counts them in every file and writes them to `values.json`. When a file
+holds an image, it then writes every file again with the characters of every image left out
+(each image becomes `"data":""`, every other byte stays, as the `sed` command does) and measures
+**every tool of the list again** on those files, in the same modes, splits and training as on the
+files themselves; so a run on a set with images takes about twice as long. When no file holds an
+image, the files without images are the files themselves, and nothing is measured again.
+
 ## What is measured
 
 | Value | How |
@@ -254,6 +281,12 @@ made from it: [`run-values.md`](../bench/tests/golden/run-values.md). The layout
 | `failure` | the first of those failures (`pack` or `unpack`, and why), `null` without one |
 | `error` | instead of the numbers, when a step failed: `version`, `train`, `tar`, `pack`, `unpack` or `search`, and why |
 
+`images` holds the base64 images ([Base64 images](#base64-images)) of all files (`all`) and of
+the measure split (`measure`), each as `strings` and `bytes` (absent in an older `values.json`).
+`runs_without_images` holds every run again, in the order of `runs` and with the same fields, on
+the files with every image left out: `original_bytes` there are the bytes of those files. It is
+absent when the files hold no image.
+
 `proto` holds what the prototype finds in every file of the test set, the numbers of
 `bench proto --json` summed over the sources (absent in an older `values.json`): `lines` and
 `fallback_lines` (stored unchanged; the fallback rate is their quotient), `files_bit_exact`,
@@ -267,7 +300,8 @@ in its runs like those of every tool.
 
 `values.md` has the same numbers as Markdown tables: machine, tools with versions, verdicts and
 commands, split and changed inputs, and one row per run with the ratio
-`(original bytes - failed bytes) / total bytes`, the matches and the failed files.
+`(original bytes - failed bytes) / total bytes`, the matches and the failed files; then the
+images and, when there are any, the runs without them in the same table.
 
 `scripts/ci.sh tests` runs `bench run` on the fixtures with stand-ins for the tools, and
 `scripts/ci.sh acceptance` does the same with the release build and checks `values.json`,
@@ -294,6 +328,7 @@ gives [`report.md`](../bench/tests/golden/report.md). The sections:
 | Tools | name, version, threads, files, modes and the verdict `bit_exact` of every tool |
 | Test set | files and bytes of all files, of the measure split and of the train split; the seed; changed inputs |
 | Sizes and times | one table per mode: original and total bytes, ratio, ratio against the baseline, pack and unpack time, peak memory of each, and per run whether every file came back |
+| Base64 images | the images of all files and of the measure split: count, bytes, share of all bytes; for each baseline and mode its total bytes with and without images and the share of the images in its output (`(with - without) / with`); one table per mode with the total bytes, the ratio and the ratio against the baseline of every tool, each with and without images, and whether the files without images came back. Without images, a tool is compared with the baseline on the files without images. When the files hold no image, the numbers without images are those with them and the share is 0.0 %; a `values.json` older than the count says so |
 | Training | per tool that trains: training time, its peak memory and the dictionary bytes |
 | Search | per run with a search: its time, peak memory and the matches |
 | Columns | what the columns mean |

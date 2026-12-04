@@ -17,6 +17,10 @@
         "uuids": 1152,
         "other": 728,
         "not_json": 0
+      },
+      "base64_images": {
+        "strings": 0,
+        "bytes": 0
       }
     },
     {
@@ -36,6 +40,10 @@
         "uuids": 0,
         "other": 558,
         "not_json": 71
+      },
+      "base64_images": {
+        "strings": 0,
+        "bytes": 0
       }
     },
     {
@@ -55,6 +63,10 @@
         "uuids": 324,
         "other": 747,
         "not_json": 152
+      },
+      "base64_images": {
+        "strings": 0,
+        "bytes": 0
       }
     }
   ],
@@ -74,6 +86,10 @@
       "uuids": 1476,
       "other": 2033,
       "not_json": 223
+    },
+    "base64_images": {
+      "strings": 0,
+      "bytes": 0
     }
   }
 }

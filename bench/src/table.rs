@@ -81,6 +81,16 @@ pub fn hundredths(value: u128, unit: u128) -> String {
     fixed(value, unit, 100)
 }
 
+/// `part` of `whole` in percent with one decimal, rounded half up; `-` when `whole` is 0.
+pub fn percent(part: u64, whole: u64) -> String {
+    let share = fixed(u128::from(part).saturating_mul(100), u128::from(whole), 10);
+    if whole == 0 {
+        share
+    } else {
+        format!("{share} %")
+    }
+}
+
 /// `value / unit` with `scale` (10 or 100) steps per unit, rounded half up; `-` for unit 0.
 fn fixed(value: u128, unit: u128, scale: u128) -> String {
     let steps = value
@@ -147,5 +157,17 @@ mod tests {
         assert_eq!(tenths(0, 1024), "0.0");
         assert_eq!(tenths(1, 0), "-");
         assert_eq!(seconds(1.25), "1.250");
+    }
+
+    #[test]
+    fn percent_has_one_decimal_rounded_half_up() {
+        assert_eq!(percent(0, 0), "-");
+        assert_eq!(percent(0, 7), "0.0 %");
+        assert_eq!(percent(7, 7), "100.0 %");
+        assert_eq!(percent(1, 3), "33.3 %");
+        assert_eq!(percent(2, 3), "66.7 %");
+        assert_eq!(percent(1, 2000), "0.1 %");
+        assert_eq!(percent(1, 2001), "0.0 %");
+        assert_eq!(percent(u64::MAX, u64::MAX), "100.0 %");
     }
 }

@@ -144,6 +144,11 @@ fn output_has_numbers_and_source_names_only() {
                     let sum: u64 = classes.values().map(|bytes| bytes.as_u64().unwrap()).sum();
                     assert_eq!(sum, row["bytes"].as_u64().unwrap(), "{row}");
                 }
+                "base64_images" => {
+                    let images = value.as_object().expect("an object");
+                    assert_eq!(images.len(), 2);
+                    assert!(images.values().all(serde_json::Value::is_u64), "{row}");
+                }
                 _ => assert!(value.is_u64(), "{key}: {value}"),
             }
         }
@@ -222,7 +227,35 @@ fn empty_directory_has_no_shares() {
         .split('|')
         .map(str::trim)
         .collect();
-    assert_eq!(last, ["", "**lines without a format**", "0", ""]);
+    assert_eq!(last, ["", "**base64 image share**", "-", ""]);
+}
+
+/// A source with an invented screenshot of 1200 base64 characters and one without: the bytes
+/// and the share of the images per source and in total.
+#[test]
+fn base64_images_per_source() {
+    let scratch = Scratch::new("images");
+    let chars: String = "iVBORw0KGgo+/=".chars().cycle().take(1200).collect();
+    let image = format!(r#"{{"type":"image","source":{{"type":"base64","data":"{chars}"}}}}"#);
+    scratch.file("shots/s.jsonl", format!("{image}\n").as_bytes());
+    scratch.file("text/t.jsonl", b"{\"text\":\"no image\"}\n");
+    let report = json(&scratch.0, &[]);
+    let images = |row: &serde_json::Value| row["base64_images"].clone();
+    let found = serde_json::json!({"strings": 1, "bytes": 1200});
+    let none = serde_json::json!({"strings": 0, "bytes": 0});
+    assert_eq!(images(&report["sources"][0]), found);
+    assert_eq!(images(&report["sources"][1]), none);
+    assert_eq!(images(&report["total"]), found);
+    let table = success(&analyze(&scratch.0, &[]));
+    let rows: Vec<&str> = table.lines().rev().take(3).collect();
+    assert_eq!(
+        rows,
+        [
+            "| **base64 image share**                    | 95.7 % |  0.0 % | 94.2 % |",
+            "| **base64 image bytes**                    |   1200 |      0 |   1200 |",
+            "| **base64 images**                         |      1 |      0 |      1 |",
+        ]
+    );
 }
 
 #[test]

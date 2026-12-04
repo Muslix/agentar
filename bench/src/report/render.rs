@@ -2,8 +2,9 @@
 //! tool names and versions only, never a file name or line content; it describes and does not
 //! rate. Pure.
 
+use crate::images::Found;
 use crate::run::{
-    BitExact, Files, Measured, Mode, Outcome, Run, ToolInfo, Values, machine_table,
+    BitExact, Files, Images, Measured, Mode, Outcome, Run, ToolInfo, Values, machine_table,
     packed_original, ratio, strings,
 };
 use crate::table;
@@ -25,7 +26,15 @@ every other file came back with the same JSON records, else `no`. `(N failed)`: 
 to pack or unpack and are left out of the sizes and times. `failed: ...`: the step that failed; \
 the run has no numbers.\n\
 - **matches**: counted by the search of each tool, which counts different things; compare \
-search times within a mode, and counts only between runs of the same tool.\n";
+search times within a mode, and counts only between runs of the same tool.\n\
+- **image share**: the bytes of base64 images (`\"data\":\"...\"` strings of 1000 or more base64 \
+characters) over all bytes of the files. **images in the output**: (total bytes - total bytes \
+without images) / total bytes of the baseline. **without images**: the same tool on the files \
+with every image emptied to `\"data\":\"\"`, compared with the baseline on those files.\n";
+
+/// The section on images of a `values.json` written before they were counted.
+const NOT_COUNTED: &str = "\n## Base64 images\n\nNot counted: this `values.json` is older than \
+                           the count of images.\n";
 
 /// The report: machine, tools, test set, sizes and times per mode against the baseline,
 /// training, search, and what the columns mean.
@@ -44,6 +53,10 @@ pub fn markdown(values: &Values) -> String {
     for mode in Mode::both() {
         out.push_str(&results(values, mode, &baselines));
     }
+    out.push_str(&values.images.map_or_else(
+        || NOT_COUNTED.to_owned(),
+        |found| images(values, found, &baselines),
+    ));
     out.push_str(&training(values));
     out.push_str(&search(&values.runs));
     out.push_str(COLUMNS);
@@ -170,12 +183,182 @@ fn base<'a>(
     run: &Run,
 ) -> Option<(&'a Run, &'a Measured)> {
     let (_, name) = baselines.iter().find(|(files, _)| *files == run.files)?;
-    runs.iter().find_map(|other| match &other.outcome {
-        Outcome::Measured(measured) if other.tool == *name && other.mode == run.mode => {
-            Some((other, measured))
+    measured(runs, name, run.mode)
+}
+
+/// The run of `tool` in `mode`, if it was measured.
+fn measured<'a>(runs: &'a [Run], tool: &str, mode: Mode) -> Option<(&'a Run, &'a Measured)> {
+    runs.iter().find_map(|run| match &run.outcome {
+        Outcome::Measured(measured) if run.tool == tool && run.mode == mode => {
+            Some((run, measured))
         }
         _ => None,
     })
+}
+
+/// The base64 images: their share of the files and of the output of the baseline, and every
+/// ratio with and without them. Without images, the files are the files themselves when they
+/// hold no image.
+fn images(values: &Values, images: Images, baselines: &[(Files, &str)]) -> String {
+    let split = &values.split;
+    let row = |name: &str, found: Found, bytes: u64| {
+        vec![
+            name.to_owned(),
+            found.strings.to_string(),
+            found.bytes.to_string(),
+            bytes.to_string(),
+            table::percent(found.bytes, bytes),
+        ]
+    };
+    let rows = [
+        row(
+            "all",
+            images.all,
+            split.train_bytes.saturating_add(split.measure_bytes),
+        ),
+        row("measure", images.measure, split.measure_bytes),
+    ];
+    let header = strings(["files", "images", "image bytes", "bytes", "image share"]);
+    let (without, how): (&[Run], &str) = if images.all.bytes == 0 {
+        (
+            &values.runs,
+            "The files hold no image, so without images they are the same files and were not \
+             measured again: the numbers without images are those with them.",
+        )
+    } else {
+        (
+            &values.runs_without_images,
+            "Every tool was measured again on the files with every image emptied to \
+             `\"data\":\"\"`.",
+        )
+    };
+    let mut out = format!(
+        "\n## Base64 images\n\n{}\n{how}\n",
+        table::markdown(&header, &rows)
+    );
+    out.push_str(&in_the_output(&values.runs, without, baselines));
+    for mode in Mode::both() {
+        out.push_str(&with_and_without(&values.runs, without, mode, baselines));
+    }
+    out
+}
+
+/// What the images are of the output of each baseline, per mode: its total bytes with and
+/// without them. Empty without a baseline measured both ways.
+fn in_the_output(runs: &[Run], without: &[Run], baselines: &[(Files, &str)]) -> String {
+    let rows: Vec<Vec<String>> = Mode::both()
+        .into_iter()
+        .flat_map(|mode| {
+            baselines.iter().filter_map(move |&(files, name)| {
+                let (_, with) = measured(runs, name, mode)?;
+                let (_, less) = measured(without, name, mode)?;
+                Some(vec![
+                    table::cell(name),
+                    mode.name().to_owned(),
+                    files.name().to_owned(),
+                    with.total_bytes.to_string(),
+                    less.total_bytes.to_string(),
+                    output_share(with.total_bytes, less.total_bytes),
+                ])
+            })
+        })
+        .collect();
+    if rows.is_empty() {
+        return String::new();
+    }
+    let header = strings([
+        "baseline",
+        "mode",
+        "files",
+        "total bytes",
+        "total bytes without images",
+        "images in the output",
+    ]);
+    format!("\n{}", table::markdown(&header, &rows))
+}
+
+/// `with - without` over `with` in percent; negative when the output without images is larger.
+fn output_share(with: u64, without: u64) -> String {
+    with.checked_sub(without).map_or_else(
+        || format!("-{}", table::percent(without.saturating_sub(with), with)),
+        |less| table::percent(less, with),
+    )
+}
+
+/// Every run of one mode with and without images, empty when no tool ran in it.
+fn with_and_without(
+    runs: &[Run],
+    without: &[Run],
+    mode: Mode,
+    baselines: &[(Files, &str)],
+) -> String {
+    let rows: Vec<Vec<String>> = runs
+        .iter()
+        .filter(|run| run.mode == mode)
+        .map(|run| {
+            let less = without
+                .iter()
+                .find(|other| other.tool == run.tool && other.mode == mode);
+            let numbers = sizes(run, base(runs, baselines, run));
+            let fewer = less.map_or_else(Default::default, |less| {
+                sizes(less, base(without, baselines, less))
+            });
+            let [total, ratio, versus] = numbers;
+            let [fewer_total, fewer_ratio, fewer_versus] = fewer;
+            vec![
+                table::cell(&run.tool),
+                run.files.name().to_owned(),
+                total,
+                fewer_total,
+                ratio,
+                fewer_ratio,
+                versus,
+                fewer_versus,
+                less.map_or_else(String::new, outcome),
+            ]
+        })
+        .collect();
+    if rows.is_empty() {
+        return String::new();
+    }
+    let header = strings([
+        "tool",
+        "files",
+        "total bytes",
+        "without images",
+        "ratio",
+        "ratio without images",
+        "vs baseline",
+        "vs baseline without images",
+        "bit-exact without images",
+    ]);
+    format!(
+        "\n### {} with and without images\n\n{}",
+        mode.name(),
+        table::markdown(&header, &rows)
+    )
+}
+
+/// The total bytes, the ratio and the ratio against the baseline of a run; empty when it failed.
+fn sizes(run: &Run, base: Option<(&Run, &Measured)>) -> [String; 3] {
+    match &run.outcome {
+        Outcome::Measured(measured) => [
+            measured.total_bytes.to_string(),
+            ratio(run, measured),
+            base.map_or_else(String::new, |(base, numbers)| {
+                versus(run, measured, base, numbers)
+            }),
+        ],
+        Outcome::Failed { .. } => Default::default(),
+    }
+}
+
+/// Whether the files of a run came back, or why it failed.
+fn outcome(run: &Run) -> String {
+    match &run.outcome {
+        Outcome::Measured(measured) => verdict(run.file_count, measured),
+        Outcome::Failed { error, .. } => format!("failed: {}", table::cell(error)),
+    }
 }
 
 fn result_row(run: &Run, base: Option<(&Run, &Measured)>) -> Vec<String> {
@@ -333,6 +516,49 @@ mod tests {
         for gone in ["### per-file", "## Training", "## Search"] {
             assert!(!report.contains(gone), "{gone}: {report}");
         }
+    }
+
+    #[test]
+    fn without_images_the_numbers_are_those_with_them() {
+        let mut values = values();
+        values.images = Some(Images::default());
+        values.runs_without_images.clear();
+        let report = markdown(&values);
+        let row = |cells: &[&str]| {
+            report.lines().any(|line| {
+                let found: Vec<&str> = line
+                    .split(" | ")
+                    .map(|cell| cell.trim_matches(['|', ' ']))
+                    .collect();
+                found == cells
+            })
+        };
+        assert!(row(&["all", "0", "0", "1000000", "0.0 %"]), "{report}");
+        assert!(report.contains("The files hold no image, so without images"));
+        let zstd = [
+            "zstd -19 --long=31",
+            "tar",
+            "all",
+            "100000",
+            "100000",
+            "0.0 %",
+        ];
+        assert!(row(&zstd), "{report}");
+        let xz = [
+            "xz -9e", "all", "80000", "80000", "12.50", "12.50", "1.25", "1.25", "yes",
+        ];
+        assert!(row(&xz), "{report}");
+        values.images = None;
+        let report = markdown(&values);
+        assert!(report.contains(NOT_COUNTED), "{report}");
+        assert!(!report.contains("with and without images"), "{report}");
+    }
+
+    #[test]
+    fn images_in_the_output_of_the_baseline() {
+        assert_eq!(output_share(1000, 400), "60.0 %");
+        assert_eq!(output_share(1000, 1100), "-10.0 %");
+        assert_eq!(output_share(0, 0), "-");
     }
 
     #[test]
