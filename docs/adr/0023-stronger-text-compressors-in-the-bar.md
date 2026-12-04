@@ -41,6 +41,8 @@ nothing about context mixing).
   is measured with a shorter list (`--tools`) or on a faster machine.
 - Every report has these tools as reference points; ratios against the baseline stay against
   `zstd -19 --long=31`.
-- The upper bound from context mixing on a sample, in bits per byte, is follow-up work: it needs
-  a fixed sample, a decision on its size and level, and a column for bits per byte in
-  `bench report`.
+- `bench report` shows bits per byte next to the ratio, the measure context-mixing compressors
+  are compared by.
+- The upper bound from context mixing on a sample, in bits per byte, is follow-up work (LP-57):
+  a fixed sample of about 4 MB from the measure split, smaller (at least 2 MB) if packing and
+  unpacking it with paq8px takes more than 30 minutes.
