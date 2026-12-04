@@ -115,15 +115,19 @@ fn output_holds_no_string_from_the_fixtures() {
     found.retain(|text| text.len() >= 8);
     assert!(found.len() > 80, "only {} strings", found.len());
 
-    let table = success(&analyze(Path::new(FIXTURES), &[]));
-    let report = json(Path::new(FIXTURES), &[]).to_string();
-    for text in &found {
-        assert!(!table.contains(text.as_str()), "table shows {text:?}");
-        assert!(!report.contains(text.as_str()), "JSON shows {text:?}");
-    }
-    for name in ["session", "trace", "archive", "jsonl"] {
-        assert!(!table.contains(name), "{name}");
-        assert!(!report.contains(name), "{name}");
+    let outputs = [
+        success(&analyze(Path::new(FIXTURES), &[])),
+        json(Path::new(FIXTURES), &[]).to_string(),
+        success(&analyze(Path::new(FIXTURES), &["--near-duplicates"])),
+        json(Path::new(FIXTURES), &["--near-duplicates"]).to_string(),
+    ];
+    for output in &outputs {
+        for text in &found {
+            assert!(!output.contains(text.as_str()), "output shows {text:?}");
+        }
+        for name in ["session", "trace", "archive", "jsonl"] {
+            assert!(!output.contains(name), "{name}");
+        }
     }
 }
 
@@ -283,4 +287,102 @@ fn missing_directory_is_an_error() {
     let stderr = failure(&analyze(&missing, &[]));
     let expected = format!("bench analyze: {}: ", missing.display());
     assert!(stderr.starts_with(&expected), "{stderr}");
+}
+
+/// The long strings of a source, in a line each: `{"text":"…"}`.
+fn lines(texts: &[&str]) -> Vec<u8> {
+    texts
+        .iter()
+        .flat_map(|text| format!("{{\"text\":\"{text}\"}}\n").into_bytes())
+        .collect()
+}
+
+/// Two sources: `a` holds a long string, its exact copy, a copy with eight bytes changed and
+/// a string with nothing in common; `b` holds the same long string again, new in its source.
+fn near_scratch(name: &str) -> Scratch {
+    let scratch = Scratch::new(name);
+    let numbers: Vec<String> = (0..125).map(|number| format!("{number:08}")).collect();
+    let text = numbers.concat();
+    let edited = text.replacen("00000050", "abcdefgh", 1);
+    let other = "word ".repeat(40);
+    scratch.file("a/1.jsonl", &lines(&[&text, &text]));
+    scratch.file("a/2.jsonl", &lines(&[&edited, &other]));
+    scratch.file("b/1.jsonl", &lines(&[&text]));
+    scratch
+}
+
+#[test]
+fn near_duplicates_per_source() {
+    let scratch = near_scratch("near");
+    let report = json(&scratch.0, &["--near-duplicates"]);
+    let count = |row: &serde_json::Value, tier: &str| {
+        (row[tier]["strings"].as_u64(), row[tier]["bytes"].as_u64())
+    };
+    let (a, b, total) = (
+        &report["sources"][0],
+        &report["sources"][1],
+        &report["total"],
+    );
+    assert_eq!(
+        (a["source"].as_str(), a["files"].as_u64()),
+        (Some("a"), Some(2))
+    );
+    assert_eq!(count(a, "exact_duplicates"), (Some(1), Some(1000)));
+    assert_eq!(count(a, "difference_under_10"), (Some(1), Some(1000)));
+    assert_eq!(count(a, "difference_10_to_30"), (Some(0), Some(0)));
+    assert_eq!(count(a, "new"), (Some(2), Some(1200)));
+    assert_eq!(count(b, "new"), (Some(1), Some(1000)));
+    assert_eq!(count(total, "new"), (Some(3), Some(2200)));
+    assert_eq!(count(total, "long_strings"), (Some(5), Some(4200)));
+    let near = &a["difference_under_10"];
+    assert!(
+        near["zstd_delta"].as_u64() < near["zstd_alone"].as_u64(),
+        "{near}"
+    );
+    assert_eq!(a["exact_duplicates"]["zstd_alone"], 0);
+}
+
+#[test]
+fn near_duplicates_print_numbers_and_source_names_only() {
+    let scratch = near_scratch("near-output");
+    let report = json(&scratch.0, &["--near-duplicates"]);
+    let rows = report["sources"].as_array().unwrap();
+    for row in rows.iter().chain([&report["total"]]) {
+        for (key, value) in row.as_object().expect("an object") {
+            match value {
+                serde_json::Value::Object(sizes) => {
+                    assert_eq!(sizes.len(), 4, "{key}");
+                    assert!(sizes.values().all(serde_json::Value::is_u64), "{key}");
+                }
+                _ if key == "source" => assert!(value.is_string()),
+                _ => assert!(value.is_u64(), "{key}: {value}"),
+            }
+        }
+    }
+
+    let table = success(&analyze(&scratch.0, &["--near-duplicates"]));
+    let headings: Vec<&str> = table
+        .lines()
+        .filter(|line| line.starts_with("## "))
+        .collect();
+    assert_eq!(headings, ["## a", "## b", "## total"]);
+    assert!(
+        table.contains("\n2 files, 3248 bytes, long strings 98.5 % of them.\n"),
+        "{table}"
+    );
+    assert!(
+        table.contains("| exact duplicates      |       1 |  1000 |  31.3 % |          - |"),
+        "{table}"
+    );
+}
+
+#[test]
+fn near_duplicates_ignore_formats() {
+    let out = analyze(
+        Path::new(FIXTURES),
+        &["--near-duplicates", "--formats", "formats.json"],
+    );
+    assert_eq!(out.status.code(), Some(2), "{out:?}");
+    let stderr = String::from_utf8(out.stderr).expect("UTF-8");
+    assert!(stderr.contains("cannot be used with"), "{stderr}");
 }

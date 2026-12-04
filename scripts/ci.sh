@@ -755,6 +755,8 @@ check_acceptance() {
   expect_output "${GOLDEN}/proto-json.stdout" proto bench/fixtures/ --json
   expect_output "${GOLDEN}/analyze-table.stdout" analyze bench/fixtures/
   expect_output "${GOLDEN}/analyze-json.stdout" analyze bench/fixtures/ --json
+  expect_output "${GOLDEN}/analyze-near-table.stdout" analyze bench/fixtures/ --near-duplicates
+  expect_output "${GOLDEN}/analyze-near-json.stdout" analyze bench/fixtures/ --near-duplicates --json
 
   check_fetch_acceptance
   check_run_acceptance
