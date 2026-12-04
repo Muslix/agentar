@@ -24,7 +24,7 @@ use clap::{Parser, Subcommand};
 ///
 /// Output is numbers only (sizes, ratios, times, counts), never the content of a log line.
 #[derive(Debug, Parser)]
-#[command(name = "bench", arg_required_else_help = true)]
+#[command(name = "bench", version, arg_required_else_help = true)]
 struct Cli {
     #[command(subcommand)]
     command: Command,
@@ -113,6 +113,10 @@ enum Command {
     ///
     /// Prints numbers and source names only, never file names or line content. Fails when a
     /// file does not come back byte for byte.
+    ///
+    /// `bench proto pack`, `unpack` and `train` are the prototype as a packer, which
+    /// `bench run` measures (bench/tools.json): every stream compressed with zstd -19 on its
+    /// own, with or without a dictionary.
     Proto(proto::Args),
 }
 

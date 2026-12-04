@@ -71,6 +71,31 @@
       "pack": "rm -rf \"$OUT.d\" && clp-s c --single-file-archive --compression-level 19 \"$OUT.d\" \"$IN\" && mv \"$OUT.d\"/* \"$OUT\" && rmdir \"$OUT.d\"",
       "unpack": "rm -rf \"$OUT.d\" && clp-s x --ordered \"$IN\" \"$OUT.d\" && mv \"$OUT.d\"/*.jsonl \"$OUT\" && rmdir \"$OUT.d\"",
       "search": "clp-s s --count \"$IN\" '*: \"*error*\"' > \"$OUT.json\" && awk -F'\"count\":' 'NF > 1 { n += $2 } END { print n + 0 }' \"$OUT.json\" > \"$OUT\""
+    },
+    {
+      "name": "bench proto, zstd -19 per stream",
+      "version": "bench --version",
+      "threads": 1,
+      "files": "all",
+      "pack": "bench proto pack \"$IN\" \"$OUT\"",
+      "unpack": "bench proto unpack \"$IN\" \"$OUT\""
+    },
+    {
+      "name": "bench proto, zstd -19 per stream (measure split)",
+      "version": "bench --version",
+      "threads": 1,
+      "files": "measure",
+      "pack": "bench proto pack \"$IN\" \"$OUT\"",
+      "unpack": "bench proto unpack \"$IN\" \"$OUT\""
+    },
+    {
+      "name": "bench proto, zstd -19 per stream -D 110 KiB",
+      "version": "bench --version",
+      "threads": 1,
+      "files": "measure",
+      "train": "bench proto train \"$SAMPLES\" \"$DICT\"",
+      "pack": "bench proto pack --dict \"$DICT\" \"$IN\" \"$OUT\"",
+      "unpack": "bench proto unpack --dict \"$DICT\" \"$IN\" \"$OUT\""
     }
   ]
 }

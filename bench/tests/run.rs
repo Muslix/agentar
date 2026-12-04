@@ -28,7 +28,7 @@ const SYSTEM_PATH: &str = "/usr/bin:/bin";
 /// The tools of the benchmark image that the built-in list calls, as stand-ins.
 const TOOLS: &[&str] = &["zstd", "xz", "zli", "clp-s", "dpkg-query"];
 /// The runs of the built-in list: two per tool, one for clp-s, which runs file by file only.
-const BUILT_IN_RUNS: usize = 15;
+const BUILT_IN_RUNS: usize = 21;
 
 /// A scratch repository root, removed when the test ends.
 struct Root(PathBuf);
@@ -80,9 +80,11 @@ impl Root {
             .expect("the bench binary starts")
     }
 
-    /// The stand-ins for the tools of the image and GNU time, then the system.
+    /// The stand-ins for the tools of the image and GNU time, the bench under test, then the
+    /// system.
     fn fake_path(&self) -> String {
         let bin = self.bin("bin", &[TOOLS, &["time"]].concat(), &[]);
+        symlink(env!("CARGO_BIN_EXE_bench"), bin.join("bench")).unwrap();
         format!("{}:{SYSTEM_PATH}", bin.display())
     }
 
@@ -172,7 +174,7 @@ fn tools(list: &[String]) -> String {
 
 /// Size of the tar archive of the fixtures: a header and the padded content per file, then
 /// two zero blocks.
-const FIXTURES_TAR: u64 = 512 + 1536 + 512 + 3584 + 512 + 2048 + 1024;
+const FIXTURES_TAR: u64 = 512 + 1536 + 512 + 3584 + 512 + 2048 + 512 + 1536 + 512 + 1536 + 1024;
 
 /// The entry of `tool` in the tools of `values.json`.
 fn tool_info<'a>(values: &'a Value, tool: &str) -> &'a Value {
@@ -184,28 +186,42 @@ fn tool_info<'a>(values: &'a Value, tool: &str) -> &'a Value {
         .unwrap()
 }
 
+/// The packed and dictionary bytes of a run on the fixtures: known for the stand-ins, which
+/// copy; only checked to be there for the prototype, which really packs.
+fn fixture_sizes(tool: &str, mode: &str, run: &Value, trained: bool) -> (u64, u64) {
+    let copied = match (mode, run["files"] == "all") {
+        ("tar", true) => FIXTURES_TAR,
+        ("tar", false) => 512 + 3584 + 1024,
+        (_, true) => 8822,
+        (_, false) => 3347,
+    };
+    if !tool.starts_with("bench proto") {
+        let dictionary = if trained && !tool.contains("lz") {
+            8
+        } else {
+            0
+        };
+        return (copied, dictionary);
+    }
+    let packed = run["packed_bytes"].as_u64().unwrap();
+    let dictionary = run["dictionary_bytes"].as_u64().unwrap();
+    assert!(packed > 0 && packed < copied, "{tool} {mode}");
+    assert_eq!(dictionary > 0, trained, "{tool} {mode}");
+    (packed, dictionary)
+}
+
 /// One run on the fixtures with the stand-ins, which pack by copying: every size is known.
 /// Trained zstd dictionaries hold `trained\n`; the lz profile of `zli` needs none to unpack.
 fn check_fixture_run(info: &Value, mode: &str, run: &Value) {
     let tool = info["name"].as_str().unwrap();
     let all = run["files"] == "all";
     let trained = !info["train"].is_null();
-    let packed = match (mode, all) {
-        ("tar", true) => FIXTURES_TAR,
-        ("tar", false) => 512 + 3584 + 1024,
-        (_, true) => 6363,
-        (_, false) => 3347,
-    };
-    let dictionary = if trained && !tool.contains("lz") {
-        8
-    } else {
-        0
-    };
-    let count = if all { 3 } else { 1 };
+    let (packed, dictionary) = fixture_sizes(tool, mode, run, trained);
+    let count = if all { 5 } else { 1 };
     let expected = serde_json::json!({
         "file_count": count,
         "files_identical": count,
-        "original_bytes": if all { 6363 } else { 3347 },
+        "original_bytes": if all { 8822 } else { 3347 },
         "packed_bytes": packed,
         "dictionary_bytes": dictionary,
         "total_bytes": packed.saturating_add(dictionary),
@@ -312,8 +328,8 @@ fn fixtures_with_the_built_in_tools() {
     let split = serde_json::json!({
         "seed": "agentar-split-1",
         "measure_percent": 20,
-        "train_files": 2,
-        "train_bytes": 3016,
+        "train_files": 4,
+        "train_bytes": 5475,
         "measure_files": 1,
         "measure_bytes": 3347,
     });
@@ -342,7 +358,13 @@ fn check_fixture_tools(values: &Value) {
         .map(|tool| &tool["version"])
         .collect();
     let (zstd, xz, zli) = ("zstd fake v0.0.0", "xz fake v0.0.0", "zli fake v0.0.0");
-    assert_eq!(versions, [zstd, xz, zstd, zstd, zstd, zli, zli, "0.0-fake"]);
+    let bench = concat!("bench ", env!("CARGO_PKG_VERSION"));
+    assert_eq!(
+        versions,
+        [
+            zstd, xz, zstd, zstd, zstd, zli, zli, "0.0-fake", bench, bench, bench
+        ]
+    );
     for info in values["tools"].as_array().unwrap() {
         assert_eq!(info["bit_exact"], "yes", "{info}");
     }
@@ -417,6 +439,7 @@ fn gnu_time_must_be_there_and_report_the_peak() {
     let root = Root::new("time");
     root.fixtures("fixtures");
     let bin = root.bin("no-time", TOOLS, &["sh", "bash"]);
+    symlink(env!("CARGO_BIN_EXE_bench"), bin.join("bench")).unwrap();
     let out = root.run(&bin.display().to_string(), &[], &["fixtures"]);
     assert_eq!(out.status.code(), Some(1), "{out:?}");
     let first_step = |values: &Value, tool: &str| {
@@ -700,12 +723,12 @@ fn a_tool_that_changes_its_input_spoils_the_run() {
     assert_eq!(out.status.code(), Some(1), "{out:?}");
     let stderr = text(&out.stderr);
     assert!(
-        stderr.contains("bench run: 3 of 3 input files changed during the run, fetch the test set again, see results/"),
+        stderr.contains("bench run: 5 of 5 input files changed during the run, fetch the test set again, see results/"),
         "{stderr}"
     );
     let values = root.values("fixtures");
-    assert_eq!(values["inputs_changed"], 3);
-    assert!(text(&out.stdout).contains("Input files changed during the run: 3."));
+    assert_eq!(values["inputs_changed"], 5);
+    assert!(text(&out.stdout).contains("Input files changed during the run: 5."));
 }
 
 #[test]

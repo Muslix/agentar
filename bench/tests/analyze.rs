@@ -131,11 +131,13 @@ fn output_holds_no_string_from_the_fixtures() {
 fn output_has_numbers_and_source_names_only() {
     let report = json(Path::new(FIXTURES), &[]);
     let rows = report["sources"].as_array().expect("a list");
-    assert_eq!(rows.len(), 2);
+    assert_eq!(rows.len(), 3);
     for row in rows.iter().chain([&report["total"]]) {
         for (key, value) in row.as_object().expect("an object") {
             match key.as_str() {
-                "source" => assert!(["agent-a", "agent-b"].contains(&value.as_str().unwrap())),
+                "source" => {
+                    assert!(["agent-a", "agent-b", "agent-c"].contains(&value.as_str().unwrap()));
+                }
                 "classes" => {
                     let classes = value.as_object().expect("an object");
                     assert_eq!(classes.len(), 9);

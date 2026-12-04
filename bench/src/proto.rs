@@ -6,8 +6,11 @@
 //! UUIDs become 16 bytes and timestamps of RFC 3339 the difference to the one before in their
 //! path, each only when its code gives it back as written.
 
+mod base64;
+mod bytes;
 mod codes;
 mod json;
+mod pack;
 mod render;
 mod store;
 mod streams;
@@ -19,35 +22,125 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use store::Store;
-use streams::{Counts, Streams};
+pub use streams::Counts;
+use streams::Streams;
 
 use crate::sources::{self, in_source};
 
 /// Arguments of `bench proto`.
 #[derive(Debug, Clone, PartialEq, Eq, clap::Args)]
+#[command(args_conflicts_with_subcommands = true, subcommand_negates_reqs = true)]
 pub struct Args {
+    #[command(subcommand)]
+    step: Option<Step>,
     /// Directory of logs, one subdirectory per source
-    dir: PathBuf,
+    #[arg(required = true)]
+    dir: Option<PathBuf>,
     /// Print JSON instead of a Markdown table
     #[arg(long)]
     json: bool,
 }
 
-/// Splits and rebuilds every file in the directory and returns the table or the JSON to print.
-/// Fails when a file cannot be read or does not come back byte for byte.
+/// The prototype as a packer, for `bench run` (bench/tools.json).
+#[derive(Debug, Clone, PartialEq, Eq, clap::Subcommand)]
+enum Step {
+    /// Pack one file or a tar archive: every stream compressed with zstd -19 on its own
+    ///
+    /// The members of a tar archive are split as one text, so value streams and long strings
+    /// cover every file; tar headers and padding stay as they are. Base64 in long strings is
+    /// stored as the bytes it decodes to when it encodes back to the same text. Packing
+    /// unpacks again and compares; if the input does not come back byte for byte, it is packed
+    /// unchanged. Not the archive format of agentar.
+    Pack(Files),
+    /// Unpack what `bench proto pack` packed, with the same dictionary
+    Unpack(Files),
+    /// Train a zstd dictionary of at most 110 KiB on the streams of sample files
+    ///
+    /// Every file in SAMPLES is split as `bench proto pack` splits its input; each of its
+    /// streams is one sample. Writes an empty dictionary when zstd finds the samples too few or
+    /// too small for one.
+    Train(Train),
+}
+
+/// The files of `pack` and `unpack`.
+#[derive(Debug, Clone, PartialEq, Eq, clap::Args)]
+struct Files {
+    /// Dictionary written by `bench proto train`
+    #[arg(long, value_name = "FILE")]
+    dict: Option<PathBuf>,
+    /// File to read
+    input: PathBuf,
+    /// File to write
+    output: PathBuf,
+}
+
+/// The paths of `train`.
+#[derive(Debug, Clone, PartialEq, Eq, clap::Args)]
+struct Train {
+    /// Directory of sample files
+    samples: PathBuf,
+    /// Dictionary to write
+    dict: PathBuf,
+}
+
+/// Runs a step of the packer, or splits and rebuilds every file in the directory and returns
+/// the table or the JSON to print. Fails when a file cannot be read or does not come back byte
+/// for byte.
 pub fn run(args: &Args) -> io::Result<String> {
-    let sources = count(&args.dir)
-        .map_err(|err| io::Error::new(err.kind(), format!("{}: {err}", args.dir.display())))?;
-    let mut total = Counts::default();
-    for (_, counts) in &sources {
-        total.add(counts);
+    if let Some(step) = &args.step {
+        return run_step(step).map(|()| String::new());
     }
+    let dir = args.dir.clone().unwrap_or_default();
+    let sources = count(&dir)
+        .map_err(|err| io::Error::new(err.kind(), format!("{}: {err}", dir.display())))?;
+    let total = sum(&sources);
     check(&total)?;
     Ok(if args.json {
         render::json(&sources, &total)?
     } else {
         render::table(&sources, &total)
     })
+}
+
+/// The numbers of the prototype over every source in `dir`, for `bench run`.
+pub fn totals(dir: &Path) -> io::Result<Counts> {
+    count(dir).map(|sources| sum(&sources))
+}
+
+/// The sum of the numbers of every source.
+fn sum(sources: &[(String, Counts)]) -> Counts {
+    let mut total = Counts::default();
+    for (_, counts) in sources {
+        total.add(counts);
+    }
+    total
+}
+
+/// Packs, unpacks or trains, reading and writing the files the step names.
+fn run_step(step: &Step) -> io::Result<()> {
+    match step {
+        Step::Pack(files) => convert(files, pack::pack),
+        Step::Unpack(files) => convert(files, pack::unpack),
+        Step::Train(train) => {
+            let entries: io::Result<Vec<PathBuf>> = fs::read_dir(&train.samples)?
+                .map(|entry| entry.map(|entry| entry.path()))
+                .collect();
+            let mut paths = entries?;
+            paths.sort();
+            let samples: Vec<Vec<u8>> = paths.iter().map(fs::read).collect::<io::Result<_>>()?;
+            fs::write(&train.dict, pack::train(&samples))
+        }
+    }
+}
+
+/// Writes `output` from `input` and the dictionary through `step`.
+fn convert(files: &Files, step: fn(&[u8], &[u8]) -> io::Result<Vec<u8>>) -> io::Result<()> {
+    let dict = files
+        .dict
+        .as_ref()
+        .map_or_else(|| Ok(Vec::new()), fs::read)?;
+    let output = step(&fs::read(&files.input)?, &dict)?;
+    fs::write(&files.output, output)
 }
 
 /// The counts of every source in `dir`. Each file is split and rebuilt on its own, with one

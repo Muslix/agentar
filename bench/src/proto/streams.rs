@@ -9,7 +9,7 @@
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use super::codes::{self, Codes, Kind, Reader};
 use super::json;
@@ -158,6 +158,41 @@ impl Streams {
             .is_some_and(|file| blake3::hash(&file) == self.checksum)
     }
 
+    /// The streams to keep, each with its name: `s` the skeletons, `f` the fallback, and for
+    /// each path `v` and the path for its values and `c` and the path for its codes. Empty
+    /// streams are left out.
+    pub fn parts(&self) -> Vec<(Vec<u8>, &[u8])> {
+        let mut parts = vec![
+            (b"s".to_vec(), self.skeletons.as_slice()),
+            (b"f".to_vec(), self.fallback.as_slice()),
+        ];
+        for (path, stream) in &self.values {
+            parts.push(([b"v", path.as_slice()].concat(), stream.text.as_slice()));
+            parts.push(([b"c", path.as_slice()].concat(), stream.codes.bytes()));
+        }
+        parts.retain(|(_, bytes)| !bytes.is_empty());
+        parts
+    }
+
+    /// The streams of a file that ends with a newline, read back from the parts that
+    /// [`Self::parts`] named, only to rebuild the file. `None` for a name it does not write.
+    pub fn from_parts(parts: Vec<(Vec<u8>, Vec<u8>)>) -> Option<Self> {
+        let mut streams = Self::split(b"", &mut Store::default());
+        for (name, bytes) in parts {
+            match name.split_first()? {
+                (&b's', []) => streams.skeletons = bytes,
+                (&b'f', []) => streams.fallback = bytes,
+                (&b'v', path) => streams.values.entry(path.to_vec()).or_default().text = bytes,
+                (&b'c', path) => {
+                    let stream = streams.values.entry(path.to_vec()).or_default();
+                    stream.codes = Codes::from_bytes(bytes);
+                }
+                _ => return None,
+            }
+        }
+        Some(streams)
+    }
+
     /// The numbers of this file, rebuilt with `store`. The store itself counts on its own,
     /// once per source: [`Counts::store`].
     pub fn counts(&self, store: &Store) -> Counts {
@@ -188,7 +223,7 @@ impl Streams {
 
 /// The numbers of one file or the sum of several. Stream sizes count the newline after every
 /// record.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 pub struct Counts {
     pub files: u64,
     /// Files whose rebuild has the BLAKE3 of the original.
@@ -223,16 +258,26 @@ pub struct Counts {
     /// store; negative when long strings seldom repeat. A file counts what its references save,
     /// the store what it holds.
     pub dedup_saved_bytes: i64,
+    /// Stored strings that hold base64 ([`base64`](super::base64)).
+    pub base64_strings: u64,
+    /// Their base64, without quotes and `data:` prefix: the bytes before unpacking.
+    pub base64_bytes: u64,
+    /// The bytes that base64 decodes to: after unpacking, as the store keeps them.
+    pub base64_binary_bytes: u64,
 }
 
 impl Counts {
     /// The numbers of the store of a source.
     pub fn store(store: &Store) -> Self {
         let bytes = store.bytes();
+        let base64 = store.base64();
         Self {
             stored_strings: len_u64(store.len()),
             store_bytes: len_u64(bytes),
             dedup_saved_bytes: 0_i64.saturating_sub_unsigned(len_u64(bytes)),
+            base64_strings: base64.strings,
+            base64_bytes: base64.text_bytes,
+            base64_binary_bytes: base64.binary_bytes,
             ..Self::default()
         }
     }
@@ -256,6 +301,9 @@ impl Counts {
             (&mut self.long_strings, other.long_strings),
             (&mut self.stored_strings, other.stored_strings),
             (&mut self.store_bytes, other.store_bytes),
+            (&mut self.base64_strings, other.base64_strings),
+            (&mut self.base64_bytes, other.base64_bytes),
+            (&mut self.base64_binary_bytes, other.base64_binary_bytes),
         ] {
             *sum = sum.saturating_add(value);
         }
@@ -353,6 +401,9 @@ mod tests {
                 stored_strings: 0,
                 store_bytes: 0,
                 dedup_saved_bytes: 0,
+                base64_strings: 0,
+                base64_bytes: 0,
+                base64_binary_bytes: 0,
             }
         );
         let mut sum = counts;
@@ -376,6 +427,25 @@ mod tests {
         }
         assert_eq!(split(b"").0.lines, 0);
         assert_eq!(split(b"\n").0.fallback_lines, 1);
+    }
+
+    #[test]
+    fn streams_come_back_from_their_parts() {
+        let mut store = Store::default();
+        let file = b"{\"id\":\"6f1c2a3b-0000-4000-8000-000000000001\",\"n\":1}\nnot json\n";
+        let streams = Streams::split(file, &mut store);
+        let parts = streams.parts();
+        let names: Vec<&[u8]> = parts.iter().map(|(name, _)| name.as_slice()).collect();
+        assert_eq!(names, [&b"s"[..], b"f", b"v\x01id", b"c\x01id", b"v\x01n"]);
+        let owned = parts
+            .iter()
+            .map(|(name, bytes)| (name.clone(), bytes.to_vec()))
+            .collect();
+        let back = Streams::from_parts(owned).unwrap();
+        assert_eq!(back.rebuild(&store).as_deref(), Some(&file[..]));
+        for name in [&b""[..], b"x", b"s1", b"f1"] {
+            assert!(Streams::from_parts(vec![(name.to_vec(), Vec::new())]).is_none());
+        }
     }
 
     #[test]

@@ -107,6 +107,19 @@ impl Codes {
     pub fn len(&self) -> usize {
         self.bytes.len()
     }
+
+    /// The code stream as bytes, to store it.
+    pub fn bytes(&self) -> &[u8] {
+        &self.bytes
+    }
+
+    /// A code stream read back from its bytes, only to rebuild values from it.
+    pub fn from_bytes(bytes: Vec<u8>) -> Self {
+        Self {
+            bytes,
+            last: Last::default(),
+        }
+    }
 }
 
 /// Reads a code stream in the order it was written.

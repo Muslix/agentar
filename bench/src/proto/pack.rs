@@ -1,0 +1,540 @@
+//! The prototype as a packer: every stream of [`Streams`] and the [`Store`] compressed with
+//! zstd on its own, with or without a dictionary, so that `bench run` measures it next to the
+//! other tools. Pure: gets bytes, knows no files. Not the archive format of phase L1.
+//!
+//! The input is one file, or a tar archive as `bench run` writes one: then the members are its
+//! files, and the tar headers, the padding and the end of the archive stay as they are, in a
+//! stream of their own. The files are split as one text, each ending with a newline, so the
+//! value stream of a path and the store of long strings cover every file. Packing rebuilds the
+//! input from what it packed and compares; if it does not come back byte for byte, the input is
+//! packed unchanged instead.
+//!
+//! The packed bytes: [`MAGIC`], then frames, each a kind byte ([`STORED`] or [`ZSTD`]), the
+//! length before and the length after compression ([`bytes::put_len`]) and the bytes. The
+//! first frame is the index: [`FILE`], [`TAR`] or [`RAW`], the number of members and per member its lines
+//! and whether its last line has no newline, then the names of the streams. Then the frame of
+//! the tar headers, the two of the store and one per stream, in the order of the index.
+
+use std::io;
+
+use super::bytes::{put_len, take, take_len};
+use super::store::Store;
+use super::streams::Streams;
+
+/// The zstd level of every stream.
+pub const LEVEL: i32 = 19;
+/// The largest dictionary `train` writes: 110 KiB, the default of `zstd --train`.
+pub const DICT_BYTES: usize = 112_640;
+
+/// The start of every packed file of the prototype, with its version.
+const MAGIC: &[u8] = b"agentar-proto-1\n";
+/// A frame kept as it is: compression would not make it smaller.
+const STORED: u8 = 0;
+/// A frame compressed with zstd.
+const ZSTD: u8 = 1;
+/// The size of a tar block.
+const BLOCK: usize = 512;
+
+/// The input was one file.
+const FILE: u8 = 0;
+/// The input was a tar archive: the frame holds its headers, padding and end.
+const TAR: u8 = 1;
+/// The input is in the frame unchanged: the split did not give it back.
+const RAW: u8 = 2;
+
+/// An input split for packing.
+struct Split {
+    /// [`FILE`], [`TAR`] or [`RAW`].
+    shape: u8,
+    /// The tar headers, padding and end, or the whole input when raw.
+    frame: Vec<u8>,
+    /// Per file: its lines, and whether its last line has no newline.
+    members: Vec<(usize, bool)>,
+    streams: Streams,
+    store: Store,
+}
+
+impl Split {
+    /// Splits `input`: as a tar archive when it is one, else as one file.
+    fn new(input: &[u8]) -> Self {
+        let (shape, frame, files) = match tar_split(input) {
+            Some((frame, files)) => (TAR, frame, files),
+            None => (FILE, Vec::new(), vec![input]),
+        };
+        let mut text = Vec::with_capacity(input.len());
+        let mut members = Vec::with_capacity(files.len());
+        for file in files {
+            text.extend_from_slice(file);
+            let unterminated = !file.is_empty() && !file.ends_with(b"\n");
+            if unterminated {
+                text.push(b'\n');
+            }
+            let lines = file.split_inclusive(|&byte| byte == b'\n').count();
+            members.push((lines, unterminated));
+        }
+        let mut store = Store::default();
+        let streams = Streams::split(&text, &mut store);
+        Self {
+            shape,
+            frame,
+            members,
+            streams,
+            store,
+        }
+    }
+
+    /// `input` unchanged.
+    fn raw(input: &[u8]) -> Self {
+        Self {
+            shape: RAW,
+            frame: input.to_vec(),
+            members: Vec::new(),
+            streams: Streams::split(b"", &mut Store::default()),
+            store: Store::default(),
+        }
+    }
+}
+
+/// Packs `input`, each stream compressed with `dict` (none when empty).
+pub fn pack(input: &[u8], dict: &[u8]) -> io::Result<Vec<u8>> {
+    let packed = encode(&Split::new(input), dict)?;
+    checked(input, packed, dict)
+}
+
+/// `packed` when it unpacks to `input`, else `input` packed unchanged.
+fn checked(input: &[u8], packed: Vec<u8>, dict: &[u8]) -> io::Result<Vec<u8>> {
+    if unpack(&packed, dict).is_ok_and(|back| back == input) {
+        return Ok(packed);
+    }
+    encode(&Split::raw(input), dict)
+}
+
+/// The input that [`pack`] packed with the same `dict`.
+pub fn unpack(packed: &[u8], dict: &[u8]) -> io::Result<Vec<u8>> {
+    let broken = || {
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            "not a packed file of bench proto, or broken",
+        )
+    };
+    let mut rest = packed.strip_prefix(MAGIC).ok_or_else(broken)?;
+    let mut decompressor = zstd::bulk::Decompressor::with_dictionary(dict)?;
+    let mut frames = Vec::new();
+    while !rest.is_empty() {
+        frames.push(frame(&mut rest, &mut decompressor)?.ok_or_else(broken)?);
+    }
+    join(frames).ok_or_else(broken)
+}
+
+/// A dictionary for the streams of `samples`, at most [`DICT_BYTES`]; empty when zstd finds
+/// the samples too few or too small for one.
+pub fn train(samples: &[Vec<u8>]) -> Vec<u8> {
+    let mut parts: Vec<Vec<u8>> = Vec::new();
+    for sample in samples {
+        let split = Split::new(sample);
+        let (text, binary) = split.store.encode();
+        parts.extend([text, binary]);
+        parts.extend(
+            split
+                .streams
+                .parts()
+                .into_iter()
+                .map(|(_, bytes)| bytes.to_vec()),
+        );
+    }
+    parts.retain(|part| !part.is_empty());
+    zstd::dict::from_samples(&parts, DICT_BYTES).unwrap_or_default()
+}
+
+/// The packed bytes of `split`.
+fn encode(split: &Split, dict: &[u8]) -> io::Result<Vec<u8>> {
+    let parts = split.streams.parts();
+    let mut index = vec![split.shape];
+    put_len(&mut index, split.members.len());
+    for &(lines, unterminated) in &split.members {
+        put_len(&mut index, lines);
+        index.push(u8::from(unterminated));
+    }
+    put_len(&mut index, parts.len());
+    for (name, _) in &parts {
+        put_len(&mut index, name.len());
+        index.extend_from_slice(name);
+    }
+    let (store_text, store_binary) = split.store.encode();
+    let mut compressor = zstd::bulk::Compressor::with_dictionary(LEVEL, dict)?;
+    let mut out = MAGIC.to_vec();
+    let fixed = [index.as_slice(), &split.frame, &store_text, &store_binary];
+    for bytes in fixed
+        .into_iter()
+        .chain(parts.iter().map(|(_, bytes)| *bytes))
+    {
+        let compressed = compressor.compress(bytes)?;
+        let (kind, kept) = if compressed.len() < bytes.len() {
+            (ZSTD, compressed.as_slice())
+        } else {
+            (STORED, bytes)
+        };
+        out.push(kind);
+        put_len(&mut out, bytes.len());
+        put_len(&mut out, kept.len());
+        out.extend_from_slice(kept);
+    }
+    Ok(out)
+}
+
+/// Takes the next frame from `rest` and decompresses it: `Ok(None)` when it is broken, an
+/// error when zstd refuses it.
+fn frame(
+    rest: &mut &[u8],
+    decompressor: &mut zstd::bulk::Decompressor,
+) -> io::Result<Option<Vec<u8>>> {
+    let Some((kind, len, kept)) = raw_frame(rest) else {
+        return Ok(None);
+    };
+    Ok(match kind {
+        STORED => (kept.len() == len).then(|| kept.to_vec()),
+        ZSTD => Some(decompressor.decompress(kept, len)?).filter(|bytes| bytes.len() == len),
+        _ => None,
+    })
+}
+
+/// The kind, the length before compression and the bytes of the next frame of `input`.
+fn raw_frame<'a>(input: &mut &'a [u8]) -> Option<(u8, usize, &'a [u8])> {
+    let kind = *take(input, 1)?.first()?;
+    let len = take_len(input)?;
+    let kept_len = take_len(input)?;
+    Some((kind, len, take(input, kept_len)?))
+}
+
+/// The input from its frames, `None` when they do not fit together.
+fn join(frames: Vec<Vec<u8>>) -> Option<Vec<u8>> {
+    let mut frames = frames.into_iter();
+    let index = frames.next()?;
+    let tar_frame = frames.next()?;
+    let store = Store::decode(&frames.next()?, &frames.next()?)?;
+    let mut rest = index.as_slice();
+    let shape = take(&mut rest, 1)?.first().copied()?;
+    let mut members = Vec::new();
+    for _ in 0..take_len(&mut rest)? {
+        let lines = take_len(&mut rest)?;
+        let unterminated = take(&mut rest, 1)? == [1];
+        members.push((lines, unterminated));
+    }
+    let mut parts = Vec::new();
+    for _ in 0..take_len(&mut rest)? {
+        let len = take_len(&mut rest)?;
+        let name = take(&mut rest, len)?.to_vec();
+        parts.push((name, frames.next()?));
+    }
+    let text = Streams::from_parts(parts)?.rebuild(&store)?;
+    let files = cut(&text, &members)?;
+    match shape {
+        FILE => files.into_iter().next(),
+        TAR => tar_join(&tar_frame, files),
+        RAW => Some(tar_frame),
+        _ => None,
+    }
+}
+
+/// The files of `text` by their lines, without the newline added to an unterminated one.
+fn cut(text: &[u8], members: &[(usize, bool)]) -> Option<Vec<Vec<u8>>> {
+    let mut lines = text.split_inclusive(|&byte| byte == b'\n');
+    let mut files = Vec::with_capacity(members.len());
+    for &(count, unterminated) in members {
+        let mut file = Vec::new();
+        for _ in 0..count {
+            file.extend_from_slice(lines.next()?);
+        }
+        if unterminated {
+            file.pop();
+        }
+        files.push(file);
+    }
+    lines.next().is_none().then_some(files)
+}
+
+/// What a tar header says: the size of the entry and whether it is a regular file. `None` for
+/// the end of the archive (a block of zeros) or a header this prototype does not read.
+fn tar_entry(header: &[u8; BLOCK]) -> Option<(usize, bool)> {
+    if header.get(257..262) != Some(b"ustar") {
+        return None;
+    }
+    let field = header.get(124..136)?;
+    let digits = field.get(field.iter().position(|&byte| byte != b' ')?..)?;
+    let end = digits
+        .iter()
+        .position(|&byte| byte == 0 || byte == b' ')
+        .unwrap_or(digits.len());
+    let size = usize::from_str_radix(std::str::from_utf8(digits.get(..end)?).ok()?, 8).ok()?;
+    let regular = matches!(header.get(156), Some(b'0' | 0));
+    Some((size, regular))
+}
+
+/// The tar headers, padding and end of `input`, and its regular files; `None` when `input`
+/// is not a tar archive this prototype reads.
+fn tar_split(input: &[u8]) -> Option<(Vec<u8>, Vec<&[u8]>)> {
+    let mut frame = Vec::new();
+    let mut files = Vec::new();
+    let mut rest = input;
+    while let Some((header, after)) = rest.split_first_chunk::<BLOCK>() {
+        let Some((size, regular)) = tar_entry(header) else {
+            break;
+        };
+        let padded = size.checked_next_multiple_of(BLOCK)?;
+        let (content, padding) = after.get(..padded)?.split_at_checked(size)?;
+        frame.extend_from_slice(header);
+        if regular {
+            files.push(content);
+        } else {
+            frame.extend_from_slice(content);
+        }
+        frame.extend_from_slice(padding);
+        rest = after.get(padded..)?;
+    }
+    if frame.is_empty() {
+        return None;
+    }
+    frame.extend_from_slice(rest);
+    Some((frame, files))
+}
+
+/// The tar archive of `frame` with `files` in place of its regular files.
+fn tar_join(frame: &[u8], files: Vec<Vec<u8>>) -> Option<Vec<u8>> {
+    let mut out = Vec::with_capacity(frame.len());
+    let mut files = files.into_iter();
+    let mut rest = frame;
+    while let Some((header, after)) = rest.split_first_chunk::<BLOCK>() {
+        let Some((size, regular)) = tar_entry(header) else {
+            break;
+        };
+        out.extend_from_slice(header);
+        let mut kept = size.checked_next_multiple_of(BLOCK)?;
+        if regular {
+            let file = files.next()?;
+            (file.len() == size).then_some(())?;
+            out.extend_from_slice(&file);
+            kept = kept.saturating_sub(size);
+        }
+        out.extend_from_slice(after.get(..kept)?);
+        rest = after.get(kept..)?;
+    }
+    out.extend_from_slice(rest);
+    files.next().is_none().then_some(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fmt::Write as _;
+
+    use proptest::prelude::*;
+
+    use super::*;
+
+    /// Where the index starts in a packed file: after the magic and the kind and the two
+    /// lengths of its frame, each one byte.
+    const INDEX: usize = MAGIC.len() + 3;
+
+    /// Invented log lines: shared long strings, base64, UUIDs, timestamps and a line that is
+    /// not JSON.
+    fn log(file: usize) -> Vec<u8> {
+        let prompt =
+            "You are a careful agent. Read every file before you change it and run the tests.";
+        let image = "aGk1".repeat(40);
+        let mut out = String::new();
+        for line in 0..30 {
+            writeln!(
+                out,
+                "{{\"id\":\"5b1c{file:04}-0000-4000-8000-{line:012}\",\"at\":\"2026-12-04T10:{line:02}:00Z\",\"system\":\"{prompt}\",\"n\":{line}}}",
+            )
+            .unwrap();
+        }
+        writeln!(
+            out,
+            "{{\"image\":\"data:image/png;base64,{image}\"}}\nnot json {file}"
+        )
+        .unwrap();
+        out.into_bytes()
+    }
+
+    /// A tar block of `size` bytes holding `text` at `at`.
+    fn put(block: &mut [u8], at: usize, text: &[u8]) {
+        block[at..][..text.len()].copy_from_slice(text);
+    }
+
+    /// A ustar archive of `entries` (type flag, content) as `bench run` writes one, with a
+    /// directory entry and a long-name entry where the type flag says so.
+    fn tar(entries: &[(u8, &[u8])]) -> Vec<u8> {
+        let mut out = Vec::new();
+        for (index, &(flag, content)) in entries.iter().enumerate() {
+            let mut header = [0_u8; BLOCK];
+            put(&mut header, 0, format!("file-{index}").as_bytes());
+            put(
+                &mut header,
+                124,
+                format!("{:011o}\0", content.len()).as_bytes(),
+            );
+            put(&mut header, 156, &[flag]);
+            put(&mut header, 257, b"ustar\x0000");
+            out.extend_from_slice(&header);
+            out.extend_from_slice(content);
+            out.resize(out.len().next_multiple_of(BLOCK), 0);
+        }
+        out.extend_from_slice(&[0; 1024]);
+        out
+    }
+
+    fn round_trip(input: &[u8], dict: &[u8]) -> Vec<u8> {
+        let packed = pack(input, dict).unwrap();
+        assert_eq!(unpack(&packed, dict).unwrap(), input);
+        packed
+    }
+
+    #[test]
+    fn files_and_tar_archives_come_back_byte_for_byte() {
+        let (a, b) = (log(1), log(2));
+        let unterminated = b"{\"x\":1}\n{\"y\":2}";
+        for input in [&a[..], b"", b"\n", b"x", unterminated] {
+            let packed = round_trip(input, &[]);
+            assert_eq!(packed[INDEX], FILE, "{input:?}");
+        }
+        let archive = tar(&[
+            (b'0', &a),
+            (b'5', b""),
+            (b'L', b"a long name"),
+            (0, &b),
+            (b'0', unterminated),
+            (b'0', b""),
+        ]);
+        let packed = round_trip(&archive, &[]);
+        assert_eq!(packed[INDEX], TAR);
+        assert!(
+            packed.len() < archive.len().div_euclid(4),
+            "{} of {}",
+            packed.len(),
+            archive.len()
+        );
+        // The second file adds little: its long strings are stored already.
+        let alone = round_trip(&tar(&[(b'0', &a)]), &[]);
+        assert!(packed.len() < alone.len().saturating_mul(3).div_euclid(2));
+    }
+
+    #[test]
+    fn what_is_no_tar_this_prototype_reads_is_one_file() {
+        let a = log(1);
+        let mut short = tar(&[(b'0', &a)]);
+        short.truncate(600);
+        let mut size_in_spaces = tar(&[(b'0', &a)]);
+        put(&mut size_in_spaces, 124, b"            ");
+        let mut base_256 = tar(&[(b'0', &a)]);
+        put(&mut base_256, 124, b"\x80");
+        let mut size_text = tar(&[(b'0', &a)]);
+        put(&mut size_text, 124, b"  \xff");
+        for input in [short, size_in_spaces, base_256, size_text] {
+            let packed = round_trip(&input, &[]);
+            assert_eq!(packed[INDEX], FILE);
+        }
+        let mut spaced = tar(&[(b'0', &a)]);
+        put(&mut spaced, 124, format!("  {:o} ", a.len()).as_bytes());
+        assert_eq!(round_trip(&spaced, &[])[INDEX], TAR);
+    }
+
+    #[test]
+    fn an_input_that_would_not_come_back_is_packed_unchanged() {
+        let input = log(3);
+        let wrong = pack(b"other", &[]).unwrap();
+        let packed = checked(&input, wrong, &[]).unwrap();
+        assert_eq!(packed[INDEX], RAW);
+        assert_eq!(unpack(&packed, &[]).unwrap(), input);
+    }
+
+    #[test]
+    fn a_dictionary_trained_on_samples_packs_smaller() {
+        let samples: Vec<Vec<u8>> = (0..40).map(log).collect();
+        let dict = train(&samples);
+        assert!(!dict.is_empty() && dict.len() <= DICT_BYTES);
+        let input = log(99);
+        let plain = round_trip(&input, &[]);
+        let with = round_trip(&input, &dict);
+        assert!(with.len() < plain.len(), "{} < {}", with.len(), plain.len());
+        assert!(unpack(&with, &[]).is_err());
+        assert_eq!(train(&[b"{}".to_vec()]), Vec::<u8>::new());
+    }
+
+    #[test]
+    fn broken_packed_files_are_refused() {
+        let input = tar(&[(b'0', &log(4))]);
+        let packed = pack(&input, &[]).unwrap();
+        let mut wrong_shape = packed.clone();
+        wrong_shape[INDEX] = 7;
+        let mut wrong_kind = packed.clone();
+        wrong_kind[MAGIC.len()] = 9;
+        let mut stored_short = packed.clone();
+        stored_short[MAGIC.len()..][1] = stored_short[MAGIC.len()..][1].wrapping_add(1);
+        let zstd_at = INDEX.saturating_add(usize::from(packed[MAGIC.len()..][2]));
+        let mut zstd_long = packed.clone();
+        zstd_long[zstd_at..][1] = zstd_long[zstd_at..][1].wrapping_sub(1);
+        let mut zstd_short = packed.clone();
+        zstd_short[zstd_at..][1] = zstd_short[zstd_at..][1].wrapping_add(1);
+        let broken: [&[u8]; 9] = [
+            b"",
+            b"agentar-proto-0\n",
+            packed.split_last().unwrap().1,
+            &packed[..INDEX.saturating_sub(1)],
+            &wrong_shape,
+            &wrong_kind,
+            &stored_short,
+            &zstd_long,
+            &zstd_short,
+        ];
+        for (index, bytes) in broken.into_iter().enumerate() {
+            assert!(unpack(bytes, &[]).is_err(), "{index}");
+        }
+    }
+
+    #[test]
+    fn frames_that_do_not_fit_together_are_refused() {
+        let file = b"{\"a\":1}\n".to_vec();
+        let split = Split::new(&file);
+        let mut members = Split::new(&file);
+        members.members.push((1, false));
+        let mut lines = Split::new(&file);
+        lines.members[0].0 = 2;
+        let mut names = Split::new(&file);
+        names.shape = TAR;
+        let tar_split = Split::new(&tar(&[(b'0', &file), (b'0', &file)]));
+        let mut fewer = Split::new(&tar(&[(b'0', &file)]));
+        fewer.members.push((0, false));
+        let mut longer = Split::new(&tar(&[(b'0', &file)]));
+        longer.members[0].0 = 0;
+        for (index, split) in [members, lines, names, fewer, longer].iter().enumerate() {
+            let packed = encode(split, &[]).unwrap();
+            assert!(unpack(&packed, &[]).is_err(), "{index}");
+        }
+        assert!(unpack(&encode(&split, &[]).unwrap(), &[]).is_ok());
+        assert!(unpack(&encode(&tar_split, &[]).unwrap(), &[]).is_ok());
+        let mut frames = vec![Vec::new(); 4];
+        frames[0] = vec![FILE, 0, 1, 1, b'x'];
+        assert_eq!(join(frames), None);
+        assert_eq!(tar_join(&[0; BLOCK], vec![b"x".to_vec()]), None);
+        let mut cut_frame = tar(&[(b'5', b"")]);
+        cut_frame.truncate(600);
+        put(&mut cut_frame, 124, b"00000000777\0");
+        assert_eq!(tar_join(&cut_frame, Vec::new()), None);
+    }
+
+    proptest! {
+        #[test]
+        fn any_files_in_a_tar_come_back(
+            files in prop::collection::vec(prop::collection::vec(prop_oneof![
+                Just(b'{'), Just(b'}'), Just(b'"'), Just(b'\n'), Just(b':'), Just(b','), Just(b'a'), Just(b'1'), Just(0_u8),
+            ], 0..80), 0..4),
+        ) {
+            let entries: Vec<(u8, &[u8])> = files.iter().map(|file| (b'0', file.as_slice())).collect();
+            let archive = tar(&entries);
+            prop_assert_eq!(unpack(&pack(&archive, &[]).unwrap(), &[]).unwrap(), archive);
+            for file in &files {
+                prop_assert_eq!(&unpack(&pack(file, &[]).unwrap(), &[]).unwrap(), file);
+            }
+        }
+    }
+}

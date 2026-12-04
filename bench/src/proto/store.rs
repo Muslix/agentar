@@ -6,6 +6,8 @@
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
 
+use super::{base64, bytes};
+
 /// A string value is long when the bytes between its quotes, as written, are at least this
 /// many.
 pub const MIN_LEN: usize = 64;
@@ -13,6 +15,9 @@ pub const MIN_LEN: usize = 64;
 /// Marks a reference in a value stream; the entry number follows in decimal digits. A value as
 /// written starts with `"`, `-`, a digit or a letter, never with a byte below 0x20.
 const REFERENCE: u8 = 0x00;
+
+/// Marks an entry with base64 in the stream of the store; an entry as written starts with `"`.
+const BASE64: u8 = 0x01;
 
 /// Every long string once, as written with its quotes and escapes, in the order first seen.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -65,6 +70,78 @@ impl Store {
     }
 }
 
+/// The base64 among the entries of a store, as [`base64::split`] finds it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Base64 {
+    /// Entries that hold base64.
+    pub strings: u64,
+    /// The base64 text of those entries, without quotes and prefix.
+    pub text_bytes: u64,
+    /// The bytes that text decodes to.
+    pub binary_bytes: u64,
+}
+
+impl Store {
+    /// The base64 among the entries.
+    pub fn base64(&self) -> Base64 {
+        let mut found = Base64::default();
+        for entry in &self.entries {
+            if let Some((before, binary)) = base64::split(entry) {
+                let text = entry.len().saturating_sub(before).saturating_sub(1);
+                found.strings = found.strings.saturating_add(1);
+                found.text_bytes = found.text_bytes.saturating_add(len_u64(text));
+                found.binary_bytes = found.binary_bytes.saturating_add(len_u64(binary.len()));
+            }
+        }
+        found
+    }
+
+    /// The store as two streams to keep: `text` holds every entry and a newline, an entry with
+    /// base64 as [`BASE64`] and the part before the base64; `binary` holds the bytes of each
+    /// such base64, its length first ([`bytes::put_len`]).
+    pub fn encode(&self) -> (Vec<u8>, Vec<u8>) {
+        let (mut text, mut binary) = (Vec::new(), Vec::new());
+        for entry in &self.entries {
+            match base64::split(entry) {
+                Some((before, bytes)) => {
+                    text.push(BASE64);
+                    text.extend_from_slice(entry.get(..before).unwrap_or_default());
+                    bytes::put_len(&mut binary, bytes.len());
+                    binary.extend_from_slice(&bytes);
+                }
+                None => text.extend_from_slice(entry),
+            }
+            text.push(b'\n');
+        }
+        (text, binary)
+    }
+
+    /// The store that [`Self::encode`] wrote, `None` when a stream is broken.
+    pub fn decode(text: &[u8], mut binary: &[u8]) -> Option<Self> {
+        let mut store = Self::default();
+        for record in text.split_inclusive(|&byte| byte == b'\n') {
+            let entry = record.strip_suffix(b"\n")?;
+            let entry = match entry.split_first() {
+                Some((&BASE64, before)) => {
+                    let len = bytes::take_len(&mut binary)?;
+                    base64::join(before, bytes::take(&mut binary, len)?)
+                }
+                _ => entry.to_vec(),
+            };
+            store
+                .numbers
+                .insert(blake3::hash(&entry), store.entries.len());
+            store.entries.push(entry);
+        }
+        binary.is_empty().then_some(store)
+    }
+}
+
+/// A length as `u64`; no length in memory is longer.
+fn len_u64(len: usize) -> u64 {
+    u64::try_from(len).unwrap_or(u64::MAX)
+}
+
 /// Whether `value` is a string with at least [`MIN_LEN`] bytes between its quotes.
 fn is_long(value: &[u8]) -> bool {
     value.first() == Some(&b'"') && value.len().saturating_sub(2) >= MIN_LEN
@@ -113,6 +190,39 @@ mod tests {
         }
         assert_eq!(store, Store::default());
         assert_eq!(store.bytes(), 0);
+    }
+
+    #[test]
+    fn the_store_comes_back_from_its_streams_with_base64_as_binary() {
+        let mut store = Store::default();
+        let image = format!("\"data:image/png;base64,{}\"", "aGk1".repeat(20)).into_bytes();
+        let bare = format!("\"{}\"", "aGk1".repeat(16)).into_bytes();
+        for value in [&string('a', 70), &image, &bare] {
+            store.reference(value);
+        }
+        assert_eq!(
+            store.base64(),
+            Base64 {
+                strings: 2,
+                text_bytes: 80 + 64,
+                binary_bytes: 60 + 48,
+            }
+        );
+        let (text, binary) = store.encode();
+        assert_eq!(binary.len(), 1 + 60 + 1 + 48);
+        assert!(text.starts_with(&string('a', 70)));
+        assert!(text.ends_with(b"\n\x01\"\n"));
+        let back = Store::decode(&text, &binary).unwrap();
+        assert_eq!(back, store);
+        assert_eq!(Store::decode(b"", b""), Some(Store::default()));
+        for (text, binary) in [
+            (&b"\"x\""[..], &b""[..]),
+            (b"\x01\"\n", b""),
+            (b"\x01\"\n", b"\x05ab"),
+            (b"\"x\"\n", b"\x00"),
+        ] {
+            assert_eq!(Store::decode(text, binary), None, "{text:?} {binary:?}");
+        }
     }
 
     #[test]
