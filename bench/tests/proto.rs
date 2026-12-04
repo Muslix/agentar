@@ -4,9 +4,14 @@
 //! `bench/fixtures/agent-c/edge-cases.jsonl` holds the lines that break other tools: Unicode
 //! and control escapes, `\/`, integers beyond 64 bits, exponents, `-0.0`, duplicate keys,
 //! whitespace around every token, values that are not objects, and three lines stored
-//! unchanged (an empty line, a plain log line and a line cut off in the middle). The exact
-//! output on the fixtures is compared with golden files in `golden.rs`. Long strings shared by
-//! files are written by the tests themselves.
+//! unchanged (an empty line, a plain log line and a line cut off in the middle).
+//! `bench/fixtures/agent-c/timestamps-and-uuids.jsonl` mixes the notations of UUIDs (lower and
+//! upper case, digits only) and RFC 3339 timestamps (`T`, `t` or a space, `Z`, `z` or an
+//! offset, from no fraction to nine digits, a step backwards) with values that look alike but
+//! must stay text: UUIDs in mixed case, with braces, without hyphens or as a URN; timestamps
+//! with ten digits of fraction, a leap second, 29 February of a common year, no zone or an
+//! escape. The exact output on the fixtures is compared with golden files in `golden.rs`. Long
+//! strings shared by files are written by the tests themselves.
 // Cargo builds this file for tests only; the attribute tells clippy, so helpers may unwrap,
 // expect, panic and index like the tests themselves (clippy.toml).
 #![cfg(test)]
@@ -63,8 +68,8 @@ impl Drop for Scratch {
 fn every_fixture_comes_back_bit_for_bit() {
     let report = json(Path::new(FIXTURES));
     let total = &report["total"];
-    assert_eq!(total["files"], 4, "{report}");
-    assert_eq!(total["files_bit_exact"], 4, "{report}");
+    assert_eq!(total["files"], 5, "{report}");
+    assert_eq!(total["files_bit_exact"], 5, "{report}");
     let fallback: Vec<(&str, u64)> = report["sources"]
         .as_array()
         .expect("a list")
@@ -75,6 +80,33 @@ fn every_fixture_comes_back_bit_for_bit() {
         })
         .collect();
     assert_eq!(fallback, [("agent-a", 0), ("agent-b", 0), ("agent-c", 3)]);
+}
+
+#[test]
+fn uuids_and_timestamps_are_coded_only_when_they_come_back_as_written() {
+    let report = json(Path::new(FIXTURES));
+    let coded: Vec<(&str, u64, u64)> = report["sources"]
+        .as_array()
+        .expect("a list")
+        .iter()
+        .map(|row| {
+            let count = |key: &str| row[key].as_u64().expect("a count");
+            let name = row["source"].as_str().expect("a name");
+            (name, count("timestamps"), count("uuids"))
+        })
+        .collect();
+    // agent-a: a session UUID and a timestamp in each of its 8 lines. agent-c: one of each in
+    // the edge cases; 9 timestamps and 7 UUIDs of the mixed notations, while 5 timestamps
+    // and 4 UUIDs that only look alike stay text.
+    assert_eq!(
+        coded,
+        [("agent-a", 8, 8), ("agent-b", 0, 0), ("agent-c", 10, 8)]
+    );
+    assert_eq!(report["total"]["files_bit_exact"], 5, "{report}");
+    let saved = report["total"]["code_saved_bytes"]
+        .as_u64()
+        .expect("a count");
+    assert!(saved > 0, "{report}");
 }
 
 #[test]

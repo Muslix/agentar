@@ -3,11 +3,16 @@
 //! checks it against the BLAKE3 of the original. A line that is not JSON, or that would not
 //! come back byte for byte, is stored unchanged and counted as fallback. Long strings are
 //! stored once per source, shared by its lines and files; the value streams refer to them.
+//! UUIDs become 16 bytes and timestamps of RFC 3339 the difference to the one before in their
+//! path, each only when its code gives it back as written.
 
+mod codes;
 mod json;
 mod render;
 mod store;
 mod streams;
+mod timestamp;
+mod uuid;
 
 use std::fs;
 use std::io;

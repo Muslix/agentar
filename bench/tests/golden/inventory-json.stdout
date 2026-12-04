@@ -18,18 +18,18 @@
     },
     {
       "source": "agent-c",
-      "files": 1,
-      "lines": 14,
-      "bytes": 1330,
-      "line_bytes_median": 108,
+      "files": 2,
+      "lines": 24,
+      "bytes": 2459,
+      "line_bytes_median": 107,
       "line_bytes_p99": 148
     }
   ],
   "total": {
-    "files": 4,
-    "lines": 26,
-    "bytes": 4281,
-    "line_bytes_median": 142,
+    "files": 5,
+    "lines": 36,
+    "bytes": 5410,
+    "line_bytes_median": 127,
     "line_bytes_p99": 354
   }
 }

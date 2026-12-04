@@ -49,7 +49,9 @@ enum Command {
     /// one JSON value is split into its skeleton (brackets, keys in their order, whitespace)
     /// and its values, which go to one stream per field path, as written: escapes, number
     /// formats and duplicate keys stay. A line that is not JSON, or would not come back byte
-    /// for byte, is stored unchanged and counted as a fallback line. Every file is then built
+    /// for byte, is stored unchanged and counted as a fallback line. A UUID becomes 16 bytes and
+    /// an RFC 3339 timestamp the difference to the one before in its path, in a code stream
+    /// per path, only when the code gives the value back as written. Every file is then built
     /// again from the streams alone and checked against the BLAKE3 of the original; stream
     /// sizes count one newline per record. Nothing is compressed.
     ///

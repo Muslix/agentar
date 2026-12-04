@@ -1,0 +1,10 @@
+{"event":"start","run":"3f9a1c2e-7b4d-4e8f-a6c1-0d2e9b7f5a34","at":"2026-11-06T10:00:00Z"}
+{"event":"step","run":"3f9a1c2e-7b4d-4e8f-a6c1-0d2e9b7f5a34","at":"2026-11-06T10:00:01.250Z","call":"C1D2E3F4-A5B6-4C7D-8E9F-0A1B2C3D4E5F"}
+{"event":"step","run":"3F9A1C2E-7B4D-4E8F-A6C1-0D2E9B7F5A34","at":"2026-11-06t10:00:00.999z"}
+{"event":"step","run":"3f9a1c2e-7B4D-4e8f-a6c1-0d2e9b7f5a34","at":"2026-11-06 11:00:02.123456+01:00"}
+{"event":"retry","run":"{3f9a1c2e-7b4d-4e8f-a6c1-0d2e9b7f5a34}","at":"2026-11-06T10:00:03.123456789-00:00"}
+{"event":"retry","run":"3f9a1c2e7b4d4e8fa6c10d2e9b7f5a34","at":"2026-11-06T10:00:03.1234567891Z"}
+{"event":"leap","run":"urn:uuid:3f9a1c2e-7b4d-4e8f-a6c1-0d2e9b7f5a34","at":"2016-12-31T23:59:60Z"}
+{"event":"bad","at":"2026-02-29T00:00:00Z","local":"2026-11-06T10:00:04","nil":"00000000-0000-0000-0000-000000000000"}
+{"event":"escaped","at":"2026\u002d11-06T10:00:05Z","times":["2026-11-06T10:00:05Z","2026-11-06T10:00:06Z","2026-11-06T10:00:04.5+05:30"]}
+{"event":"end","run":"3f9a1c2e-7b4d-4e8f-a6c1-0d2e9b7f5a34","at":"2026-11-06T10:00:07.000Z","next":"ffffffff-ffff-ffff-ffff-ffffffffffff"}

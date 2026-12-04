@@ -2,12 +2,16 @@
 //!
 //! Every stream is a list of records, each followed by a newline byte. No record holds one: a
 //! line ends at a newline, and skeletons and values are parts of a line. A long string goes to
-//! the [`Store`] of its source, and its value stream holds a reference instead.
+//! the [`Store`] of its source, and its value stream holds a reference instead. A UUID or a
+//! timestamp goes to the code stream of its path when its code gives it back as written, and
+//! its value stream holds a short record instead ([`codes`]).
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 
 use serde::Serialize;
 
+use super::codes::{self, Codes, Kind, Reader};
 use super::json;
 use super::store::Store;
 
@@ -18,8 +22,8 @@ pub struct Streams {
     skeletons: Vec<u8>,
     /// The lines stored unchanged: not JSON, or not given back byte for byte by the split.
     fallback: Vec<u8>,
-    /// The values of each path, in line order; a long string as a reference into the store.
-    values: BTreeMap<Vec<u8>, Vec<u8>>,
+    /// The values of each path, in line order.
+    values: BTreeMap<Vec<u8>, Stream>,
     /// Whether the last line has no newline.
     unterminated: bool,
     lines: u64,
@@ -29,7 +33,22 @@ pub struct Streams {
     long_strings: u64,
     /// Bytes the references save in the value streams: each long string less its reference.
     referenced_bytes: u64,
+    /// Values in the code streams.
+    timestamps: u64,
+    uuids: u64,
+    /// Bytes the codes save: each value less its record and its code.
+    code_saved_bytes: u64,
     checksum: blake3::Hash,
+}
+
+/// The values of one path.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct Stream {
+    /// A record per value: the value as written, a reference into the store or the record of a
+    /// code.
+    text: Vec<u8>,
+    /// The codes of the UUIDs and timestamps.
+    codes: Codes,
 }
 
 impl Streams {
@@ -47,6 +66,9 @@ impl Streams {
             bytes: len_u64(file.len()),
             long_strings: 0,
             referenced_bytes: 0,
+            timestamps: 0,
+            uuids: 0,
+            code_saved_bytes: 0,
             checksum: blake3::hash(file),
         };
         for line in records(file) {
@@ -66,35 +88,59 @@ impl Streams {
         streams
     }
 
-    /// Adds `value` to the stream of `path`: a long string as its reference into `store`.
+    /// Adds `value` to the stream of `path`: a long string as its reference into `store`, a
+    /// UUID or timestamp as its code.
     fn push(&mut self, path: Vec<u8>, value: &[u8], store: &mut Store) {
         let stream = self.values.entry(path).or_default();
+        let codes_before = stream.codes.len();
         if let Some(reference) = store.reference(value) {
-            stream.extend_from_slice(&reference);
+            stream.text.extend_from_slice(&reference);
             self.long_strings = self.long_strings.saturating_add(1);
             let saved = value.len().saturating_sub(reference.len());
             self.referenced_bytes = self.referenced_bytes.saturating_add(len_u64(saved));
+        } else if let Some(record) = stream.codes.encode(value) {
+            stream.text.extend_from_slice(&record);
+            let count = match codes::kind(&record) {
+                Some(Kind::Timestamp) => &mut self.timestamps,
+                _ => &mut self.uuids,
+            };
+            *count = count.saturating_add(1);
+            let code = stream.codes.len().saturating_sub(codes_before);
+            let saved = value
+                .len()
+                .saturating_sub(record.len())
+                .saturating_sub(code);
+            self.code_saved_bytes = self.code_saved_bytes.saturating_add(len_u64(saved));
         } else {
-            stream.extend_from_slice(value);
+            stream.text.extend_from_slice(value);
         }
-        stream.push(b'\n');
+        stream.text.push(b'\n');
     }
 
     /// Builds the file again from the streams and the store of its source. `None` when a
-    /// stream ends too early, a skeleton is broken or a reference names no entry.
+    /// stream ends too early, a skeleton is broken, a reference names no entry or a code is
+    /// broken.
     pub fn rebuild(&self, store: &Store) -> Option<Vec<u8>> {
         let mut out = Vec::with_capacity(usize::try_from(self.bytes).unwrap_or_default());
         let mut fallback = records(&self.fallback);
         let mut values: BTreeMap<&[u8], _> = self
             .values
             .iter()
-            .map(|(path, stream)| (path.as_slice(), records(stream)))
+            .map(|(path, stream)| {
+                (
+                    path.as_slice(),
+                    (records(&stream.text), stream.codes.reader()),
+                )
+            })
             .collect();
         for skeleton in records(&self.skeletons) {
             if skeleton.is_empty() {
                 out.extend_from_slice(fallback.next()?);
             } else {
-                let line = json::fill(skeleton, |path| store.value(values.get_mut(path)?.next()?))?;
+                let line = json::fill(skeleton, |path| {
+                    let (records, codes) = values.get_mut(path)?;
+                    value(records.next()?, store, codes)
+                })?;
                 out.extend_from_slice(&line);
             }
             out.push(b'\n');
@@ -123,11 +169,16 @@ impl Streams {
             value_streams: len_u64(self.values.len()),
             bytes: self.bytes,
             skeleton_bytes: len_u64(self.skeletons.len()),
-            value_bytes: self
-                .values
-                .values()
-                .fold(0, |sum, stream| sum.saturating_add(len_u64(stream.len()))),
+            value_bytes: self.values.values().fold(0, |sum, stream| {
+                sum.saturating_add(len_u64(stream.text.len()))
+            }),
             fallback_bytes: len_u64(self.fallback.len()),
+            timestamps: self.timestamps,
+            uuids: self.uuids,
+            code_bytes: self.values.values().fold(0, |sum, stream| {
+                sum.saturating_add(len_u64(stream.codes.len()))
+            }),
+            code_saved_bytes: self.code_saved_bytes,
             long_strings: self.long_strings,
             dedup_saved_bytes: i64::try_from(self.referenced_bytes).unwrap_or(i64::MAX),
             ..Counts::default()
@@ -150,9 +201,18 @@ pub struct Counts {
     /// Size of the original files.
     pub bytes: u64,
     pub skeleton_bytes: u64,
-    /// Value streams with references in place of long strings.
+    /// Value streams with references in place of long strings and records in place of codes.
     pub value_bytes: u64,
     pub fallback_bytes: u64,
+    /// UUIDs and timestamps of RFC 3339 replaced by a code, each giving its value back as
+    /// written.
+    pub timestamps: u64,
+    pub uuids: u64,
+    /// The code streams: 16 bytes per UUID, a varint per timestamp.
+    pub code_bytes: u64,
+    /// Bytes that value streams and code streams hold less than the value streams would
+    /// without codes.
+    pub code_saved_bytes: u64,
     /// String values with at least 64 bytes between their quotes, each replaced by a reference.
     pub long_strings: u64,
     /// Distinct long strings, each stored once per source.
@@ -189,6 +249,10 @@ impl Counts {
             (&mut self.skeleton_bytes, other.skeleton_bytes),
             (&mut self.value_bytes, other.value_bytes),
             (&mut self.fallback_bytes, other.fallback_bytes),
+            (&mut self.timestamps, other.timestamps),
+            (&mut self.uuids, other.uuids),
+            (&mut self.code_bytes, other.code_bytes),
+            (&mut self.code_saved_bytes, other.code_saved_bytes),
             (&mut self.long_strings, other.long_strings),
             (&mut self.stored_strings, other.stored_strings),
             (&mut self.store_bytes, other.store_bytes),
@@ -198,6 +262,16 @@ impl Counts {
         self.dedup_saved_bytes = self
             .dedup_saved_bytes
             .saturating_add(other.dedup_saved_bytes);
+    }
+}
+
+/// The value a record of a value stream stands for: decoded from the code stream of its path,
+/// taken from the store, or the record itself.
+fn value<'a>(record: &'a [u8], store: &'a Store, codes: &mut Reader) -> Option<Cow<'a, [u8]>> {
+    if codes::kind(record).is_some() {
+        codes.decode(record).map(Cow::Owned)
+    } else {
+        store.value(record).map(Cow::Borrowed)
     }
 }
 
@@ -239,7 +313,7 @@ mod tests {
         let values: Vec<(&[u8], &[u8])> = streams
             .values
             .iter()
-            .map(|(path, stream)| (path.as_slice(), stream.as_slice()))
+            .map(|(path, stream)| (path.as_slice(), stream.text.as_slice()))
             .collect();
         assert_eq!(
             values,
@@ -271,6 +345,10 @@ mod tests {
                 skeleton_bytes: 34,
                 value_bytes: 17,
                 fallback_bytes: 10,
+                timestamps: 0,
+                uuids: 0,
+                code_bytes: 0,
+                code_saved_bytes: 0,
                 long_strings: 0,
                 stored_strings: 0,
                 store_bytes: 0,
@@ -344,14 +422,14 @@ mod tests {
         let task = format!("\"{TASK}\"");
         assert_eq!(store.value(b"\x000"), Some(prompt.as_bytes()));
         assert_eq!(store.value(b"\x001"), Some(task.as_bytes()));
-        assert_eq!(one.values[&b"\x01text"[..]], b"\x000\n\x001\n\x000\n");
+        assert_eq!(one.values[&b"\x01text"[..]].text, b"\x000\n\x001\n\x000\n");
         assert_eq!(
-            one.values[&b"\x01note"[..]],
+            one.values[&b"\x01note"[..]].text,
             format!("\"{SHORT}\"\n").as_bytes()
         );
-        assert_eq!(two.values[&b"\x01text"[..]], b"\x000\n");
+        assert_eq!(two.values[&b"\x01text"[..]].text, b"\x000\n");
         assert_eq!(
-            two.values[&b"\x02"[..]],
+            two.values[&b"\x02"[..]].text,
             format!("\x001\n\"{SHORT}\"\n").as_bytes()
         );
         // Both files come back byte for byte with the store of their source.
@@ -394,6 +472,50 @@ mod tests {
         assert_eq!(counts.dedup_saved_bytes, -67);
     }
 
+    /// Lines with a UUID and a timestamp each: lower case and three milliseconds, upper case
+    /// and the same shape, then a mixed-case UUID and a date that does not exist, which stay
+    /// text.
+    const CODED: &[u8] =
+        br#"{"id":"5f0c2a8e-1b7d-4c39-9e21-0a6b3d4f8c10","ts":"2026-11-02T09:14:03.120Z"}
+{"id":"5F0C2A8E-1B7D-4C39-9E21-0A6B3D4F8C10","ts":"2026-11-02T09:14:05.481Z"}
+{"id":"5f0c2a8e-1B7D-4c39-9e21-0a6b3d4f8c10","ts":"2026-02-30T00:00:00Z"}
+"#;
+
+    #[test]
+    fn uuids_and_timestamps_go_to_the_code_stream_of_their_path() {
+        let (streams, store) = split(CODED);
+        let id = &streams.values[&b"\x01id"[..]];
+        assert_eq!(
+            id.text,
+            b"\x03\n\x04\n\"5f0c2a8e-1B7D-4c39-9e21-0a6b3d4f8c10\"\n"
+        );
+        assert_eq!(id.codes.len(), 32);
+        let ts = &streams.values[&b"\x01ts"[..]];
+        assert_eq!(ts.text, b"\x05T3Z\n\x05\n\"2026-02-30T00:00:00Z\"\n");
+        assert_eq!(ts.codes.len(), 6 + 2);
+        assert_eq!(streams.rebuild(&store).as_deref(), Some(CODED));
+        let counts = streams.counts(&store);
+        assert_eq!((counts.uuids, counts.timestamps), (2, 2));
+        assert_eq!(counts.code_bytes, 32 + 8);
+        // A UUID of 38 bytes as written becomes a record of one byte and 16 bytes of code; the
+        // timestamps of 26 bytes a record of 4 and 6 bytes, then of 1 and 2 bytes.
+        assert_eq!(
+            counts.code_saved_bytes,
+            2 * (38 - 1 - 16) + (26 - 4 - 6) + (26 - 1 - 2)
+        );
+        assert!(streams.bit_exact(&store));
+    }
+
+    #[test]
+    fn a_missing_code_is_caught() {
+        let (streams, store) = split(CODED);
+        let mut broken = streams.clone();
+        broken.values.get_mut(&b"\x01ts"[..]).unwrap().codes = Codes::default();
+        assert_eq!(broken.rebuild(&store), None);
+        assert!(!broken.bit_exact(&store));
+        assert!(streams.bit_exact(&store));
+    }
+
     /// Lines of JSON objects as agents write them, mixed with lines that are not JSON. Long
     /// strings come from a small set, so that they repeat, or are around the length limit.
     fn line() -> impl Strategy<Value = String> {
@@ -411,6 +533,10 @@ mod tests {
             Just("{\"k\":[1, {\"k\":2}]}".to_owned()),
             long,
             "\"[a-z ]{62,66}\"",
+            // UUIDs in lower, upper and mixed case; timestamps in every notation, some not
+            // RFC 3339 or of no real date.
+            "\"[0-9a-fA-F]{8}-[0-9a-f]{4}-[0-9A-F]{4}-[0-9a-f]{4}-[0-9a-fA-F]{12}\"",
+            "\"(19|20)[0-9]{2}-[01][0-9]-[0-3][0-9][Tt ][0-2][0-9]:[0-5][0-9]:[0-6][0-9](\\.[0-9]{1,10})?([Zz]|[+-][01][0-9]:[0-5][0-9])?\"",
         ];
         let member = ("[a-c]{1,2}", " ?", value).prop_map(|(k, ws, v)| format!("\"{k}\":{ws}{v}"));
         prop_oneof![
