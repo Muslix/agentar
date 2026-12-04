@@ -337,6 +337,7 @@ fn fixtures_with_the_built_in_tools() {
     assert_eq!(values["inputs_changed"], 0);
     check_fixture_tools(&values);
     check_fixture_proto(&values);
+    check_fixture_images(&values, &results);
     let runs = runs(&values);
     assert_eq!(runs.len(), BUILT_IN_RUNS);
     for (tool, mode, run) in &runs {
@@ -348,6 +349,19 @@ fn fixtures_with_the_built_in_tools() {
         .map(|(_, mode, _)| mode)
         .collect();
     assert_eq!(clp, ["per-file"]);
+}
+
+/// The fixtures hold no base64 image: the report says so, and nothing is measured twice.
+fn check_fixture_images(values: &Value, results: &Path) {
+    let none = serde_json::json!({"strings": 0, "bytes": 0});
+    assert_eq!(
+        values["images"],
+        serde_json::json!({"all": none, "measure": none})
+    );
+    assert!(values.get("runs_without_images").is_none());
+    let report = fs::read_to_string(results.join("report.md")).unwrap();
+    assert!(report.contains("| all     |      0 |           0 |  8822 |       0.0 % |"));
+    assert!(report.contains("The files hold no image"), "{report}");
 }
 
 /// The prototype numbers of a run on the fixtures: the `total` row of `bench proto --json`.
@@ -817,4 +831,117 @@ fn wrong_arguments_are_named() {
         assert!(out.stdout.is_empty(), "{args:?}");
     }
     assert!(!root.0.join("results").exists());
+}
+
+/// `count` invented base64 characters.
+fn base64(count: usize) -> String {
+    "iVBORw0KGgoAAAANSUhEUgAA+/="
+        .chars()
+        .cycle()
+        .take(count)
+        .collect()
+}
+
+/// A line of an invented session with a screenshot of `count` base64 characters, or `chars`
+/// left out when `None`.
+fn screenshot(count: Option<usize>) -> String {
+    let chars = count.map_or_else(String::new, base64);
+    format!(
+        r#"{{"sessionId":"s","message":{{"content":[{{"type":"image","source":{{"type":"base64","media_type":"image/png","data":"{chars}"}}}}]}}}}"#
+    )
+}
+
+/// The file with two screenshots and text, with the given numbers of base64 characters.
+fn with_images(images: [Option<usize>; 2]) -> String {
+    format!(
+        "{}\n{{\"text\":\"{}\"}}\n{}\n",
+        screenshot(images[0]),
+        "words ".repeat(50),
+        screenshot(images[1])
+    )
+}
+
+/// The test set `images`: `a.jsonl` with two screenshots and text, `b.jsonl` with a string of
+/// 999 base64 characters, one too few for an image. Returns `b.jsonl`.
+fn image_set(root: &Root) -> String {
+    let set = root.0.join("testdata/images");
+    fs::create_dir_all(&set).unwrap();
+    fs::write(set.join("a.jsonl"), with_images([Some(1500), Some(3000)])).unwrap();
+    let plain = format!("{}\n", screenshot(Some(999)));
+    fs::write(set.join("b.jsonl"), &plain).unwrap();
+    plain
+}
+
+/// The images and the runs without them in `values.json` of the test set `images`.
+fn check_image_values(values: &Value, plain: &str, total: usize) {
+    let (strings, bytes) = if values["split"]["measure_bytes"] == plain.len() {
+        (0, 0)
+    } else {
+        (2, 4500)
+    };
+    assert_eq!(
+        values["images"],
+        serde_json::json!({
+            "all": {"strings": 2, "bytes": 4500},
+            "measure": {"strings": strings, "bytes": bytes},
+        })
+    );
+    let without = values["runs_without_images"].as_array().unwrap();
+    assert_eq!(without.len(), 2);
+    for run in without {
+        assert_eq!(run["original_bytes"], total.saturating_sub(4500));
+        // The copy of the tar archive has its headers too.
+        if run["mode"] == "per-file" {
+            assert_eq!(run["total_bytes"], run["original_bytes"]);
+        }
+        assert_eq!(run["files_identical"], 2);
+    }
+}
+
+/// A tool that copies and keeps what it packs in `$KEEP`, numbered in the order of the calls:
+/// the files without images differ from the files only in the emptied strings, and every
+/// result names the images.
+#[test]
+fn runs_again_without_the_images() {
+    let root = Root::new("images");
+    let plain = image_set(&root);
+    let keep = root.0.join("keep");
+    fs::create_dir_all(&keep).unwrap();
+    let pack = "cp \"$IN\" \"$OUT\" && cp \"$IN\" \"$KEEP/$(ls \"$KEEP\" | wc -l)\"";
+    let list = root.write_tools(&tools(&[copy_tool(
+        "copy",
+        "all",
+        false,
+        Some(("pack", pack)),
+    )]));
+    let keep_var = keep.display().to_string();
+    let out = root.run(
+        &root.fake_path(),
+        &[("KEEP", &keep_var)],
+        &["images", "--tools", &list],
+    );
+    assert!(out.status.success(), "{out:?}");
+
+    let original = with_images([Some(1500), Some(3000)]);
+    let stripped = with_images([Some(0), Some(0)]);
+    assert_eq!(original.len().checked_sub(stripped.len()), Some(4500));
+    // tar, then a and b with images; then the same without them.
+    let kept = |call: usize| fs::read_to_string(keep.join(call.to_string())).unwrap();
+    assert_eq!(kept(1), original);
+    assert_eq!(kept(4), stripped);
+    assert_eq!(kept(5), plain);
+    assert!(kept(3).contains(&stripped) && !kept(3).contains(&base64(1000)));
+
+    let total = original.len().saturating_add(plain.len());
+    check_image_values(&root.values("images"), &plain, total);
+    let results = root.results("images");
+    let report = fs::read_to_string(results.join("report.md")).unwrap();
+    let share = format!("| all     |      2 |        4500 | {total:>5} |");
+    assert!(report.contains(&share), "{report}");
+    assert!(report.contains("every image emptied"), "{report}");
+    let modes = "### per-file with and without images";
+    assert!(report.contains(modes), "{report}");
+    let table = fs::read_to_string(results.join("values.md")).unwrap();
+    assert!(table.contains("## Runs without images"), "{table}");
+    assert_numbers_only(&results);
 }

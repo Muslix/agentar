@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use super::split;
 use super::tools::{Files, Mode};
+use crate::images::Found;
 use crate::proto::Counts;
 use crate::table;
 
@@ -29,6 +30,22 @@ pub struct Values {
     /// Absent in a `values.json` written before it was measured.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub proto: Option<Counts>,
+    /// The base64 images in the files (see `images`). Absent in a `values.json` written before
+    /// they were counted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub images: Option<Images>,
+    /// Every run again, in the order of `runs`, on the files with the characters of every image
+    /// left out. Empty, and absent from `values.json`, when the files hold no image: the files
+    /// without images are then the files themselves.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub runs_without_images: Vec<Run>,
+}
+
+/// The base64 images of the test set: of all files and of the measure split.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+pub struct Images {
+    pub all: Found,
+    pub measure: Found,
 }
 
 /// The machine the run measured on.
@@ -227,8 +244,37 @@ pub fn markdown(values: &Values) -> String {
         ),
         runs(&values.runs),
         values.proto.as_ref().map_or_else(String::new, prototype),
+        values
+            .images
+            .map_or_else(String::new, |found| images(values, found)),
     ]
     .concat()
+}
+
+/// The base64 images of all files and of the measure split, and the runs without them.
+fn images(values: &Values, images: Images) -> String {
+    let split = &values.split;
+    let all = split.train_bytes.saturating_add(split.measure_bytes);
+    let mut out = format!(
+        "\n## Base64 images\n\nAll files: images {}, image bytes {} ({} of {} bytes). Measure \
+         split: images {}, image bytes {} ({} of {} bytes).\n",
+        images.all.strings,
+        images.all.bytes,
+        table::percent(images.all.bytes, all),
+        all,
+        images.measure.strings,
+        images.measure.bytes,
+        table::percent(images.measure.bytes, split.measure_bytes),
+        split.measure_bytes,
+    );
+    if !values.runs_without_images.is_empty() {
+        out.push_str(
+            "\n## Runs without images\n\nThe same runs on the files with every image emptied to \
+             `\"data\":\"\"`.\n\n",
+        );
+        out.push_str(&runs(&values.runs_without_images));
+    }
+    out
 }
 
 /// What the prototype found: the share of fallback lines, the dedup and the base64.
@@ -523,6 +569,44 @@ mod tests {
                 base64_binary_bytes: 900,
                 ..Counts::default()
             }),
+            images: Some(images()),
+            runs_without_images: vec![run_without_images()],
+        }
+    }
+
+    /// Invented images: two in all files, one of them in the measure split.
+    fn images() -> Images {
+        Images {
+            all: Found {
+                strings: 2,
+                bytes: 24,
+            },
+            measure: Found {
+                strings: 1,
+                bytes: 12,
+            },
+        }
+    }
+
+    /// The first run again, on the files without images.
+    fn run_without_images() -> Run {
+        Run {
+            tool: "zstd -D".to_owned(),
+            mode: Mode::Tar,
+            files: Files::Measure,
+            file_count: 3,
+            original_bytes: 2976,
+            threads: 1,
+            outcome: Outcome::Measured(Measured {
+                packed_bytes: 400,
+                total_bytes: 500,
+                files_identical: 3,
+                files_json_equal: 0,
+                files_failed: 0,
+                failed_bytes: 0,
+                failure: None,
+                ..measured()
+            }),
         }
     }
 
@@ -563,8 +647,13 @@ mod tests {
             ..measured()
         });
         values.proto = None;
+        values.runs_without_images.clear();
         let table = markdown(&values);
         assert!(!table.contains("## Prototype"), "{table}");
+        assert!(!table.contains("## Runs without images"), "{table}");
+        assert!(table.contains("All files: images 2, image bytes 24 (40.0 % of 60 bytes)"));
+        values.images = None;
+        assert!(!markdown(&values).contains("## Base64 images"));
         assert!(table.contains("| CPU           | unknown |"), "{table}");
         assert!(table.contains("| memory GiB    | unknown |"), "{table}");
         assert!(
@@ -577,7 +666,7 @@ mod tests {
             "{table}"
         );
         assert!(
-            table.ends_with("| failed: pack: ended with exit status: 1 |            |        |\n"),
+            table.contains("| failed: pack: ended with exit status: 1 |            |        |\n"),
             "{table}"
         );
     }

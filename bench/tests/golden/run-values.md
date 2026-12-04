@@ -28,3 +28,15 @@ Seed `agentar-split-1`, 20 % measured: train files 2 (30 bytes), measure files 1
 ## Prototype
 
 `bench proto` on every file: 3 of 400 lines stored unchanged (fallback, 0.75 %), 3 bit-exact files of 3, dedup saved bytes -12, base64 in 2 stored strings: 1200 bytes, 900 bytes as binary.
+
+## Base64 images
+
+All files: images 2, image bytes 24 (40.0 % of 60 bytes). Measure split: images 1, image bytes 12 (40.0 % of 30 bytes).
+
+## Runs without images
+
+The same runs on the files with every image emptied to `"data":""`.
+
+| tool    | mode |   files | original bytes | dictionary bytes | total bytes | ratio | train s | pack s | unpack s | pack peak MiB | unpack peak MiB | search s | matches | identical | JSON-equal | failed |
+| :------ | ---: | ------: | -------------: | ---------------: | ----------: | ----: | ------: | -----: | -------: | ------------: | --------------: | -------: | ------: | --------: | ---------: | -----: |
+| zstd -D |  tar | measure |           2976 |              100 |         500 |  5.95 |   0.500 |  1.250 |    0.062 |           1.5 |             1.0 |    0.250 |       7 |       3/3 |          0 |      0 |

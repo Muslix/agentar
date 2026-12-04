@@ -7,6 +7,7 @@
 
 mod analyze;
 mod fetch;
+mod images;
 mod inventory;
 mod proto;
 mod report;
@@ -62,6 +63,8 @@ enum Command {
     /// or a Unix time in s, ms, µs or ns as a number); UUIDs; tool outputs (values of the
     /// fields that --formats names for the format of the line); other values. Every byte of a
     /// line that is not JSON (or nested deeper than 128 levels) counts as lines not JSON.
+    /// Base64 images (`"data":"..."` with 1000 or more base64 characters) are counted apart from
+    /// the classes, with their bytes and share.
     ///
     /// Prints numbers and source names only, never file names or line content.
     Analyze(analyze::Args),

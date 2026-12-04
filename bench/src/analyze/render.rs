@@ -4,7 +4,8 @@
 use serde::Serialize;
 
 use super::classify::{Class, Counts};
-use crate::table;
+use crate::images::Found;
+use crate::table::{self, percent};
 
 /// Label of the column that sums up all sources.
 const TOTAL: &str = "total";
@@ -60,23 +61,16 @@ pub fn table(sources: &[(String, Counts)], total: &Counts) -> String {
     rows.push(row("**lines without a format**", &|counts| {
         counts.lines_without_format.to_string()
     }));
+    rows.push(row("**base64 images**", &|counts| {
+        counts.images.strings.to_string()
+    }));
+    rows.push(row("**base64 image bytes**", &|counts| {
+        counts.images.bytes.to_string()
+    }));
+    rows.push(row("**base64 image share**", &|counts| {
+        percent(counts.images.bytes, counts.total())
+    }));
     table::markdown(&header, &rows)
-}
-
-/// `part` of `whole` in percent with one decimal, rounded half up; `-` when `whole` is 0.
-fn percent(part: u64, whole: u64) -> String {
-    let tenths = u128::from(part)
-        .saturating_mul(1000)
-        .saturating_add(u128::from(whole / 2))
-        .checked_div(u128::from(whole));
-    tenths.map_or_else(
-        || "-".to_owned(),
-        |tenths| {
-            let units = tenths.checked_div(10).unwrap_or_default();
-            let tenth = tenths.checked_rem(10).unwrap_or_default();
-            format!("{units}.{tenth} %")
-        },
-    )
 }
 
 /// The numbers of one source or of the total.
@@ -88,6 +82,8 @@ struct Summary {
     lines_without_format: u64,
     bytes: u64,
     classes: Classes,
+    /// Base64 images: their number and bytes, also counted in `classes`.
+    base64_images: Found,
 }
 
 /// Bytes per class.
@@ -123,6 +119,7 @@ impl From<&Counts> for Summary {
                 other: counts.bytes(Class::Other),
                 not_json: counts.bytes(Class::NotJson),
             },
+            base64_images: counts.images,
         }
     }
 }
@@ -161,18 +158,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn percent_has_one_decimal_rounded_half_up() {
-        assert_eq!(percent(0, 0), "-");
-        assert_eq!(percent(0, 7), "0.0 %");
-        assert_eq!(percent(7, 7), "100.0 %");
-        assert_eq!(percent(1, 3), "33.3 %");
-        assert_eq!(percent(2, 3), "66.7 %");
-        assert_eq!(percent(1, 2000), "0.1 %");
-        assert_eq!(percent(1, 2001), "0.0 %");
-        assert_eq!(percent(u64::MAX, u64::MAX), "100.0 %");
-    }
-
-    #[test]
     fn a_source_without_bytes_has_no_shares() {
         let sources = [("a|b".to_owned(), Counts::default())];
         let table = table(&sources, &Counts::default());
@@ -185,6 +170,8 @@ mod tests {
         assert_eq!(rows[10], ["| lines not JSON", "-", "- |"]);
         assert_eq!(rows[11], ["| **bytes**", "0", "0 |"]);
         assert_eq!(rows[15], ["| **lines without a format**", "0", "0 |"]);
-        assert_eq!(rows.len(), 16);
+        assert_eq!(rows[16], ["| **base64 images**", "0", "0 |"]);
+        assert_eq!(rows[18], ["| **base64 image share**", "-", "- |"]);
+        assert_eq!(rows.len(), 19);
     }
 }

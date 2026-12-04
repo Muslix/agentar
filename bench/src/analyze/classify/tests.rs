@@ -146,6 +146,30 @@ fn base64_needs_length_mixed_case_digits_and_padding_at_the_end() {
     }
 }
 
+/// Base64 images count apart from the classes, in every line: the first one here is base64,
+/// the same again in the next file is a long string seen before, the third is in a line cut off.
+#[test]
+fn images_count_apart_from_the_classes() {
+    let chars: String = "Ab0+/".chars().cycle().take(1200).collect();
+    let image = format!(r#"{{"k":0,"source":{{"type":"base64","data":"{chars}"}}}}"#);
+    let cut = format!(r#"{{"k":0,"data":"{chars}","#);
+    let counts = counts(&[&format!("{image}\n"), &format!("{image}\n{cut}\n")]);
+    assert_eq!(
+        counts.images,
+        Found {
+            strings: 3,
+            bytes: 3600
+        }
+    );
+    assert_eq!(counts.bytes(Class::Base64), 1200);
+    assert_eq!(counts.bytes(Class::RepeatedOtherFile), 1200);
+    assert_eq!(counts.lines_not_json, 1);
+    let mut total = Counts::default();
+    total.merge(&counts);
+    total.merge(&counts);
+    assert_eq!(total.images.bytes, 7200);
+}
+
 #[test]
 fn timestamps_are_iso_8601_date_and_time() {
     for text in [

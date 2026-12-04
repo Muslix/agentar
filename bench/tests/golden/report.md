@@ -59,6 +59,45 @@ Baseline of `vs baseline`: `zstd -19 --long=31` (files: all), `zstd -19 --long=3
 | zli --profile lz (trained)         | measure |         200000 |             |       |             |        |          |               |                 | failed: train: ended with exit status: 1 |
 | clp-s --compression-level 19       |     all |        1000000 |       60000 | 15.83 |        1.90 |  6.000 |    3.000 |         200.0 |           150.0 |                            no (1 failed) |
 
+## Base64 images
+
+| files   | images | image bytes |   bytes | image share |
+| :------ | -----: | ----------: | ------: | ----------: |
+| all     |     40 |      300000 | 1000000 |      30.0 % |
+| measure |     10 |       80000 |  200000 |      40.0 % |
+
+Every tool was measured again on the files with every image emptied to `"data":""`.
+
+| baseline                           |     mode |   files | total bytes | total bytes without images | images in the output |
+| :--------------------------------- | -------: | ------: | ----------: | -------------------------: | -------------------: |
+| zstd -19 --long=31                 |      tar |     all |      100000 |                      52000 |               48.0 % |
+| zstd -19 --long=31 (measure split) |      tar | measure |       25000 |                      13000 |               48.0 % |
+| zstd -19 --long=31                 | per-file |     all |      120000 |                      64000 |               46.7 % |
+| zstd -19 --long=31 (measure split) | per-file | measure |       30000 |                      16000 |               46.7 % |
+
+### tar with and without images
+
+| tool                               |   files | total bytes | without images | ratio | ratio without images | vs baseline | vs baseline without images |                 bit-exact without images |
+| :--------------------------------- | ------: | ----------: | -------------: | ----: | -------------------: | ----------: | -------------------------: | ---------------------------------------: |
+| zstd -19 --long=31                 |     all |      100000 |          52000 | 10.00 |                13.46 |        1.00 |                       1.00 |                                      yes |
+| xz -9e                             |     all |       80000 |          40000 | 12.50 |                17.50 |        1.25 |                       1.30 |                                      yes |
+| zstd -19 --long=31 (measure split) | measure |       25000 |          13000 |  8.00 |                 9.23 |        1.00 |                       1.00 |                                      yes |
+| zstd -19 --long=31 -D 110 KiB      | measure |       20000 |           9000 | 10.00 |                13.33 |        1.25 |                       1.44 |                                      yes |
+| zli --profile serial -l 9          |     all |       90000 |          45000 | 11.11 |                15.56 |        1.11 |                       1.16 |                                      yes |
+| zli --profile lz (trained)         | measure |             |                |       |                      |             |                            | failed: train: ended with exit status: 1 |
+
+### per-file with and without images
+
+| tool                               |   files | total bytes | without images | ratio | ratio without images | vs baseline | vs baseline without images |                 bit-exact without images |
+| :--------------------------------- | ------: | ----------: | -------------: | ----: | -------------------: | ----------: | -------------------------: | ---------------------------------------: |
+| zstd -19 --long=31                 |     all |      120000 |          64000 |  8.33 |                10.94 |        1.00 |                       1.00 |                                      yes |
+| xz -9e                             |     all |       95000 |                | 10.53 |                      |        1.26 |                            |  failed: pack: ended with exit status: 1 |
+| zstd -19 --long=31 (measure split) | measure |       30000 |          16000 |  6.67 |                 7.50 |        1.00 |                       1.00 |                                      yes |
+| zstd -19 --long=31 -D 110 KiB      | measure |       21000 |          11000 |  9.52 |                10.91 |        1.43 |                       1.45 |                                      yes |
+| zli --profile serial -l 9          |     all |      110000 |          56000 |  9.09 |                12.50 |        1.09 |                       1.14 |                               json-equal |
+| zli --profile lz (trained)         | measure |             |                |       |                      |             |                            | failed: train: ended with exit status: 1 |
+| clp-s --compression-level 19       |     all |       60000 |          30000 | 15.83 |                22.17 |        1.90 |                       2.03 |                            no (1 failed) |
+
 ## Training
 
 | tool                          | train s | train peak MiB | dictionary bytes |
@@ -81,3 +120,4 @@ Baseline of `vs baseline`: `zstd -19 --long=31` (files: all), `zstd -19 --long=3
 - **s**: wall-clock seconds. **peak MiB**: the largest resident set (GNU time).
 - **bit-exact**: per run, `yes` when every file came back byte-identical, `json-equal` when every other file came back with the same JSON records, else `no`. `(N failed)`: N files failed to pack or unpack and are left out of the sizes and times. `failed: ...`: the step that failed; the run has no numbers.
 - **matches**: counted by the search of each tool, which counts different things; compare search times within a mode, and counts only between runs of the same tool.
+- **image share**: the bytes of base64 images (`"data":"..."` strings of 1000 or more base64 characters) over all bytes of the files. **images in the output**: (total bytes - total bytes without images) / total bytes of the baseline. **without images**: the same tool on the files with every image emptied to `"data":""`, compared with the baseline on those files.

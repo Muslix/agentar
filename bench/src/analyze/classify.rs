@@ -5,7 +5,8 @@
 //! fits wins, in this order: a long string seen before (in the same file, else in another
 //! file), base64, timestamp, UUID, tool output, other. Numbers are timestamps, tool outputs
 //! or other; `true`, `false` and `null` are tool outputs or other. Every byte of a line that
-//! is not JSON is in the class not JSON. Counters saturate at `u64::MAX` instead of
+//! is not JSON is in the class not JSON. Apart from the classes, the base64 images of every
+//! line are counted as [`images`] finds them. Counters saturate at `u64::MAX` instead of
 //! overflowing.
 
 use std::collections::HashMap;
@@ -15,6 +16,7 @@ use sha2::{Digest, Sha256};
 
 use super::formats::{Formats, Rule};
 use super::json::{self, Value};
+use crate::images::{self, Found};
 
 /// A string of at least this many bytes between its quotes is long: seen again, it counts as
 /// repeated.
@@ -69,6 +71,8 @@ pub struct Counts {
     pub lines_not_json: u64,
     /// JSON lines that no format matched: their tool outputs count as other.
     pub lines_without_format: u64,
+    /// Base64 images in every line, JSON or not; their bytes are also in the classes.
+    pub images: Found,
     bytes: [u64; Class::ALL.len()],
 }
 
@@ -101,6 +105,7 @@ impl Counts {
         self.lines_without_format = self
             .lines_without_format
             .saturating_add(other.lines_without_format);
+        self.images = self.images.and(other.images);
         for class in Class::ALL {
             self.add(class, other.bytes(class));
         }
@@ -126,6 +131,7 @@ impl Counts {
     /// Counts one line, with its newline if it has one.
     fn add_line(&mut self, line: &[u8], file: usize, context: &mut Context) {
         self.lines = self.lines.saturating_add(1);
+        self.images = self.images.and(images::count(line));
         let Some(value) = json::parse(line.strip_suffix(b"\n").unwrap_or(line)) else {
             self.lines_not_json = self.lines_not_json.saturating_add(1);
             self.add(Class::NotJson, len(line));

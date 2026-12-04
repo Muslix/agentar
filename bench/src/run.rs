@@ -3,7 +3,8 @@
 //! for byte, or else as the same JSON records), and writes `results/<date>-<testset>/` with
 //! `analysis.json`, `analysis.md`, `values.json`, `values.md` and the `report.md` of
 //! `bench report`: one directory, one date. `values.json` also holds what the field-stream
-//! prototype (`bench proto`) finds in the test set.
+//! prototype (`bench proto`) finds in the test set, the base64 images in it, and, when there are
+//! any, every run again on the files with the images left out.
 
 mod equal;
 mod exec;
@@ -14,7 +15,7 @@ mod tar;
 mod tools;
 
 use std::fs::{self, File};
-use std::io;
+use std::io::{self, BufReader, BufWriter, Write};
 use std::path::{Path, PathBuf};
 
 use measure::{Bench, Input};
@@ -22,11 +23,14 @@ use render::SplitInfo;
 /// The layout of `values.json` and the cells `values.md` shares with the report, for
 /// `bench report`.
 pub use render::{
-    BitExact, FORMAT, Measured, Outcome, Run, ToolInfo, Values, machine_table, packed_original,
-    ratio, strings,
+    BitExact, FORMAT, Images, Measured, Outcome, Run, ToolInfo, Values, machine_table,
+    packed_original, ratio, strings,
 };
+use split::Split;
+use tools::Tool;
 pub use tools::{Files, Mode};
 
+use crate::images::{self, Found};
 use crate::{analyze, proto, report, sources, testset};
 
 /// Arguments of `bench run`.
@@ -60,18 +64,7 @@ pub fn run(args: &Args) -> Result<String, String> {
     let work = Path::new("results/raw").join(format!("{date}-{name}"));
     let paths: Vec<String> = inputs.iter().map(|input| input.path.clone()).collect();
     let split = split::split(&paths);
-    let pick = |indices: &[usize]| -> Vec<&Input> {
-        indices
-            .iter()
-            .filter_map(|&index| inputs.get(index))
-            .collect()
-    };
-    let bench = Bench {
-        work: &work,
-        all: inputs.iter().collect(),
-        train: pick(&split.train),
-        measure: pick(&split.measure),
-    };
+    let bench = Bench::new(&work, &inputs, &split);
     let sizes = |set: &[&Input]| -> Vec<u64> { set.iter().map(|input| input.bytes).collect() };
     let mut values = Values {
         format: render::FORMAT,
@@ -83,6 +76,8 @@ pub fn run(args: &Args) -> Result<String, String> {
         tools: Vec::new(),
         runs: Vec::new(),
         proto: Some(proto),
+        images: Some(bench.images()),
+        runs_without_images: Vec::new(),
     };
     at(&work, scratch(&work))?;
     for tool in &tools {
@@ -90,12 +85,53 @@ pub fn run(args: &Args) -> Result<String, String> {
         values.tools.push(info);
         values.runs.extend(runs);
     }
+    let without = without_images(&tools, &inputs, &split, &work);
+    values.runs_without_images = at(&work, without)?;
     let _ = fs::remove_dir_all(&work);
     values.inputs_changed = changed(&inputs);
     let table = render::markdown(&values);
     at(&results, write(&results, &values, &table, &analysis))?;
     report::write(&results, &values)?;
     verdict(&values, inputs.len(), &results, table)
+}
+
+/// Measures every tool again on the files with the characters of every base64 image left out
+/// ([`images`]), written to and worked on in `work`. No runs when no file holds an image: the
+/// files without images are then the files themselves.
+fn without_images(
+    tools: &[Tool],
+    inputs: &[Input],
+    split: &Split,
+    work: &Path,
+) -> io::Result<Vec<Run>> {
+    if inputs.iter().all(|input| input.images.bytes == 0) {
+        return Ok(Vec::new());
+    }
+    let files = work.join("without-images");
+    fs::create_dir_all(&files)?;
+    let mut stripped = Vec::with_capacity(inputs.len());
+    for (index, input) in inputs.iter().enumerate() {
+        let source = files.join(index.to_string());
+        let mut writer = BufWriter::new(File::create(&source)?);
+        let mut reader = BufReader::new(File::open(&input.source)?);
+        images::strip_all(&mut reader, &mut writer)?;
+        writer.flush()?;
+        let (bytes, sha256) = measure::digest(File::open(&source)?)?;
+        stripped.push(Input {
+            path: input.path.clone(),
+            source,
+            bytes,
+            sha256,
+            images: Found::default(),
+        });
+    }
+    let scratch = work.join("without-images-work");
+    fs::create_dir_all(&scratch)?;
+    let bench = Bench::new(&scratch, &stripped, split);
+    Ok(tools
+        .iter()
+        .flat_map(|tool| measure::tool(tool, &bench).1)
+        .collect())
 }
 
 /// The table to print, or the error when a run failed or an input changed; the table is printed
@@ -106,14 +142,13 @@ fn verdict(
     results: &Path,
     table: String,
 ) -> Result<String, String> {
-    let failed = values
-        .runs
-        .iter()
+    let runs = || values.runs.iter().chain(&values.runs_without_images);
+    let failed = runs()
         .filter(|run| matches!(run.outcome, Outcome::Failed { .. }))
         .count();
     let mut problems = Vec::new();
     if failed > 0 {
-        problems.push(format!("{failed} of {} runs failed", values.runs.len()));
+        problems.push(format!("{failed} of {} runs failed", runs().count()));
     }
     if values.inputs_changed > 0 {
         problems.push(format!(
@@ -144,18 +179,21 @@ fn changed(inputs: &[Input]) -> usize {
         .count()
 }
 
-/// Every regular file below `dir`, sorted by its path below `dir`, with size and SHA-256.
+/// Every regular file below `dir`, sorted by its path below `dir`, with size, SHA-256 and its
+/// base64 images.
 fn inputs(dir: &Path) -> io::Result<Vec<Input>> {
     let mut inputs = Vec::new();
     for source in sources::list(dir)? {
         for file in source.files {
             let (bytes, sha256) = measure::digest(File::open(&file)?)?;
+            let images = images::count_all(&mut BufReader::new(File::open(&file)?))?;
             let path = file.strip_prefix(dir).unwrap_or(&file);
             inputs.push(Input {
                 path: path.to_string_lossy().into_owned(),
                 source: file.clone(),
                 bytes,
                 sha256,
+                images,
             });
         }
     }
