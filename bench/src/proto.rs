@@ -1,16 +1,19 @@
 //! `bench proto`: the field-stream prototype. Splits every line of JSON into its skeleton and
 //! one stream of values per field path, builds every file again from the streams alone and
 //! checks it against the BLAKE3 of the original. A line that is not JSON, or that would not
-//! come back byte for byte, is stored unchanged and counted as fallback.
+//! come back byte for byte, is stored unchanged and counted as fallback. Long strings are
+//! stored once per source, shared by its lines and files; the value streams refer to them.
 
 mod json;
 mod render;
+mod store;
 mod streams;
 
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
+use store::Store;
 use streams::{Counts, Streams};
 
 use crate::sources::{self, in_source};
@@ -42,15 +45,18 @@ pub fn run(args: &Args) -> io::Result<String> {
     })
 }
 
-/// The counts of every source in `dir`, each file split and rebuilt on its own.
+/// The counts of every source in `dir`. Each file is split and rebuilt on its own, with one
+/// store of long strings for all files of its source.
 fn count(dir: &Path) -> io::Result<Vec<(String, Counts)>> {
     let mut counted = Vec::new();
     for source in sources::list(dir)? {
+        let mut store = Store::default();
         let mut counts = Counts::default();
         for path in &source.files {
             let file = in_source(&source.name, fs::read(path))?;
-            counts.add(&Streams::split(&file).counts());
+            counts.add(&Streams::split(&file, &mut store).counts(&store));
         }
+        counts.add(&Counts::store(&store));
         counted.push((source.name, counts));
     }
     Ok(counted)

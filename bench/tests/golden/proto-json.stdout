@@ -9,8 +9,12 @@
       "value_streams": 23,
       "bytes": 1687,
       "skeleton_bytes": 575,
-      "value_bytes": 1207,
-      "fallback_bytes": 0
+      "value_bytes": 993,
+      "fallback_bytes": 0,
+      "long_strings": 3,
+      "stored_strings": 3,
+      "store_bytes": 223,
+      "dedup_saved_bytes": -9
     },
     {
       "source": "agent-b",
@@ -22,7 +26,11 @@
       "bytes": 1264,
       "skeleton_bytes": 676,
       "value_bytes": 658,
-      "fallback_bytes": 0
+      "fallback_bytes": 0,
+      "long_strings": 0,
+      "stored_strings": 0,
+      "store_bytes": 0,
+      "dedup_saved_bytes": 0
     },
     {
       "source": "agent-c",
@@ -33,8 +41,12 @@
       "value_streams": 31,
       "bytes": 1330,
       "skeleton_bytes": 565,
-      "value_bytes": 710,
-      "fallback_bytes": 152
+      "value_bytes": 558,
+      "fallback_bytes": 152,
+      "long_strings": 2,
+      "stored_strings": 2,
+      "store_bytes": 158,
+      "dedup_saved_bytes": -6
     }
   ],
   "total": {
@@ -45,7 +57,11 @@
     "value_streams": 66,
     "bytes": 4281,
     "skeleton_bytes": 1816,
-    "value_bytes": 2575,
-    "fallback_bytes": 152
+    "value_bytes": 2209,
+    "fallback_bytes": 152,
+    "long_strings": 5,
+    "stored_strings": 5,
+    "store_bytes": 381,
+    "dedup_saved_bytes": -15
   }
 }
