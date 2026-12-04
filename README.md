@@ -39,7 +39,11 @@ fallback lines ([ADR 0016](docs/adr/0016-field-streams-on-bytes.md)). A string v
 least 64 bytes between its quotes is stored once per source, shared by all its lines and files,
 and its value stream holds a reference; `dedup saved bytes` is what the value streams and the
 store hold less than the value streams alone would, negative when long strings do not repeat
-([ADR 0017](docs/adr/0017-long-strings-stored-once-per-source.md)).
+([ADR 0017](docs/adr/0017-long-strings-stored-once-per-source.md)). A UUID becomes its 16 bytes
+and an RFC 3339 timestamp the difference to the timestamp before it in its path, in a code
+stream per path, but only when the code gives the value back as written; `code saved bytes` is
+what value and code streams hold less than the value streams would without codes
+([ADR 0018](docs/adr/0018-uuids-and-timestamps-as-codes-checked-on-the-way-back.md)).
 Checks of the repository itself are subcommands of the crate `xtask`, run by
 `scripts/ci.sh docs`: `cargo run -p xtask -- help` lists them; `check-adr-numbers` fails when
 two ADRs share a number ([ADR 0007](docs/adr/0007-xtask.md)); `check-editorconfig` fails when
