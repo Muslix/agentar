@@ -73,3 +73,9 @@ Real agent sessions can be largely base64 screenshots, which no text packer shri
 therefore apply per class of logs, each decided on its own: **text-only agent logs**, measured
 by the ratios without images, and **agent logs with screenshots**, measured by the ratios with
 them. The decision text above is otherwise unchanged.
+
+## Addendum (2026-12-04): several prototypes
+
+Phase 0 compares several prototypes with different packing methods under the same rules, and
+the go/no-go uses the best result per class of logs:
+[ADR 0022](0022-competing-prototypes-the-best-result-wins.md).

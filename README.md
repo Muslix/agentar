@@ -92,7 +92,11 @@ everything, so phase 0 now compares different ways of packing them:
 | Screenshots | a public test set with images; base64 stored as binary | planned |
 | Go/no-go | the best prototype per class of logs against the thresholds | open |
 
-No code for the packer itself is written before the go/no-go decision.
+The rules of the comparison, so that the winner is not just tuned to the test data: every
+prototype is measured the same way, tuned only on one subset and judged on data it never saw,
+gets a fixed budget, and losing methods stay on record
+([ADR 0022](docs/adr/0022-competing-prototypes-the-best-result-wins.md)). No code for the
+packer itself is written before the go/no-go decision.
 
 ## Development
 
