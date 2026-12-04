@@ -145,7 +145,9 @@ The OpenHands file alone crosses the limit, so the sample is every session of th
 split: 99 files from 10 task categories of the dataset, 2 355 to 267 865 bytes each, about
 3.5 MB, one format (`claude-code-session-jsonl`), no base64 images. The limit is not reached, so
 the seed only decides which sessions stay when the limit is lowered (not below 2 MB, if a
-paq8px run no longer fits 30 minutes). Being part of the measure split, no dictionary that
+paq8px run no longer fits 30 minutes). On a machine with an Intel Core i3-12100, `paq8px -8`
+packed the sample in 601 s and unpacked it in 539 s, 19 minutes together
+([report](../results/2026-12-04-public-agents-subset-sample/report.md)), so the limit stays. Being part of the measure split, no dictionary that
 `bench run public-agents-subset` trains has seen these files. `scripts/ci.sh docs` checks that the list is
 exactly this selection, reading the split seed and share from `bench/src/run/split.rs`, and that
 it holds at least 2 000 000 bytes; a change to the subset needs a new sample and lock file in the
