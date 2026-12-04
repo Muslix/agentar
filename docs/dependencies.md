@@ -15,7 +15,7 @@ the benchmark Docker image and are never linked or vendored.
 | `clap` 4.6 (feature `derive`) | `bench` | command line parsing, help texts and errors | MIT OR Apache-2.0 | <https://crates.io/crates/clap> |
 | `serde` 1.0 (feature `derive`) | `bench` | derives serialization for the JSON output ([ADR 0003](adr/0003-bench-output-tables-and-json.md)) | MIT OR Apache-2.0 | <https://crates.io/crates/serde> |
 | `serde_json` 1.0 | `bench` | writes the JSON output (`--json`), escapes names correctly | MIT OR Apache-2.0 | <https://crates.io/crates/serde_json> |
-| `blake3` 1.8.3 (no default features; features `std`, `pure`) | `bench` | BLAKE3 of every file, to check the way back of the field-stream prototype ([ADR 0016](adr/0016-field-streams-on-bytes.md)) | CC0-1.0 OR Apache-2.0 OR Apache-2.0 WITH LLVM-exception, used under Apache-2.0 | <https://crates.io/crates/blake3> |
+| `blake3` 1.8.3 (no default features; features `std`, `pure`) | `bench` | BLAKE3 of every file, to check the way back of the field-stream prototype ([ADR 0016](adr/0016-field-streams-on-bytes.md)), and of every long string, to find it in the store ([ADR 0017](adr/0017-long-strings-stored-once-per-source.md)) | CC0-1.0 OR Apache-2.0 OR Apache-2.0 WITH LLVM-exception, used under Apache-2.0 | <https://crates.io/crates/blake3> |
 | `proptest` 1.11 (no default features, feature `std`) | `bench`, `xtask` (tests only) | property tests for round trips ([ADR 0005](adr/0005-property-tests-golden-files-and-acceptance.md)) | MIT OR Apache-2.0 | <https://crates.io/crates/proptest> |
 
 `blake3` brings `arrayref` (BSD-2-Clause), `arrayvec`, `cfg-if` and `cpufeatures` (MIT OR
