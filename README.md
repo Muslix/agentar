@@ -40,6 +40,10 @@ tabs in the indentation). Files marked `binary` in `.gitattributes` are skipped,
 a NUL byte must be marked so. `check-links` fails when a relative link or image in a Markdown
 file that git tracks leads to a path that does not exist; anchors are ignored, and links with a
 scheme (`https:`, `mailto:`) or to an anchor only are neither checked nor fetched.
+In CI, `scripts/ci.sh changes <base>` (`xtask changes`) prints `code=false` when only
+`README.md`, `LICENSE-*` or Markdown below `docs/` changed since the base, and the workflow then
+skips the jobs `static`, `cargo-test` and `acceptance`; without a base, or when in doubt, it
+prints `code=true` ([ADR 0008](docs/adr/0008-path-filter-for-documentation-only-changes.md)).
 
 ## License
 
