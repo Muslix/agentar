@@ -13,6 +13,9 @@ publish = false
 clap = { version = "4.6.10", features = ["derive"] }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
+# 1.8.3 exactly: later versions need cpufeatures 0.3, while sha2 0.10 (used by `bench fetch`)
+# needs 0.2, and cargo deny allows one version per crate.
+blake3 = { version = "=1.8.3", default-features = false, features = ["std", "pure"] }
 proptest = { version = "1.11.0", default-features = false, features = ["std"] }
 
 # The lint gate, run by `scripts/ci.sh static` with `-D warnings`. Every crate inherits it with
