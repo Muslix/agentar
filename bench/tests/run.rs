@@ -206,6 +206,7 @@ fn fixture_sizes(tool: &str, mode: &str, run: &Value, trained: bool) -> (u64, u6
         (_, false) => 3347,
     };
     if !tool.starts_with("bench proto") {
+        assert!(run.get("streams").is_none(), "{tool} {mode}");
         let dictionary = if trained && !tool.contains("lz") {
             8
         } else {
@@ -214,6 +215,13 @@ fn fixture_sizes(tool: &str, mode: &str, run: &Value, trained: bool) -> (u64, u6
         return (copied, dictionary);
     }
     let packed = run["packed_bytes"].as_u64().unwrap();
+    let streams: u64 = run["streams"]
+        .as_object()
+        .unwrap()
+        .values()
+        .map(|bytes| bytes.as_u64().unwrap())
+        .sum();
+    assert_eq!(streams, packed, "{tool} {mode}");
     let dictionary = run["dictionary_bytes"].as_u64().unwrap();
     assert!(packed > 0 && packed < copied, "{tool} {mode}");
     assert_eq!(dictionary > 0, trained, "{tool} {mode}");
@@ -956,4 +964,50 @@ fn runs_again_without_the_images() {
     let table = fs::read_to_string(results.join("values.md")).unwrap();
     assert!(table.contains("## Runs without images"), "{table}");
     assert_numbers_only(&results);
+}
+
+/// A pack that writes its bytes per kind of stream to `$STREAMS` gets them in `values.json`,
+/// added up file by file; bytes that do not read or do not add up to the packed size fail the
+/// run.
+#[test]
+fn stream_sizes_are_kept_when_they_add_up() {
+    let root = Root::new("streams");
+    root.fixtures("streams");
+    let kinds = "\"values\":0,\"store\":0,\"codes\":0,\"fallback\":0,\"tar\":0,\"index\":0";
+    let counted = format!(
+        "cp \"$IN\" \"$OUT\" && printf '{{\"skeleton\":%d,{kinds}}}' $(( $(wc -c < \"$OUT\") )) > \"$STREAMS\""
+    );
+    let wrong =
+        format!("cp \"$IN\" \"$OUT\" && printf '{{\"skeleton\":1,{kinds}}}' > \"$STREAMS\"");
+    let junk = "cp \"$IN\" \"$OUT\" && echo junk > \"$STREAMS\"";
+    let list = tools(&[
+        copy_tool("counted", "all", false, Some(("pack", &counted))),
+        copy_tool("wrong", "all", false, Some(("pack", &wrong))),
+        copy_tool("junk", "all", false, Some(("pack", junk))),
+    ]);
+    let tools_file = root.write_tools(&list);
+    let bin = root.bin("bin", &["time"], &[]);
+    let path = format!("{}:{SYSTEM_PATH}", bin.display());
+    let out = root.run(&path, &[], &["streams", "--tools", &tools_file]);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    let runs = runs(&root.values("streams"));
+    for (_, mode, run) in &runs[..2] {
+        let packed = run["packed_bytes"].as_u64().unwrap();
+        assert_eq!(run["streams"]["skeleton"], packed, "{mode}");
+        assert_eq!(run["streams"]["index"], 0, "{mode}");
+    }
+    let tar = format!("pack: $STREAMS adds up to 1 bytes, the output has {FIXTURES_TAR}");
+    assert_eq!(runs[2].2["error"], tar.as_str());
+    let first = runs[3].2["error"].as_str().unwrap();
+    assert!(
+        first.starts_with("pack: $STREAMS adds up to 1 bytes, the output has "),
+        "{first}"
+    );
+    for (_, mode, run) in &runs[4..] {
+        let error = run["error"].as_str().unwrap();
+        assert!(
+            error.starts_with("pack: $STREAMS: expected value"),
+            "{mode}: {error}"
+        );
+    }
 }

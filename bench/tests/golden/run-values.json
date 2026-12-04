@@ -42,6 +42,15 @@
       "original_bytes": 3000,
       "threads": 1,
       "packed_bytes": 900,
+      "streams": {
+        "skeleton": 100,
+        "values": 300,
+        "store": 400,
+        "codes": 50,
+        "fallback": 20,
+        "tar": 10,
+        "index": 20
+      },
       "dictionary_bytes": 100,
       "total_bytes": 1000,
       "train_seconds": 0.5,

@@ -95,7 +95,7 @@ environment variables:
 | `files` | `all` or `measure` (see [Split](#split)) |
 | `modes` | optional: `["tar", "per-file"]` (the default) or one of them (see [Modes](#modes)) |
 | `train` | optional: writes the dictionary `$DICT` from the samples in the directory `$SAMPLES`; only with `"files": "measure"` |
-| `pack` | packs `$IN` into `$OUT` (`$DICT` is set too) |
+| `pack` | packs `$IN` into `$OUT` (`$DICT` is set too); may write its packed bytes per kind of stream to `$STREAMS` (see [Prototype](#prototype)) |
 | `unpack` | unpacks `$IN` into `$OUT` |
 | `search` | optional: searches the packed output `$IN` for the fixed pattern and writes the number of matches to `$OUT` (see [Search](#search)) |
 
@@ -219,7 +219,15 @@ image, the files without images are the files themselves, and nothing is measure
 
 ## Prototype
 
-`bench proto pack [--dict FILE] IN OUT` splits its input as `bench proto <dir>` does
+Every prototype packs through one interface
+([ADR 0025](adr/0025-one-interface-for-the-prototypes-and-their-bytes-per-stream.md)):
+`bench proto pack --prototype NAME [--dict FILE] [--streams FILE] IN OUT`, `bench proto unpack
+--prototype NAME [--dict FILE] IN OUT` and `bench proto train --prototype NAME SAMPLES DICT`;
+`bench proto pack --help` lists the names. With `--streams`, pack writes its packed bytes per
+kind of stream as JSON; the built-in entries pass `$STREAMS`, so their runs in `values.json`
+have them (see `streams` below).
+
+Prototype 1, `fields-zstd`, splits its input as `bench proto <dir>` does
 ([ADR 0019](adr/0019-field-streams-on-bytes.md),
 [ADR 0017](adr/0017-long-strings-stored-once-per-source.md),
 [ADR 0018](adr/0018-uuids-and-timestamps-as-codes-checked-on-the-way-back.md)) and compresses
@@ -234,7 +242,7 @@ that is base64 (alone or after `data:…;base64,`) is kept as the bytes it decod
 encode back to the same text; nothing else happens to images. `bench proto unpack` gives the
 input back; packing unpacks again and fails if the input would not come back, so `bench run`
 counts the file or the run as failed.
-`bench proto train SAMPLES DICT` trains one zstd dictionary on the streams of the samples; it
+`bench proto train` trains one zstd dictionary on the streams of the samples; it
 writes an empty one when zstd finds the samples too few, so `dictionary_bytes` shows it. Pack,
 unpack and train run in one thread, like the other entries.
 
@@ -293,6 +301,7 @@ made from it: [`run-values.md`](../bench/tests/golden/run-values.md). The layout
 | `files_failed`, `failed_bytes` | per-file mode: files whose packing or unpacking failed, and their bytes; sizes, times and searches leave them out |
 | `failure` | the first of those failures (`pack` or `unpack`, and why), `null` without one |
 | `error` | instead of the numbers, when a step failed: `version`, `train`, `tar`, `pack`, `unpack` or `search`, and why |
+| `streams` | only for a pack that wrote them to `$STREAMS`: the packed bytes per kind of stream, `skeleton`, `values`, `store` (long strings), `codes`, `fallback`, `tar` (the tar frame) and `index`, each with its framing, summed over the files; they add up to `packed_bytes` |
 
 `images` holds the base64 images ([Base64 images](#base64-images)) of all files (`all`) and of
 the measure split (`measure`), each as `strings` and `bytes` (absent in an older `values.json`).

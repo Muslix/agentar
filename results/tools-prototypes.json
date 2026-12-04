@@ -1,0 +1,46 @@
+{
+  "tools": [
+    {
+      "name": "zstd -19 --long=31",
+      "version": "zstd -qV",
+      "threads": 1,
+      "files": "all",
+      "pack": "zstd -q -19 --long=31 -T\"$THREADS\" \"$IN\" -o \"$OUT\"",
+      "unpack": "zstd -q -d --long=31 \"$IN\" -o \"$OUT\"",
+      "search": "rm -f \"$OUT.failed\"; { zstd -q -d -c --long=31 \"$IN\" || : > \"$OUT.failed\"; } | { grep -F -c error; test $? -le 1; } > \"$OUT\" && test ! -e \"$OUT.failed\""
+    },
+    {
+      "name": "zstd -19 --long=31 (measure split)",
+      "version": "zstd -qV",
+      "threads": 1,
+      "files": "measure",
+      "pack": "zstd -q -19 --long=31 -T\"$THREADS\" \"$IN\" -o \"$OUT\"",
+      "unpack": "zstd -q -d --long=31 \"$IN\" -o \"$OUT\""
+    },
+    {
+      "name": "bench proto, zstd -19 per stream",
+      "version": "bench --version",
+      "threads": 1,
+      "files": "all",
+      "pack": "bench proto pack --prototype fields-zstd --streams \"$STREAMS\" \"$IN\" \"$OUT\"",
+      "unpack": "bench proto unpack --prototype fields-zstd \"$IN\" \"$OUT\""
+    },
+    {
+      "name": "bench proto, zstd -19 per stream (measure split)",
+      "version": "bench --version",
+      "threads": 1,
+      "files": "measure",
+      "pack": "bench proto pack --prototype fields-zstd --streams \"$STREAMS\" \"$IN\" \"$OUT\"",
+      "unpack": "bench proto unpack --prototype fields-zstd \"$IN\" \"$OUT\""
+    },
+    {
+      "name": "bench proto, zstd -19 per stream -D 110 KiB",
+      "version": "bench --version",
+      "threads": 1,
+      "files": "measure",
+      "train": "bench proto train --prototype fields-zstd \"$SAMPLES\" \"$DICT\"",
+      "pack": "bench proto pack --prototype fields-zstd --dict \"$DICT\" --streams \"$STREAMS\" \"$IN\" \"$OUT\"",
+      "unpack": "bench proto unpack --prototype fields-zstd --dict \"$DICT\" \"$IN\" \"$OUT\""
+    }
+  ]
+}

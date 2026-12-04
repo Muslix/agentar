@@ -14,8 +14,8 @@
       "version": "bench --version",
       "threads": 1,
       "files": "all",
-      "pack": "bench proto pack \"$IN\" \"$OUT\"",
-      "unpack": "bench proto unpack \"$IN\" \"$OUT\""
+      "pack": "bench proto pack --prototype fields-zstd --streams \"$STREAMS\" \"$IN\" \"$OUT\"",
+      "unpack": "bench proto unpack --prototype fields-zstd \"$IN\" \"$OUT\""
     }
   ]
 }

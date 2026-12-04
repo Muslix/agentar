@@ -17,6 +17,7 @@ use super::split::{Chunker, Split};
 use super::tar;
 use super::tools::{Files, Mode, Tool};
 use crate::images;
+use crate::proto::StreamBytes;
 
 /// Largest training sample in bytes: training files are cut at line boundaries (zstd uses at
 /// most the first 128 KiB of a sample).
@@ -98,6 +99,10 @@ struct Training {
 #[derive(Debug, Default)]
 struct Sizes {
     packed_bytes: u64,
+    /// The packed bytes per kind of stream, added up over the round trips that reported them.
+    streams: StreamBytes,
+    /// Whether a round trip did not report them: then the run has none.
+    streams_missing: bool,
     pack: Usage,
     unpack: Usage,
     search: Option<Found>,
@@ -110,6 +115,10 @@ struct Sizes {
 impl Sizes {
     fn add(&mut self, trip: Trip) {
         self.packed_bytes = self.packed_bytes.saturating_add(trip.packed_bytes);
+        match trip.streams {
+            Some(streams) => self.streams = self.streams.and(streams),
+            None => self.streams_missing = true,
+        }
         self.pack = self.pack.and(trip.pack);
         self.unpack = self.unpack.and(trip.unpack);
     }
@@ -176,10 +185,12 @@ impl Back {
     }
 }
 
-/// One round trip: the packed size and the usage of each command.
+/// One round trip: the packed size, per kind of stream if the pack reported it, and the usage
+/// of each command.
 #[derive(Debug, Clone, Copy)]
 struct Trip {
     packed_bytes: u64,
+    streams: Option<StreamBytes>,
     pack: Usage,
     unpack: Usage,
 }
@@ -249,6 +260,7 @@ fn measure_mode(
     let dictionary_bytes = training.map_or(0, |training| training.dictionary_bytes);
     Ok(Measured {
         packed_bytes: sizes.packed_bytes,
+        streams: (!sizes.streams_missing).then(|| Box::new(sizes.streams)),
         dictionary_bytes,
         total_bytes: sizes.packed_bytes.saturating_add(dictionary_bytes),
         train_seconds: training.map(|training| training.usage.time.as_secs_f64()),
@@ -410,20 +422,43 @@ fn same_records(original: &Path, unpacked: impl BufRead) -> io::Result<bool> {
     equal::json_equal(original, unpacked)
 }
 
-/// Packs `input` to `packed` and unpacks that to `unpacked` in the scratch directory, both
-/// removed first. Returns the packed size and the usage of both commands.
+/// Packs `input` to `packed` and unpacks that to `unpacked` in the scratch directory; both and
+/// the file `$STREAMS` are removed first. Returns the packed size, per kind of stream when the
+/// pack wrote them to `$STREAMS`, and the usage of both commands.
 fn round_trip(tool: &Tool, bench: &Bench, input: &Path) -> Result<Trip, String> {
     let (packed, unpacked) = (bench.path("packed"), bench.path("unpacked"));
-    remove(&packed);
-    remove(&unpacked);
+    let streams = bench.path("streams");
+    for path in [&packed, &unpacked, &streams] {
+        remove(path);
+    }
     let pack = step(tool, bench, ("pack", &tool.pack), input, &packed)?;
     let packed_bytes = fs::metadata(&packed).map_err(|err| format!("pack: no output: {err}"))?;
+    let streams = stream_bytes(&streams, packed_bytes.len())?;
     let unpack = step(tool, bench, ("unpack", &tool.unpack), &packed, &unpacked)?;
     Ok(Trip {
         packed_bytes: packed_bytes.len(),
+        streams,
         pack,
         unpack,
     })
+}
+
+/// The packed bytes per kind of stream that a pack wrote to `path`, as `bench proto pack
+/// --streams` writes them; `None` when it wrote none. An error when they do not read or do not
+/// add up to the `packed` size.
+fn stream_bytes(path: &Path, packed: u64) -> Result<Option<StreamBytes>, String> {
+    let Ok(text) = fs::read_to_string(path) else {
+        return Ok(None);
+    };
+    let streams: StreamBytes =
+        serde_json::from_str(&text).map_err(|err| format!("pack: $STREAMS: {err}"))?;
+    let total = streams.total();
+    if total != packed {
+        return Err(format!(
+            "pack: $STREAMS adds up to {total} bytes, the output has {packed}"
+        ));
+    }
+    Ok(Some(streams))
 }
 
 /// Runs the search of `tool`, if it has one, on `packed` in the scratch directory. `$OUT` is
@@ -451,8 +486,8 @@ fn search(tool: &Tool, bench: &Bench) -> Result<Option<Found>, String> {
     Ok(Some(Found { usage, count }))
 }
 
-/// Runs the step `name` with `command` under GNU time, with `$IN` and `$OUT`, `$DICT` and
-/// `$THREADS` set.
+/// Runs the step `name` with `command` under GNU time, with `$IN` and `$OUT`, `$DICT`,
+/// `$STREAMS` and `$THREADS` set.
 fn step(
     tool: &Tool,
     bench: &Bench,
@@ -461,10 +496,12 @@ fn step(
     to: &Path,
 ) -> Result<Usage, String> {
     let (dict, threads) = (bench.path("dict"), tool.threads.to_string());
+    let streams = bench.path("streams");
     let vars = [
         ("IN", from.as_os_str()),
         ("OUT", to.as_os_str()),
         ("DICT", dict.as_os_str()),
+        ("STREAMS", streams.as_os_str()),
         ("THREADS", OsStr::new(&threads)),
     ];
     exec::measure(command, &vars, &bench.path("peak")).map_err(|err| format!("{name}: {err}"))
