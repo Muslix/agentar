@@ -338,13 +338,15 @@ gives [`report.md`](../bench/tests/golden/report.md). The sections:
 | Machine | CPU model, logical cores, memory in GiB |
 | Tools | name, version, threads, files, modes and the verdict `bit_exact` of every tool |
 | Test set | files and bytes of all files, of the measure split and of the train split; the seed; changed inputs |
-| Sizes and times | one table per mode: original and total bytes, ratio, ratio against the baseline, pack and unpack time, peak memory of each, and per run whether every file came back |
+| Sizes and times | one table per mode: original and total bytes, ratio, bits per byte, ratio against the baseline, pack and unpack time, peak memory of each, and per run whether every file came back |
 | Base64 images | the images of all files and of the measure split: count, bytes, share of all bytes; for each baseline and mode its total bytes with and without images and the share of the images in its output (`(with - without) / with`); one table per mode with the total bytes, the ratio and the ratio against the baseline of every tool, each with and without images, and whether the files without images came back. Without images, a tool is compared with the baseline on the files without images. When the files hold no image, the numbers without images are those with them and the share is 0.0 %; a `values.json` older than the count says so |
 | Training | per tool that trains: training time, its peak memory and the dictionary bytes |
 | Search | per run with a search: its time, peak memory and the matches |
 | Columns | what the columns mean |
 
-**ratio** is `(original bytes - failed bytes) / total bytes`, as in `values.md`. **vs
+**ratio** is `(original bytes - failed bytes) / total bytes`, as in `values.md`, and
+**bits/byte** its inverse in bits: `total bytes * 8 / (original bytes - failed bytes)`, with three
+decimals, the measure that context-mixing compressors are usually compared by. **vs
 baseline** is that ratio divided by the ratio of the baseline's run in the same mode on the
 same files: 2.00 means half the size of the baseline. The baseline is the first tool of the
 list (`zstd -19 --long=31`); on the other set of files it is the first tool that packs and
