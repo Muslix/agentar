@@ -3,8 +3,12 @@
 #
 # Usage: scripts/ci.sh [all|docs|static|tests|acceptance|changes [<base>]|gate <result>...]
 #   all         (default) docs, static, tests, acceptance in this order
-#   docs        light checks without a Rust build (no local-only agent files tracked,
-#               every coverage exclusion has a reason)
+#   docs        light checks: no local-only agent files tracked, test set lists, every
+#               coverage exclusion has a reason, no ADR number used twice (xtask
+#               check-adr-numbers), every file git tracks keeps to .editorconfig and
+#               .gitattributes (xtask check-editorconfig), every relative link in a tracked
+#               Markdown file leads to an existing path (xtask check-links; external links are
+#               not fetched). The only Rust build is xtask, which has no dependencies (ADR 0007)
 #   static      formatting (cargo fmt), the lint gate (cargo clippy with the lints of
 #               [workspace.lints] and the limits of clippy.toml, warnings are errors; no lint
 #               exception for a whole crate or module; the count of `#[expect(…)]` per lint in
@@ -15,7 +19,11 @@
 #               report in coverage/lcov.info (ADR 0002)
 #   acceptance  builds bench in release mode, runs it on the invented fixtures and compares
 #               every output byte for byte with its golden file (ADR 0005)
-#   changes     path filter for the `changes` job: prints code=true|false
+#   changes     path filter for the `changes` job (xtask changes, ADR 0008): prints only the
+#               line code=false when nothing but documentation changed since <base> (README.md,
+#               LICENSE-*, Markdown below docs/), else code=true; always code=true without
+#               <base>. The workflow appends it to $GITHUB_OUTPUT; the build and the reason go
+#               to standard error
 #   gate        gate job: green if every result is success or skipped
 #
 # The jobs in .github/workflows/ci.yml call exactly these modes; agents cannot change the
@@ -88,6 +96,91 @@ check_docs() {
     exit 1
   fi
   echo "docs: no coverage exclusion without a reason"
+
+  step "docs: ADR numbers (xtask check-adr-numbers)"
+  xtask check-adr-numbers
+  check_adr_numbers_probe
+
+  step "docs: encoding, line endings and indentation (xtask check-editorconfig)"
+  xtask check-editorconfig
+  check_editorconfig_probe
+
+  step "docs: relative Markdown links (xtask check-links)"
+  xtask check-links
+  check_links_probe
+}
+
+# xtask <command> [<arg>...]: runs a check of the crate xtask, built on first use. It has no
+# dependencies, so the build takes seconds even without a Rust cache (ADR 0007).
+xtask() {
+  cargo run --locked --quiet -p xtask -- "$@"
+}
+
+# Checks the check: two ADRs with the same number must be red, naming both files.
+check_adr_numbers_probe() {
+  step "docs: a duplicate ADR number is red"
+  local tmp
+  tmp="$(mktemp -d)"
+  # Expanded now: $tmp is local to this function.
+  trap "rm -rf '${tmp}'" EXIT
+  : >"${tmp}/0001-first.md"
+  : >"${tmp}/0001-second.md"
+  expect_xtask_red "ADR number 0001 is used by 0001-first.md, 0001-second.md" \
+    check-adr-numbers "$tmp"
+  rm -rf "$tmp"
+  trap - EXIT
+}
+
+# Checks the check: a tracked file indented with a tab where .editorconfig asks for spaces
+# must be red, naming the file and the line.
+check_editorconfig_probe() {
+  step "docs: a tab in the indentation is red"
+  local tmp
+  tmp="$(mktemp -d)"
+  # Expanded now: $tmp is local to this function.
+  trap "rm -rf '${tmp}'" EXIT
+  printf 'root = true\n\n[*]\nindent_style = space\n' >"${tmp}/.editorconfig"
+  printf '* text=auto eol=lf\n' >"${tmp}/.gitattributes"
+  printf 'fn main() {\n\tprintln!();\n}\n' >"${tmp}/main.rs"
+  git -C "$tmp" init --quiet
+  git -C "$tmp" add --all
+  expect_xtask_red "main.rs:2: tab in the indentation" check-editorconfig "$tmp"
+  rm -rf "$tmp"
+  trap - EXIT
+}
+
+# Checks the check: a tracked Markdown file with a link to a missing file must be red, naming
+# the file, the line and the link.
+check_links_probe() {
+  step "docs: a broken relative link is red"
+  local tmp
+  tmp="$(mktemp -d)"
+  # Expanded now: $tmp is local to this function.
+  trap "rm -rf '${tmp}'" EXIT
+  printf '# Probe\n\n[gone](missing.md#anchor)\n' >"${tmp}/README.md"
+  git -C "$tmp" init --quiet
+  git -C "$tmp" add --all
+  expect_xtask_red "README.md:3: broken link missing.md#anchor: missing.md does not exist" \
+    check-links "$tmp"
+  rm -rf "$tmp"
+  trap - EXIT
+}
+
+# expect_xtask_red <message> <command> [<arg>...]: the xtask check must fail and print
+# <message>.
+expect_xtask_red() {
+  local message="$1" output
+  shift
+  if output="$(xtask "$@" 2>&1)"; then
+    echo "docs: xtask $1 went green, expected: ${message}" >&2
+    exit 1
+  fi
+  if ! grep -q -F -- "$message" <<<"$output"; then
+    echo "docs: expected '${message}', got:" >&2
+    echo "$output" >&2
+    exit 1
+  fi
+  echo "docs: red as expected: ${message}"
 }
 
 check_static() {
@@ -568,8 +661,12 @@ mode="${1:-all}"
 case "$mode" in
   changes)
     [ "$#" -le 1 ] || usage
-    # No filter yet: every change runs the heavy checks.
-    echo "code=true"
+    # Standard output is the one line for $GITHUB_OUTPUT: the build writes to standard error.
+    # In doubt every check runs, also when xtask cannot be built or fails.
+    if ! { cargo build --locked --quiet -p xtask >&2 && xtask changes "$@"; }; then
+      echo "changes: xtask changes failed, every check runs" >&2
+      echo "code=true"
+    fi
     ;;
   gate)
     [ "$#" -gt 0 ] || { echo "gate: no results given" >&2; exit 1; }

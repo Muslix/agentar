@@ -32,6 +32,24 @@ The benchmark tool: `cargo run -p bench -- --help`. `cargo run -p bench -- inven
 counts files, lines, bytes and line lengths per source (one subdirectory each) as a Markdown
 table, or as JSON with `--json`; it prints numbers and source names only
 ([ADR 0003](docs/adr/0003-bench-output-tables-and-json.md)).
+Checks of the repository itself are subcommands of the crate `xtask`, run by
+`scripts/ci.sh docs`: `cargo run -p xtask -- help` lists them; `check-adr-numbers` fails when
+two ADRs share a number ([ADR 0007](docs/adr/0007-xtask.md)); `check-editorconfig` fails when
+a file that git tracks breaks `.editorconfig` (UTF-8, LF, final newline, trailing whitespace,
+tabs in the indentation). Files marked `binary` in `.gitattributes` are skipped, and a file with
+a NUL byte must be marked so. `check-links` fails when a relative link or image in a Markdown
+file that git tracks leads to a path that does not exist; anchors are ignored, and links with a
+scheme (`https:`, `mailto:`) or to an anchor only are neither checked nor fetched.
+In CI, `scripts/ci.sh changes <base>` (`xtask changes`) prints `code=false` when only
+`README.md`, `LICENSE-*` or Markdown below `docs/` changed since the base, and the workflow then
+skips the jobs `static`, `cargo-test` and `acceptance`; without a base, or when in doubt, it
+prints `code=true` ([ADR 0008](docs/adr/0008-path-filter-for-documentation-only-changes.md)).
+For releases, `cargo run -p xtask -- release-version` proposes the next version from the
+Conventional Commits since the last tag `vX.Y.Z` (breaking: major, before 1.0.0 minor; `feat`:
+minor; anything else: patch), and `cargo run -p xtask -- release-notes <version>` prints the
+release notes of that version as Markdown, grouped by kind. Squash merges count with the
+commits listed in their body. Both only print; tags and releases are set by hand
+([ADR 0009](docs/adr/0009-release-helpers-from-conventional-commits.md)).
 
 ## License
 
