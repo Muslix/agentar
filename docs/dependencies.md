@@ -16,7 +16,7 @@ are in [tools.md](tools.md).
 | `clap` 4.6 (feature `derive`) | `bench` | command line parsing, help texts and errors | MIT OR Apache-2.0 | <https://crates.io/crates/clap> |
 | `serde` 1.0 (feature `derive`) | `bench` | derives serialization for the JSON output ([ADR 0003](adr/0003-bench-output-tables-and-json.md)) | MIT OR Apache-2.0 | <https://crates.io/crates/serde> |
 | `serde_json` 1.0 | `bench` | writes the JSON output (`--json`), escapes names correctly | MIT OR Apache-2.0 | <https://crates.io/crates/serde_json> |
-| `sha2` 0.10 (no default features) | `bench` | SHA-256 of test set files for `bench fetch` ([ADR 0011](adr/0011-bench-fetch-with-curl-and-a-lock-file.md)) | MIT OR Apache-2.0 | <https://crates.io/crates/sha2> |
+| `sha2` 0.10 (no default features) | `bench` | SHA-256 of test set files for `bench fetch` ([ADR 0011](adr/0011-bench-fetch-with-curl-and-a-lock-file.md)) and of long strings for `bench analyze` ([ADR 0012](adr/0012-bench-analyze-byte-classes.md)) | MIT OR Apache-2.0 | <https://crates.io/crates/sha2> |
 | `proptest` 1.11 (no default features, feature `std`) | `bench`, `xtask` (tests only) | property tests for round trips ([ADR 0005](adr/0005-property-tests-golden-files-and-acceptance.md)) | MIT OR Apache-2.0 | <https://crates.io/crates/proptest> |
 
 `xtask` has no other dependencies on purpose ([ADR 0007](adr/0007-xtask.md)).
