@@ -1,0 +1,108 @@
+{
+  "sources": [
+    {
+      "source": "claude-code-mimo",
+      "files": 498,
+      "bytes": 17959748,
+      "long_strings": {
+        "strings": 8683,
+        "bytes": 13027514,
+        "zstd_alone": 2678123,
+        "zstd_delta": 2284685
+      },
+      "exact_duplicates": {
+        "strings": 3070,
+        "bytes": 5653066,
+        "zstd_alone": 0,
+        "zstd_delta": 0
+      },
+      "difference_under_10": {
+        "strings": 170,
+        "bytes": 788817,
+        "zstd_alone": 262454,
+        "zstd_delta": 9578
+      },
+      "difference_10_to_30": {
+        "strings": 651,
+        "bytes": 440362,
+        "zstd_alone": 173641,
+        "zstd_delta": 33079
+      },
+      "new": {
+        "strings": 4792,
+        "bytes": 6145269,
+        "zstd_alone": 2242028,
+        "zstd_delta": 2242028
+      }
+    },
+    {
+      "source": "openhands-swe-bench-lite",
+      "files": 1,
+      "bytes": 82038213,
+      "long_strings": {
+        "strings": 76980,
+        "bytes": 63882825,
+        "zstd_alone": 9041552,
+        "zstd_delta": 5383395
+      },
+      "exact_duplicates": {
+        "strings": 58043,
+        "bytes": 23731454,
+        "zstd_alone": 0,
+        "zstd_delta": 0
+      },
+      "difference_under_10": {
+        "strings": 2993,
+        "bytes": 18109779,
+        "zstd_alone": 2636073,
+        "zstd_delta": 306469
+      },
+      "difference_10_to_30": {
+        "strings": 5791,
+        "bytes": 4885514,
+        "zstd_alone": 1633910,
+        "zstd_delta": 305357
+      },
+      "new": {
+        "strings": 10153,
+        "bytes": 17156078,
+        "zstd_alone": 4771569,
+        "zstd_delta": 4771569
+      }
+    }
+  ],
+  "total": {
+    "files": 499,
+    "bytes": 99997961,
+    "long_strings": {
+      "strings": 85663,
+      "bytes": 76910339,
+      "zstd_alone": 11719675,
+      "zstd_delta": 7668080
+    },
+    "exact_duplicates": {
+      "strings": 61113,
+      "bytes": 29384520,
+      "zstd_alone": 0,
+      "zstd_delta": 0
+    },
+    "difference_under_10": {
+      "strings": 3163,
+      "bytes": 18898596,
+      "zstd_alone": 2898527,
+      "zstd_delta": 316047
+    },
+    "difference_10_to_30": {
+      "strings": 6442,
+      "bytes": 5325876,
+      "zstd_alone": 1807551,
+      "zstd_delta": 338436
+    },
+    "new": {
+      "strings": 14945,
+      "bytes": 23301347,
+      "zstd_alone": 7013597,
+      "zstd_delta": 7013597
+    }
+  }
+}

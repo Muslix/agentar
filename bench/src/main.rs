@@ -66,6 +66,13 @@ enum Command {
     /// Base64 images (`"data":"..."` with 1000 or more base64 characters) are counted apart from
     /// the classes, with their bytes and share.
     ///
+    /// With --near-duplicates it sorts the long strings of each source instead, each source on
+    /// its own: exact duplicates of an earlier long string, near duplicates by the difference to
+    /// the most similar earlier one (one minus the Jaccard similarity of their 8-byte shingles,
+    /// found with MinHash): under 10 % or 10 to 30 %, and new ones. Every long string that is
+    /// not an exact duplicate is compressed with zstd -19 alone, a near one also with the
+    /// earlier string as prefix (its delta, if that is smaller).
+    ///
     /// Prints numbers and source names only, never file names or line content.
     Analyze(analyze::Args),
     /// Run every compressor on a test set and measure size, time, memory and bit-exactness
