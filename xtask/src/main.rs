@@ -5,6 +5,7 @@
 //! reads the command line, and the subcommand's `run` reads the files.
 
 mod adr_numbers;
+mod editorconfig;
 
 use std::env;
 use std::ffi::OsString;
@@ -17,8 +18,10 @@ Checks of the agentar repository itself, run by scripts/ci.sh.
 Usage: xtask <COMMAND>
 
 Commands:
-  check-adr-numbers [DIR]  Fail when two ADRs in DIR share a number (default: docs/adr)
-  help                     Print this help
+  check-adr-numbers [DIR]   Fail when two ADRs in DIR share a number (default: docs/adr)
+  check-editorconfig [DIR]  Fail when a file git tracks in DIR breaks .editorconfig
+                            (default: the current directory)
+  help                      Print this help
 ";
 
 /// Exit status for a wrong command line, the same as `bench` (clap) uses.
@@ -28,6 +31,7 @@ const USAGE_ERROR: u8 = 2;
 enum Command {
     Help,
     CheckAdrNumbers(PathBuf),
+    CheckEditorconfig(PathBuf),
 }
 
 /// Reads the command line without the program name.
@@ -35,16 +39,26 @@ fn parse(args: &[OsString]) -> Result<Command, String> {
     let Some((name, rest)) = args.split_first() else {
         return Err("no command given".to_owned());
     };
-    match (name.to_str(), rest) {
-        (Some("help" | "--help" | "-h"), []) => Ok(Command::Help),
-        (Some("check-adr-numbers"), []) => Ok(Command::CheckAdrNumbers(PathBuf::from(
-            adr_numbers::DEFAULT_DIR,
-        ))),
-        (Some("check-adr-numbers"), [dir]) => Ok(Command::CheckAdrNumbers(PathBuf::from(dir))),
-        (Some(known @ ("help" | "--help" | "-h" | "check-adr-numbers")), _) => {
-            Err(format!("too many arguments for '{known}'"))
+    let command = match name.to_str() {
+        Some("help" | "--help" | "-h") => rest.is_empty().then_some(Command::Help),
+        Some("check-adr-numbers") => {
+            dir(rest, adr_numbers::DEFAULT_DIR).map(Command::CheckAdrNumbers)
         }
-        _ => Err(format!("unknown command '{}'", name.to_string_lossy())),
+        Some("check-editorconfig") => {
+            dir(rest, editorconfig::DEFAULT_DIR).map(Command::CheckEditorconfig)
+        }
+        _ => return Err(format!("unknown command '{}'", name.to_string_lossy())),
+    };
+    command.ok_or_else(|| format!("too many arguments for '{}'", name.to_string_lossy()))
+}
+
+/// The optional directory argument of a check: `default` when none is given, `None` when there
+/// are more arguments.
+fn dir(rest: &[OsString], default: &str) -> Option<PathBuf> {
+    match rest {
+        [] => Some(PathBuf::from(default)),
+        [dir] => Some(PathBuf::from(dir)),
+        _ => None,
     }
 }
 
@@ -73,6 +87,9 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         Ok(Command::CheckAdrNumbers(dir)) => finish("check-adr-numbers", adr_numbers::run(&dir)),
+        Ok(Command::CheckEditorconfig(dir)) => {
+            finish("check-editorconfig", editorconfig::run(&dir))
+        }
         Err(message) => {
             eprint!("xtask: {message}\n\n{HELP}");
             ExitCode::from(USAGE_ERROR)
@@ -108,6 +125,18 @@ mod tests {
     }
 
     #[test]
+    fn check_editorconfig_defaults_to_the_current_directory() {
+        assert_eq!(
+            parsed(&["check-editorconfig"]),
+            Ok(Command::CheckEditorconfig(PathBuf::from(".")))
+        );
+        assert_eq!(
+            parsed(&["check-editorconfig", "repo"]),
+            Ok(Command::CheckEditorconfig(PathBuf::from("repo")))
+        );
+    }
+
+    #[test]
     fn wrong_command_lines_say_what_is_wrong() {
         assert_eq!(parsed(&[]), Err("no command given".to_owned()));
         assert_eq!(
@@ -115,8 +144,16 @@ mod tests {
             Err("too many arguments for 'check-adr-numbers'".to_owned())
         );
         assert_eq!(
+            parsed(&["check-editorconfig", "a", "b"]),
+            Err("too many arguments for 'check-editorconfig'".to_owned())
+        );
+        assert_eq!(
             parsed(&["help", "me"]),
             Err("too many arguments for 'help'".to_owned())
+        );
+        assert_eq!(
+            parsed(&["--help", "me"]),
+            Err("too many arguments for '--help'".to_owned())
         );
         assert_eq!(
             parsed(&["check-links"]),

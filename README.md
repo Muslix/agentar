@@ -34,7 +34,10 @@ table, or as JSON with `--json`; it prints numbers and source names only
 ([ADR 0003](docs/adr/0003-bench-output-tables-and-json.md)).
 Checks of the repository itself are subcommands of the crate `xtask`, run by
 `scripts/ci.sh docs`: `cargo run -p xtask -- help` lists them; `check-adr-numbers` fails when
-two ADRs share a number ([ADR 0007](docs/adr/0007-xtask.md)).
+two ADRs share a number ([ADR 0007](docs/adr/0007-xtask.md)); `check-editorconfig` fails when
+a file that git tracks breaks `.editorconfig` (UTF-8, LF, final newline, trailing whitespace,
+tabs in the indentation). Files marked `binary` in `.gitattributes` are skipped, and a file with
+a NUL byte must be marked so.
 
 ## License
 

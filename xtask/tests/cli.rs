@@ -116,6 +116,10 @@ fn help_lists_the_commands() {
         let help = text(&out.stdout);
         assert!(help.contains("Usage: xtask <COMMAND>"), "{spelling}");
         assert!(help.contains("\n  check-adr-numbers [DIR]  "), "{spelling}");
+        assert!(
+            help.contains("\n  check-editorconfig [DIR]  "),
+            "{spelling}"
+        );
         assert_eq!(text(&out.stderr), "", "{spelling}");
     }
 }
@@ -130,6 +134,10 @@ fn a_wrong_command_line_prints_help_and_fails() {
             &["check-adr-numbers", "a", "b"][..],
             "xtask: too many arguments for 'check-adr-numbers'\n",
         ),
+        (
+            &["check-editorconfig", "a", "b"][..],
+            "xtask: too many arguments for 'check-editorconfig'\n",
+        ),
     ] {
         let out = xtask(&cwd, args);
         assert_eq!(out.status.code(), Some(2), "{args:?}");
@@ -138,4 +146,215 @@ fn a_wrong_command_line_prints_help_and_fails() {
         assert!(stderr.contains("Usage: xtask <COMMAND>"), "{stderr}");
         assert_eq!(text(&out.stdout), "", "{args:?}");
     }
+}
+
+/// The `.editorconfig` of the test repositories, with the rules of this repository.
+const EDITORCONFIG: &str = "root = true\n\n[*]\ncharset = utf-8\nend_of_line = lf\n\
+    insert_final_newline = true\ntrim_trailing_whitespace = true\nindent_style = space\n\n\
+    [*.md]\ntrim_trailing_whitespace = false\n";
+
+const GITATTRIBUTES: &str = "* text=auto eol=lf\n*.png binary\n";
+
+/// Runs git in `dir` without the configuration of the machine; the test fails when git does.
+fn git(dir: &Path, args: &[&str]) {
+    let out = Command::new("git")
+        .current_dir(dir)
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .args(args)
+        .output()
+        .expect("git starts");
+    assert!(out.status.success(), "git {args:?}: {}", text(&out.stderr));
+}
+
+/// A git repository of its own for each test, with `.editorconfig`, `.gitattributes` and
+/// `files`, all of them tracked.
+fn repo(test: &str, files: &[(&str, &[u8])]) -> PathBuf {
+    let dir = scratch(test);
+    git(&dir, &["init", "--quiet"]);
+    fs::write(dir.join(".editorconfig"), EDITORCONFIG).unwrap();
+    fs::write(dir.join(".gitattributes"), GITATTRIBUTES).unwrap();
+    for (path, content) in files {
+        let path = dir.join(path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, content).unwrap();
+    }
+    git(&dir, &["add", "--all"]);
+    dir
+}
+
+#[test]
+fn a_clean_repository_passes() {
+    let dir = repo(
+        "editorconfig-clean",
+        &[
+            (
+                "src/main.rs",
+                "fn main() {\n    println!(\"\u{e4}\");\n}\n".as_bytes(),
+            ),
+            (
+                "README.md",
+                b"# Title\n\nA hard line break  \nin Markdown.\n",
+            ),
+            ("logo.png", b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR"),
+            ("empty.txt", b""),
+        ],
+    );
+    // A file that git does not track is not checked.
+    fs::write(dir.join("untracked.rs"), "\tuntracked \r\n").unwrap();
+    let summary =
+        "xtask check-editorconfig: 5 text files keep to .editorconfig (1 binary skipped)\n";
+    let out = xtask(&dir, &["check-editorconfig"]);
+    assert_eq!(text(&out.stderr), "");
+    assert_eq!(text(&out.stdout), summary);
+    assert!(out.status.success());
+    let out = xtask(
+        dir.parent().unwrap(),
+        &["check-editorconfig", "editorconfig-clean"],
+    );
+    assert_eq!(text(&out.stdout), summary);
+}
+
+#[test]
+fn each_violation_is_found() {
+    let dir = repo(
+        "editorconfig-violations",
+        &[
+            ("bom.txt", b"\xEF\xBB\xBFtext\n"),
+            ("crlf.txt", b"one\r\ntwo\r\n"),
+            ("latin1.txt", b"caf\xE9\n"),
+            ("no-newline.txt", b"text"),
+            ("nul.dat", b"a\x00b\n"),
+            ("src/tab.rs", b"fn f() {\n\tg();\n}\n"),
+            ("trailing.toml", b"[a]\nb = 1 \n"),
+        ],
+    );
+    let out = xtask(&dir, &["check-editorconfig"]);
+    assert_eq!(out.status.code(), Some(1));
+    assert_eq!(
+        text(&out.stderr),
+        "xtask check-editorconfig: bom.txt: starts with a byte order mark, remove it\n\
+         xtask check-editorconfig: crlf.txt:1: carriage return, end lines with LF only\n\
+         xtask check-editorconfig: latin1.txt:1: not valid UTF-8\n\
+         xtask check-editorconfig: no-newline.txt: no line feed at the end of the file\n\
+         xtask check-editorconfig: nul.dat: has a NUL byte, mark it as binary in .gitattributes\n\
+         xtask check-editorconfig: src/tab.rs:2: tab in the indentation, indent with spaces\n\
+         xtask check-editorconfig: trailing.toml:2: whitespace at the end of the line\n"
+    );
+    assert_eq!(text(&out.stdout), "");
+}
+
+#[test]
+fn root_true_is_required() {
+    let dir = repo("editorconfig-root", &[]);
+    fs::write(dir.join(".editorconfig"), "[*]\nend_of_line = lf\n").unwrap();
+    let out = xtask(&dir, &["check-editorconfig"]);
+    assert_eq!(out.status.code(), Some(1));
+    assert_eq!(
+        text(&out.stderr),
+        "xtask check-editorconfig: .editorconfig: 'root = true' is missing at the top\n"
+    );
+}
+
+#[test]
+fn editorconfig_and_gitattributes_must_exist() {
+    let dir = repo("editorconfig-missing", &[]);
+    fs::remove_file(dir.join(".editorconfig")).unwrap();
+    let out = xtask(&dir, &["check-editorconfig"]);
+    assert_eq!(out.status.code(), Some(1));
+    let stderr = text(&out.stderr);
+    assert!(
+        stderr.starts_with("xtask check-editorconfig: cannot read .editorconfig: "),
+        "{stderr}"
+    );
+    fs::remove_file(dir.join(".gitattributes")).unwrap();
+    let out = xtask(&dir, &["check-editorconfig"]);
+    assert_eq!(out.status.code(), Some(1));
+    assert_eq!(
+        text(&out.stderr),
+        "xtask check-editorconfig: .gitattributes is missing\n"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn only_regular_files_are_read() {
+    let dir = repo(
+        "editorconfig-regular",
+        &[("deleted.txt", b"bad \n"), ("kept.txt", b"good\n")],
+    );
+    fs::remove_file(dir.join("deleted.txt")).unwrap();
+    // Read through, the link would fail: it points nowhere.
+    std::os::unix::fs::symlink("nowhere", dir.join("link.txt")).unwrap();
+    git(&dir, &["add", "link.txt"]);
+    let out = xtask(&dir, &["check-editorconfig"]);
+    assert_eq!(text(&out.stderr), "");
+    assert_eq!(
+        text(&out.stdout),
+        "xtask check-editorconfig: 3 text files keep to .editorconfig (0 binary skipped)\n"
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_path_that_is_not_utf8_is_an_error() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+
+    let dir = repo("editorconfig-not-utf8", &[]);
+    fs::write(dir.join(OsStr::from_bytes(b"bad-\xFF.txt")), "text\n").unwrap();
+    git(&dir, &["add", "--all"]);
+    let out = xtask(&dir, &["check-editorconfig"]);
+    assert_eq!(out.status.code(), Some(1));
+    assert_eq!(
+        text(&out.stderr),
+        "xtask check-editorconfig: bad-\u{fffd}.txt: the path is not UTF-8, rename it\n"
+    );
+}
+
+#[test]
+fn outside_a_git_repository_is_an_error() {
+    let dir = scratch("editorconfig-no-git");
+    fs::write(dir.join(".editorconfig"), EDITORCONFIG).unwrap();
+    fs::write(dir.join(".gitattributes"), GITATTRIBUTES).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_xtask"))
+        .current_dir(&dir)
+        // Keeps git from finding a repository around the scratch directory.
+        .env("GIT_CEILING_DIRECTORIES", dir.parent().unwrap())
+        .arg("check-editorconfig")
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    let stderr = text(&out.stderr);
+    assert!(
+        stderr.starts_with(
+            "xtask check-editorconfig: git ls-files -z failed: fatal: not a git repository"
+        ),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn without_git_it_is_an_error() {
+    let dir = repo("editorconfig-no-git-command", &[]);
+    let out = Command::new(env!("CARGO_BIN_EXE_xtask"))
+        .current_dir(&dir)
+        // A directory without git in it.
+        .env("PATH", &dir)
+        .arg("check-editorconfig")
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    let stderr = text(&out.stderr);
+    assert!(
+        stderr.starts_with("xtask check-editorconfig: cannot run git ls-files -z: "),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn the_files_of_this_repository_keep_to_editorconfig() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let out = xtask(&root, &["check-editorconfig"]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
 }

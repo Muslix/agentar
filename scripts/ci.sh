@@ -5,8 +5,9 @@
 #   all         (default) docs, static, tests, acceptance in this order
 #   docs        light checks: no local-only agent files tracked, test set lists, every
 #               coverage exclusion has a reason, no ADR number used twice (xtask
-#               check-adr-numbers). The only Rust build is xtask, which has no dependencies
-#               (ADR 0007)
+#               check-adr-numbers), every file git tracks keeps to .editorconfig and
+#               .gitattributes (xtask check-editorconfig). The only Rust build is xtask, which
+#               has no dependencies (ADR 0007)
 #   static      formatting (cargo fmt), the lint gate (cargo clippy with the lints of
 #               [workspace.lints] and the limits of clippy.toml, warnings are errors; no lint
 #               exception for a whole crate or module; the count of `#[expect(…)]` per lint in
@@ -94,6 +95,10 @@ check_docs() {
   step "docs: ADR numbers (xtask check-adr-numbers)"
   xtask check-adr-numbers
   check_adr_numbers_probe
+
+  step "docs: encoding, line endings and indentation (xtask check-editorconfig)"
+  xtask check-editorconfig
+  check_editorconfig_probe
 }
 
 # xtask <command> [<arg>...]: runs a check of the crate xtask, built on first use. It has no
@@ -105,14 +110,43 @@ xtask() {
 # Checks the check: two ADRs with the same number must be red, naming both files.
 check_adr_numbers_probe() {
   step "docs: a duplicate ADR number is red"
-  local tmp output message="ADR number 0001 is used by 0001-first.md, 0001-second.md"
+  local tmp
   tmp="$(mktemp -d)"
   # Expanded now: $tmp is local to this function.
   trap "rm -rf '${tmp}'" EXIT
   : >"${tmp}/0001-first.md"
   : >"${tmp}/0001-second.md"
-  if output="$(xtask check-adr-numbers "$tmp" 2>&1)"; then
-    echo "docs: a duplicate ADR number went unnoticed" >&2
+  expect_xtask_red "ADR number 0001 is used by 0001-first.md, 0001-second.md" \
+    check-adr-numbers "$tmp"
+  rm -rf "$tmp"
+  trap - EXIT
+}
+
+# Checks the check: a tracked file indented with a tab where .editorconfig asks for spaces
+# must be red, naming the file and the line.
+check_editorconfig_probe() {
+  step "docs: a tab in the indentation is red"
+  local tmp
+  tmp="$(mktemp -d)"
+  # Expanded now: $tmp is local to this function.
+  trap "rm -rf '${tmp}'" EXIT
+  printf 'root = true\n\n[*]\nindent_style = space\n' >"${tmp}/.editorconfig"
+  printf '* text=auto eol=lf\n' >"${tmp}/.gitattributes"
+  printf 'fn main() {\n\tprintln!();\n}\n' >"${tmp}/main.rs"
+  git -C "$tmp" init --quiet
+  git -C "$tmp" add --all
+  expect_xtask_red "main.rs:2: tab in the indentation" check-editorconfig "$tmp"
+  rm -rf "$tmp"
+  trap - EXIT
+}
+
+# expect_xtask_red <message> <command> [<arg>...]: the xtask check must fail and print
+# <message>.
+expect_xtask_red() {
+  local message="$1" output
+  shift
+  if output="$(xtask "$@" 2>&1)"; then
+    echo "docs: xtask $1 went green, expected: ${message}" >&2
     exit 1
   fi
   if ! grep -q -F -- "$message" <<<"$output"; then
@@ -120,9 +154,7 @@ check_adr_numbers_probe() {
     echo "$output" >&2
     exit 1
   fi
-  rm -rf "$tmp"
-  trap - EXIT
-  echo "docs: a duplicate ADR number is caught"
+  echo "docs: red as expected: ${message}"
 }
 
 check_static() {
