@@ -184,9 +184,14 @@ What the numbers say, each from the tables above:
 - New strings keep most of the zstd bytes: 2242028 of 2284685 with deltas on
   `claude-code-mimo`, 4771569 of 5383395 on `openhands-swe-bench-lite`.
 
-The run took 33 s and 120 MiB of peak memory on the subset (one thread, the machine of
-[phase0-report.md](phase0-report.md#how-it-was-measured)); the time grows with the bytes of the
-long strings.
+On the subset the run took 34.66 s and 122800 KiB of peak memory, one thread on the machine of
+[phase0-report.md](phase0-report.md#how-it-was-measured), measured with GNU time in the
+benchmark image after `scripts/bench-image.sh` built it:
+
+```sh
+docker run --rm --network none --volume "$PWD:/work:ro" agentar-bench \
+  /usr/bin/time -f "%e s, %M KiB" bench analyze testdata/public-agents-subset --near-duplicates
+```
 
 ### Limits
 
