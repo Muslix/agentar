@@ -44,12 +44,12 @@ const WINDOW_LOG: u32 = 31;
 pub const DICT_BYTES: usize = 112_640;
 
 /// The start of every packed file of prototype 1, with its version.
-const MAGIC: &[u8] = b"agentar-proto-1\n";
+const MAGIC: &[u8] = b"agentar-proto-2\n";
 /// The start of every packed file of prototype A, with its version.
-const MAGIC_DELTAS: &[u8] = b"agentar-delta-1\n";
+const MAGIC_DELTAS: &[u8] = b"agentar-delta-2\n";
 /// The start of every packed file of prototype A with the store ordered and the best LZ method
 /// per stream, with its version.
-const MAGIC_LZ: &[u8] = b"agentar-lz-1\n";
+const MAGIC_LZ: &[u8] = b"agentar-lz-2\n";
 /// A frame kept as it is: compression would not make it smaller.
 const STORED: u8 = 0;
 /// A frame compressed with zstd.
@@ -897,7 +897,7 @@ mod tests {
         huge.push(0);
         let broken: [&[u8]; 11] = [
             b"",
-            b"agentar-proto-0\n",
+            b"agentar-proto-1\n",
             packed.split_last().unwrap().1,
             &packed[..INDEX.saturating_sub(1)],
             &wrong_shape,

@@ -134,8 +134,10 @@ when long strings do not repeat
 and an RFC 3339 timestamp the difference to the timestamp before it in its path, in a code
 stream per path, but only when the code gives the value back as written; `code saved bytes`
 is what value and code streams hold less than the value streams would without codes
-([ADR 0018](adr/0018-uuids-and-timestamps-as-codes-checked-on-the-way-back.md)). Stored
-strings that are base64 count before and after decoding.
+([ADR 0018](adr/0018-uuids-and-timestamps-as-codes-checked-on-the-way-back.md)). Base64 in
+stored strings, a whole value or an image inside a longer string, in either alphabet, with or
+without padding, `\/` or line breaks, counts before and after decoding and per image format
+([ADR 0037](adr/0037-base64-block-forms-and-images-inside-strings.md)).
 
 `bench proto pack`, `unpack` and `train` run a prototype, named by `--prototype`, as a packer
 that `bench run` measures next to the other tools. Every prototype implements one trait

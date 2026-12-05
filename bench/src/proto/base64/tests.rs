@@ -1,0 +1,310 @@
+use proptest::prelude::*;
+
+use super::*;
+
+/// A string value as written: `prefix`, then `text`, in quotes.
+fn value(prefix: &str, text: &str) -> Vec<u8> {
+    format!("\"{prefix}{text}\"").into_bytes()
+}
+
+/// `value` after [`cut`] and [`join`]: the text without the runs and the runs, joined again.
+fn through_streams(value: &[u8], runs: &[Run]) -> Vec<u8> {
+    let (mut text, mut binary) = (Vec::new(), Vec::new());
+    cut(value, runs, &mut text, &mut binary);
+    let mut rest = binary.as_slice();
+    let back = join(&text, &mut rest).unwrap();
+    assert_eq!(rest, b"");
+    back
+}
+
+/// The form of base64 on one line of the standard alphabet.
+const PLAIN: Form = Form {
+    url: false,
+    padded: true,
+    escaped_slash: false,
+    lines: None,
+};
+
+/// `head` and then the bytes 0 to 255, `copies` times.
+fn file(head: &[u8], copies: usize) -> Vec<u8> {
+    let mut bytes = head.to_vec();
+    for _ in 0..copies {
+        bytes.extend(0_u8..=255);
+    }
+    bytes
+}
+
+/// Lines of `width` characters broken by `\n` (or `\r\n`), with a break at the end or not.
+fn lines(width: usize, crlf: bool, trailing: bool) -> Lines {
+    Lines {
+        width,
+        crlf,
+        trailing,
+    }
+}
+
+#[test]
+fn base64_alone_or_after_a_data_prefix_becomes_binary() {
+    let binary: Vec<u8> = (0_u8..=255).collect();
+    let text = String::from_utf8(encode(&binary, PLAIN)).unwrap();
+    assert!(text.ends_with("+/w=="), "{text}");
+    for prefix in ["", "data:image/png;base64,"] {
+        let written = value(prefix, &text);
+        let runs = find(&written);
+        assert_eq!(runs.len(), 1);
+        assert_eq!(runs[0].start, prefix.len().saturating_add(1));
+        assert_eq!(runs[0].end, written.len().saturating_sub(1));
+        assert_eq!(runs[0].binary, binary);
+        assert_eq!(runs[0].format(), None);
+        assert_eq!(through_streams(&written, &runs), written);
+    }
+    assert_eq!(encode(b"ab", PLAIN), b"YWI=");
+    assert_eq!(decode(b"YWI=", false), Some(b"ab".to_vec()));
+}
+
+/// Every form of base64 the block takes, on the same bytes, comes back as written.
+#[test]
+fn every_form_comes_back_as_written() {
+    let binary = file(b"", 1);
+    let forms = [
+        (false, false, false, None, "+/w"),
+        (true, false, false, None, "-_w"),
+        (true, true, false, None, "-_w=="),
+        (false, true, true, None, "+\\/w=="),
+        (false, true, false, Some(lines(76, false, false)), "+/w=="),
+        (
+            false,
+            true,
+            false,
+            Some(lines(64, true, true)),
+            "+/w==\\r\\n",
+        ),
+        (false, false, true, Some(lines(60, false, true)), "+\\/w\\n"),
+    ];
+    for (url, padded, escaped_slash, lines, end) in forms {
+        let form = Form {
+            url,
+            padded,
+            escaped_slash,
+            lines,
+        };
+        let text = encode(&binary, form);
+        let shown = String::from_utf8_lossy(&text).into_owned();
+        assert!(shown.ends_with(end), "{shown}");
+        assert_eq!(read(&text), Some((form, binary.clone())), "{shown}");
+        let written = value("", &shown);
+        let runs = find(&written);
+        assert_eq!(runs.len(), 1, "{shown}");
+        assert_eq!(through_streams(&written, &runs), written);
+    }
+    assert_eq!(
+        encode(
+            &binary,
+            Form {
+                lines: Some(lines(4, false, false)),
+                ..PLAIN
+            }
+        )
+        .get(..10),
+        Some(&b"AAEC\\nAwQF"[..])
+    );
+}
+
+#[test]
+fn other_strings_stay_text() {
+    let long = "aGk1".repeat(16);
+    assert_eq!(find(&value("", &long)).len(), 1);
+    assert_eq!(find(&value("", &format!("{long}QUI_"))).len(), 1);
+    let refused = [
+        value("", &"aGk1".repeat(15)),
+        value("", &"QUJD".repeat(16)),
+        value("", &"0123456789abcdef".repeat(4)),
+        value("", &format!("{long}Q")),
+        value("", &format!("{long}Q===")),
+        value("", &format!("{long}QUJ=")),
+        value("", &format!("{long}====")),
+        value("", &format!("QU=1{long}")),
+        value("", &format!("{long}+/-_")),
+        value("", &format!("aGk1\\naGk\\n{long}")),
+        value("", &format!("{long}\\r")),
+        value("", &format!("{long}\\\\")),
+        value("data:text/plain,", &long),
+        value("data:image/png;base64", &long),
+        long.clone().into_bytes(),
+        format!("\"{long}").into_bytes(),
+    ];
+    for written in refused {
+        let text = String::from_utf8_lossy(&written).into_owned();
+        assert_eq!(find(&written), Vec::new(), "{text}");
+    }
+    assert_eq!(read(format!("\\n{long}").as_bytes()), None);
+}
+
+/// Images inside a longer string: in JSON escaped inside a tool output, in a data URL inside
+/// Markdown, after a line break, and cut off; base64 that is no image stays text there.
+#[test]
+fn images_inside_a_string_become_binary() {
+    let png = file(b"\x89PNG\r\n\x1a\n", 1);
+    let jpeg = file(b"\xff\xd8\xff\xe0", 1);
+    let gif = file(b"GIF89a", 1);
+    let webp = file(b"RIFF\0\0\0\0WEBPVP8 ", 1);
+    let text = |bytes: &[u8], form: Form| String::from_utf8(encode(bytes, form)).unwrap();
+    let url = Form {
+        url: true,
+        padded: false,
+        ..PLAIN
+    };
+    let escaped = Form {
+        escaped_slash: true,
+        ..PLAIN
+    };
+    let (png_text, jpeg_text) = (text(&png, PLAIN), text(&jpeg, escaped));
+    let (gif_text, webp_text) = (text(&gif, url), text(&webp, PLAIN));
+    let not_image = text(&file(b"", 1), PLAIN);
+    let written = value(
+        "",
+        &format!(
+            "out: [{{\\\"data\\\":\\\"{png_text}\\\"}},{{\\\"image_url\\\":\\\"data:image/jpeg;base64,{jpeg_text}\\\"}}]\\n![a](data:image/gif;base64,{gif_text}) \\n{webp_text}\\n {not_image}",
+        ),
+    );
+    let runs = find(&written);
+    let formats: Vec<Option<Format>> = runs.iter().map(Run::format).collect();
+    let found = [Format::Png, Format::Jpeg, Format::Gif, Format::Webp].map(Some);
+    assert_eq!(formats, found);
+    for (run, bytes) in runs.iter().zip([&png, &jpeg, &gif, &webp]) {
+        assert_eq!(&run.binary, bytes);
+    }
+    assert_eq!(through_streams(&written, &runs), written);
+
+    let cut_off = &png_text[..png_text.len().saturating_sub(3)];
+    let written = value("data:image/png;base64,", cut_off);
+    let runs = find(&written);
+    assert_eq!(runs.len(), 1);
+    let left = written.len().saturating_sub(runs[0].end);
+    assert_eq!(left, cut_off.len().rem_euclid(4).saturating_add(1));
+    assert_eq!(through_streams(&written, &runs), written);
+
+    let short = value("x ", &png_text[..60]);
+    let escaped_broken = value("x ", &format!("{jpeg_text}Q"));
+    let few_chars = value("x ", &format!("i{}abc", "\\r".repeat(40)));
+    for written in [short, escaped_broken, few_chars] {
+        let shown = String::from_utf8_lossy(&written).into_owned();
+        assert_eq!(find(&written), Vec::new(), "{shown}");
+    }
+}
+
+#[test]
+fn breaks_at_either_end_of_a_run_stay_text() {
+    assert_eq!(trimmed(b"\\n\\rab\\nc\\r\\n"), (4, 9));
+    assert_eq!(trimmed(b"\\n\\n"), (4, 4));
+    assert_eq!(run_len(b"ab\\/c\\nd\\\"e"), 8);
+}
+
+/// Every form comes back from its bytes; broken forms are refused.
+#[test]
+fn forms_come_back_from_their_bytes() {
+    for (form, len) in [
+        (PLAIN, 1),
+        (
+            Form {
+                url: true,
+                escaped_slash: true,
+                lines: Some(lines(200, true, true)),
+                ..PLAIN
+            },
+            3,
+        ),
+        (
+            Form {
+                padded: false,
+                lines: Some(lines(76, false, false)),
+                ..PLAIN
+            },
+            2,
+        ),
+    ] {
+        let mut bytes = Vec::new();
+        form.put(&mut bytes);
+        assert_eq!(bytes.len(), len);
+        let mut rest = bytes.as_slice();
+        assert_eq!(Form::take(&mut rest), Some(form));
+        assert_eq!(rest, b"");
+    }
+    for broken in [&b""[..], b"\x40", b"\x10", b"\x20", b"\x08\x00", b"\x08"] {
+        assert_eq!(Form::take(&mut &broken[..]), None, "{broken:?}");
+    }
+    for (text, binary) in [(&b"ab"[..], &b"\x01\x05"[..]), (b"", b"\x01\x00\x40")] {
+        assert_eq!(join(text, &mut &binary[..]), None, "{binary:?}");
+    }
+}
+
+/// Bytes written in `form` come back from the text, and the form read from it writes the same
+/// text again (it may differ from `form` where both write the same, as padding that is not
+/// needed).
+fn comes_back(binary: &[u8], form: Form) -> Result<(), TestCaseError> {
+    let text = encode(binary, form);
+    let (read_form, back) = read(&text).ok_or_else(|| TestCaseError::fail("not read"))?;
+    prop_assert_eq!(&back, binary);
+    prop_assert_eq!(encode(&back, read_form), text);
+    Ok(())
+}
+
+/// Any bytes, at least one.
+fn bytes() -> impl Strategy<Value = Vec<u8>> {
+    proptest::collection::vec(any::<u8>(), 1..300)
+}
+
+proptest! {
+    #[test]
+    fn padded_base64_comes_back(binary in bytes()) {
+        comes_back(&binary, PLAIN)?;
+    }
+
+    #[test]
+    fn base64_without_padding_comes_back(binary in bytes()) {
+        comes_back(&binary, Form { padded: false, ..PLAIN })?;
+    }
+
+    #[test]
+    fn base64_of_the_url_alphabet_comes_back(binary in bytes(), padded in any::<bool>()) {
+        comes_back(&binary, Form { url: true, padded, ..PLAIN })?;
+    }
+
+    #[test]
+    fn base64_with_escaped_slashes_comes_back(binary in bytes()) {
+        comes_back(&binary, Form { escaped_slash: true, ..PLAIN })?;
+    }
+
+    #[test]
+    fn base64_in_lines_comes_back(
+        binary in bytes(),
+        width in 1_usize..100,
+        crlf in any::<bool>(),
+        trailing in any::<bool>(),
+    ) {
+        comes_back(&binary, Form { lines: Some(lines(width, crlf, trailing)), ..PLAIN })?;
+    }
+
+    /// Any text with images and other base64 in it comes back from its streams.
+    #[test]
+    fn a_string_with_images_comes_back(
+        pieces in proptest::collection::vec(
+            prop_oneof![
+                "[ -~]{0,20}".prop_map(String::into_bytes),
+                (0_usize..3, 0_usize..4, any::<bool>()).prop_map(|(head, copies, url)| {
+                    let head: &[u8] = [&b"\x89PNG\r\n\x1a\n"[..], b"\xff\xd8\xff", b"plain"][head];
+                    encode(&file(head, copies), Form { url, ..PLAIN })
+                }),
+            ],
+            0..6,
+        ),
+    ) {
+        let mut written = b"\"".to_vec();
+        for piece in pieces {
+            written.extend(piece.iter().filter(|&&byte| byte != b'"' && byte != b'\\'));
+        }
+        written.push(b'"');
+        let runs = find(&written);
+        prop_assert_eq!(through_streams(&written, &runs), written);
+    }
+}

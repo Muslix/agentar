@@ -237,7 +237,8 @@ base64 of the URL alphabet (`-_`), with escaped slashes (`\/`) or with line brea
 to the first such character, and only when that piece is long enough; none of the public sets
 writes images that way. The base64 class of `bench analyze` and the base64 strings of the
 prototype are wider (any base64 of 64 characters, see [analysis.md](analysis.md)); images are
-counted apart from them.
+counted apart from them. The prototypes keep base64 as bytes in all of these forms, also images
+inside longer strings ([ADR 0037](adr/0037-base64-block-forms-and-images-inside-strings.md)).
 
 `bench analyze` shows per source and in total the number of images, their bytes and their share
 of all bytes. `bench run` counts them in every file and writes them to `values.json`. When a file
