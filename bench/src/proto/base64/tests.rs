@@ -199,9 +199,10 @@ fn images_inside_a_string_become_binary() {
 }
 
 /// Text on lines of its own around an image stays text, also when it is base64 itself, and
-/// an image cut off keeps its whole groups, also with escaped slashes and in lines.
+/// an image followed by more base64 on its line keeps its whole groups, also with escaped
+/// slashes.
 #[test]
-fn lines_around_an_image_and_cut_off_images() {
+fn lines_around_an_image_and_base64_right_after_it() {
     let png = file(b"\x89PNG\r\n\x1a\n", 1);
     let jpeg = file(b"\xff\xd8\xff\xe0", 1);
     let text = |bytes: &[u8], form: Form| String::from_utf8(encode(bytes, form)).unwrap();
@@ -236,12 +237,39 @@ fn lines_around_an_image_and_cut_off_images() {
         assert_eq!(&written[runs[0].end..], after.as_bytes());
         assert_eq!(through_streams(&written, &runs), written);
     }
-    let cut_lines = text(&jpeg, jpeg_lines);
-    let written = value("x ", &cut_lines[..cut_lines.len().saturating_sub(3)]);
-    let runs = find(&written);
-    assert_eq!(runs.len(), 1);
-    assert_eq!(runs[0].binary.len(), 228);
-    assert_eq!(through_streams(&written, &runs), written);
+}
+
+/// An image in lines cut off in the middle of a group of four keeps its whole lines, and its
+/// cut-off last line stays text. Whole lines that end inside a group (30 characters a line)
+/// do not come back here, so it keeps its whole groups, and its last characters stay text.
+#[test]
+fn an_image_cut_off_in_lines_keeps_its_whole_lines() {
+    let jpeg = file(b"\xff\xd8\xff\xe0", 1);
+    for (width, keeps_lines) in [(76, true), (30, false)] {
+        let form = Form {
+            escaped_slash: true,
+            lines: Some(wrapped(width, false, false)),
+            ..PLAIN
+        };
+        let text = String::from_utf8(encode(&jpeg, form)).unwrap();
+        let cut_off = &text[..text.len().saturating_sub(3)];
+        let count = chars(cut_off.as_bytes()).len();
+        // The characters kept as bytes: its whole lines, or its whole groups of four.
+        let kept = if keeps_lines {
+            cut_off.matches("\\n").count().saturating_mul(width)
+        } else {
+            count.saturating_sub(count.rem_euclid(4))
+        };
+        let (end, _) = letters(cut_off.as_bytes()).take(kept).last().unwrap();
+        let written = value("x ", cut_off);
+        let runs = find(&written);
+        assert_eq!(runs.len(), 1, "{width}");
+        let bytes = kept.div_euclid(4).saturating_mul(3);
+        assert_eq!(runs[0].binary, jpeg[..bytes], "{width}");
+        let after = format!("{}\"", &cut_off[end..]);
+        assert_eq!(&written[runs[0].end..], after.as_bytes(), "{width}");
+        assert_eq!(through_streams(&written, &runs), written);
+    }
 }
 
 /// Padding split over two lines belongs to the image, also right after its first line: the
