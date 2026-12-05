@@ -377,15 +377,15 @@ Why these sources:
   a space after `,` and `:`, not compact as Claude Code writes it: the uploaders wrote the lines
   again. Bit-exactness holds on them as on any file, but their syntax bytes differ from native
   logs.
-- The image rule of `bench` (`"data":"…"`, compact, [ADR 0021](adr/0021-base64-images-counted-and-measured-apart.md))
-  finds only part of these images: `bench analyze` counts 333 images with 90 677 764 bytes,
-  15.0 % of the set, against 65.3 % above. It misses data URLs (Codex), the second copy under
-  `file.base64` (Claude Code) and every image in spaced JSON. Its base64 class (any key, 64
-  characters or more) holds 52.2 % of the bytes, and most second copies land in "long strings
-  seen before in the same file" (`cargo run --release -p bench -- analyze
-  testdata/public-agents-screens`). Before this set is measured with and without images, the
-  rule has to cover these forms (LP-63), or the "without images" numbers keep most of the
-  images.
+- The first image rule of `bench` (`"data":"…"`, compact, [ADR 0021](adr/0021-base64-images-counted-and-measured-apart.md))
+  found only part of these images: 333 images with 90 677 764 bytes, 15.0 % of the set. It
+  missed data URLs (Codex), the second copy under `file.base64` (Claude Code) and every image
+  in spaced JSON. Since LP-63 an image is found by the signature of its file, whatever its key
+  ([ADR 0036](adr/0036-images-found-by-their-file-signature.md)), and `bench analyze` counts
+  the images of the table above: 1 261 images with 393 849 910 bytes, 65.3 %, the same per
+  source (`cargo run --release -p bench -- analyze testdata/public-agents-screens`). The base64
+  class of `bench analyze` (any key, 64 characters or more) holds 52.2 % of the bytes, and most
+  second copies land in "long strings seen before in the same file".
 
 ### Candidates not selected
 

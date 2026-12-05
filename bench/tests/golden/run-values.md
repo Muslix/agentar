@@ -35,7 +35,7 @@ All files: images 2, image bytes 24 (40.0 % of 60 bytes). Measure split: images 
 
 ## Runs without images
 
-The same runs on the files with every image emptied to `"data":""`.
+The same runs on the files with every image emptied (its base64 characters left out).
 
 | tool    | mode |   files | original bytes | dictionary bytes | total bytes | ratio | train s | pack s | unpack s | pack peak MiB | unpack peak MiB | search s | matches | identical | JSON-equal | failed |
 | :------ | ---: | ------: | -------------: | ---------------: | ----------: | ----: | ------: | -----: | -------: | ------------: | --------------: | -------: | ------: | --------: | ---------: | -----: |
