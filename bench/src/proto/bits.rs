@@ -1,14 +1,15 @@
-//! `bench proto bits`: bits per byte of every kind of stream, the streams of prototype 1 each
-//! coded on its own by the context-mixing coder of prototype B ([`cm`], ADR 0031) and by zstd
-//! -19 as prototype 1 compresses them, both without the framing of a packed file. Checks that
-//! the coder gives every stream back byte for byte. Pure: gets bytes, knows no files; the
-//! table holds numbers only.
+//! `bench proto bits`: bits per byte of every kind of stream, the streams of prototype 1 coded
+//! by the context-mixing coder of prototype B ([`cm`], ADR 0031, ADR 0032), the streams of a
+//! kind one after the other through one model, and by zstd -19 each on its own as prototype 1
+//! compresses them, both without the framing of a packed file. Checks that the coder gives
+//! every stream back byte for byte. Pure: gets bytes, knows no files; the table holds numbers
+//! only.
 
 use std::io;
 
 use super::cm;
 use super::pack;
-use super::prototype::{KINDS, StreamBytes};
+use super::prototype::{KINDS, Kind, StreamBytes};
 use crate::table;
 
 /// Label of the row that sums up every kind.
@@ -33,33 +34,70 @@ pub struct Bits {
     pub bytes: StreamBytes,
     /// Their bytes after zstd -19, each stream on its own.
     pub zstd: StreamBytes,
-    /// Their bytes after the context-mixing coder, each stream on its own.
+    /// Their bytes after the context-mixing coder, the streams of a kind together.
     pub cm: StreamBytes,
 }
+
+/// Every kind, in the order of [`StreamBytes::list`].
+const ALL: [Kind; 7] = [
+    Kind::Skeleton,
+    Kind::Values,
+    Kind::Store,
+    Kind::Codes,
+    Kind::Fallback,
+    Kind::Tar,
+    Kind::Index,
+];
+
+/// Streams with their names, the field path in the index.
+type Named = Vec<(Vec<u8>, Vec<u8>)>;
 
 /// Codes every stream of `input` that has bytes with both, and counts. Fails when the coder
 /// does not give a stream back byte for byte.
 pub fn bits(input: &[u8]) -> io::Result<Bits> {
     let mut compressor = pack::compressor(&[])?;
     let mut bits = Bits::default();
-    let counted = pack::each_stream(input, |kind, stream| {
+    let mut groups: [(Kind, Named); 7] = ALL.map(|kind| (kind, Vec::new()));
+    let counted = pack::each_stream(input, |kind, name, stream| {
         if stream.is_empty() {
             return Ok(());
         }
-        let coded = cm::compress(stream);
-        same(stream, &cm::decompress(&coded, stream.len()))?;
         bits.streams.add(kind, 1);
         bits.bytes.add(kind, stream.len());
         bits.zstd.add(kind, compressor.compress(stream)?.len());
-        bits.cm.add(kind, coded.len());
+        for (group, streams) in &mut groups {
+            if *group == kind {
+                streams.push((name.to_vec(), stream.to_vec()));
+            }
+        }
         Ok(())
     });
-    counted.map(|()| bits)
+    counted?;
+    for (kind, streams) in groups.iter().filter(|(_, streams)| !streams.is_empty()) {
+        bits.cm.add(*kind, coded(*kind, streams)?);
+    }
+    Ok(bits)
 }
 
-/// An error unless the coder gave `stream` back as `back`.
-fn same(stream: &[u8], back: &[u8]) -> io::Result<()> {
-    if stream == back {
+/// The bytes of `streams` of `kind` after the coder. Fails when it does not give them back.
+fn coded(kind: Kind, streams: &Named) -> io::Result<usize> {
+    let named: Vec<(&[u8], &[u8])> = streams
+        .iter()
+        .map(|(name, bytes)| (name.as_slice(), bytes.as_slice()))
+        .collect();
+    let lens: Vec<(&[u8], usize)> = named
+        .iter()
+        .map(|&(name, bytes)| (name, bytes.len()))
+        .collect();
+    let packed = cm::compress(kind, &named);
+    let originals: Vec<&[u8]> = named.iter().map(|&(_, bytes)| bytes).collect();
+    same(&originals, &cm::decompress(kind, &packed, &lens))?;
+    Ok(packed.len())
+}
+
+/// An error unless the coder gave `streams` back as `back`.
+fn same(streams: &[&[u8]], back: &[Vec<u8>]) -> io::Result<()> {
+    if back.iter().map(Vec::as_slice).eq(streams.iter().copied()) {
         return Ok(());
     }
     Err(io::Error::new(
@@ -108,8 +146,8 @@ mod tests {
 
     #[test]
     fn a_stream_that_does_not_come_back_is_an_error() {
-        assert!(same(b"ab", b"ab").is_ok());
-        let err = same(b"ab", b"ac").expect_err("they differ");
+        assert!(same(&[b"ab"], &[b"ab".to_vec()]).is_ok());
+        let err = same(&[b"ab"], &[b"ac".to_vec()]).expect_err("they differ");
         assert_eq!(err.kind(), io::ErrorKind::InvalidData);
     }
 
@@ -121,7 +159,7 @@ mod tests {
         assert_eq!((skeleton, index, tar, fallback), (1, 1, 0, 0));
         assert!(values > 1 && codes > 0 && store <= 2, "{bits:?}");
         let mut streams = Vec::new();
-        pack::each_stream(input, |_, stream| {
+        pack::each_stream(input, |_, _, stream| {
             streams.push(stream.len());
             Ok(())
         })

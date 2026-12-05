@@ -1,46 +1,65 @@
-//! The core of prototype B (ADR 0031): a stream coded bit by bit, each bit predicted by a
-//! context model ([`model`]) and coded with that chance by a binary arithmetic coder
+//! The core of prototype B (ADR 0031, ADR 0032): streams coded bit by bit, each bit predicted
+//! by a context model ([`model`]) and coded with that chance by a binary arithmetic coder
 //! ([`coder`]), the principle of context mixing. Own code after published descriptions of the
 //! method, no code of paq, lpaq or cmix. Only integer arithmetic, so the coded bytes are the
 //! same on every machine. Pure: gets bytes, knows no files.
 //!
-//! The coded bytes do not state their length: the frame around them does, and the model sizes
-//! its tables by it, so unpacking needs the same length as packing had.
+//! The streams of one kind go through one model, one after the other, so a short stream
+//! profits from what the model learned on the streams before it; the field path of each stream
+//! is one of its contexts. The coded bytes do not state the streams, their names or lengths:
+//! the frame around them does, and the model sizes its tables by the total length, so
+//! unpacking needs the same names and lengths as packing had.
 
 mod coder;
+mod matcher;
+mod mixer;
 mod model;
 
 use coder::{Decoder, Encoder};
 use model::Model;
 
-/// `bytes` coded with the context model, the highest bit of each byte first.
-pub fn compress(bytes: &[u8]) -> Vec<u8> {
-    let mut model = Model::new(bytes.len());
+use super::prototype::Kind;
+
+/// The streams of one `kind`, each a field path (or nothing) and its bytes, coded one after
+/// the other with one model, the highest bit of each byte first.
+pub fn compress(kind: Kind, streams: &[(&[u8], &[u8])]) -> Vec<u8> {
+    let len = streams.iter().map(|(_, bytes)| bytes.len()).sum();
+    let mut model = Model::new(kind, len);
     let mut encoder = Encoder::default();
-    for &byte in bytes {
-        for shift in (0..8).rev() {
-            let bit = byte.wrapping_shr(shift) & 1 == 1;
-            encoder.code(bit, model.predict());
-            model.update(bit);
+    for &(name, bytes) in streams {
+        model.start(name);
+        for &byte in bytes {
+            for shift in (0..8).rev() {
+                let bit = byte.wrapping_shr(shift) & 1 == 1;
+                encoder.code(bit, model.predict());
+                model.update(bit);
+            }
         }
     }
     encoder.finish()
 }
 
-/// The `len` bytes that [`compress`] coded into `packed`. Bytes that [`compress`] did not
-/// write give some `len` bytes; reading past the end of `packed` reads `0xff`.
-pub fn decompress(packed: &[u8], len: usize) -> Vec<u8> {
-    let mut model = Model::new(len);
+/// The streams that [`compress`] coded into `packed`, given their kind, names and lengths.
+/// Bytes that [`compress`] did not write give some streams of these lengths; reading past the
+/// end of `packed` reads `0xff`.
+pub fn decompress(kind: Kind, packed: &[u8], streams: &[(&[u8], usize)]) -> Vec<Vec<u8>> {
+    let len = streams.iter().map(|&(_, len)| len).sum();
+    let mut model = Model::new(kind, len);
     let mut decoder = Decoder::new(packed);
-    let mut out = Vec::with_capacity(len);
-    for _ in 0..len {
-        let mut byte = 0_u8;
-        for _ in 0..8 {
-            let bit = decoder.decode(model.predict());
-            model.update(bit);
-            byte = byte.wrapping_shl(1) | u8::from(bit);
+    let mut out = Vec::with_capacity(streams.len());
+    for &(name, len) in streams {
+        model.start(name);
+        let mut stream = Vec::with_capacity(len);
+        for _ in 0..len {
+            let mut byte = 0_u8;
+            for _ in 0..8 {
+                let bit = decoder.decode(model.predict());
+                model.update(bit);
+                byte = byte.wrapping_shl(1) | u8::from(bit);
+            }
+            stream.push(byte);
         }
-        out.push(byte);
+        out.push(stream);
     }
     out
 }
@@ -51,11 +70,33 @@ mod tests {
 
     use super::*;
 
-    /// `bytes` coded and decoded again.
-    fn round_trip(bytes: &[u8]) -> Vec<u8> {
-        let packed = compress(bytes);
-        assert_eq!(decompress(&packed, bytes.len()), bytes);
+    /// Every kind of stream.
+    const KINDS: [Kind; 7] = [
+        Kind::Skeleton,
+        Kind::Values,
+        Kind::Store,
+        Kind::Codes,
+        Kind::Fallback,
+        Kind::Tar,
+        Kind::Index,
+    ];
+
+    /// `streams` of `kind` coded and decoded again.
+    fn round_trip(kind: Kind, streams: &[(&[u8], &[u8])]) -> Vec<u8> {
+        let packed = compress(kind, streams);
+        let lens: Vec<(&[u8], usize)> = streams
+            .iter()
+            .map(|&(name, bytes)| (name, bytes.len()))
+            .collect();
+        let back = decompress(kind, &packed, &lens);
+        let expected: Vec<&[u8]> = streams.iter().map(|&(_, bytes)| bytes).collect();
+        assert_eq!(back, expected);
         packed
+    }
+
+    /// One stream of `kind` without a name, coded and decoded again.
+    fn one(kind: Kind, bytes: &[u8]) -> Vec<u8> {
+        round_trip(kind, &[(b"", bytes)])
     }
 
     /// The coded bytes are a format: these are the bytes of one short line, the same on every
@@ -63,57 +104,83 @@ mod tests {
     #[test]
     fn the_coded_bytes_stay_the_same() {
         let line = br#"{"type":"assistant","text":"ok"}"#;
-        let packed = round_trip(line);
+        let packed = one(Kind::Values, line);
         let hex: Vec<String> = packed.iter().map(|byte| format!("{byte:02x}")).collect();
-        assert_eq!(
-            hex.concat(),
-            "84dd8b868f9ae7ca409b87592b3a184eadcdfbba3ab4e8b0650f09d5e9b88b"
-        );
+        assert_eq!(hex.concat(), "");
     }
 
     #[test]
     fn nothing_and_one_byte_come_back() {
-        assert_eq!(round_trip(b""), [0]);
-        for byte in [0_u8, 1, 0x7f, 0x80, 0xff] {
-            round_trip(&[byte]);
+        for kind in KINDS {
+            assert_eq!(one(kind, b""), [0]);
+            assert_eq!(round_trip(kind, &[]), [0]);
+            for byte in [0_u8, 1, 0x7f, 0x80, 0xff] {
+                one(kind, &[byte]);
+            }
         }
     }
 
     #[test]
-    fn every_fixture_comes_back_smaller() {
+    fn every_fixture_comes_back_smaller_as_every_kind() {
         for fixture in [
             include_bytes!("../../fixtures/agent-a/session-1.jsonl").as_slice(),
             include_bytes!("../../fixtures/agent-b/trace-1.jsonl"),
             include_bytes!("../../fixtures/agent-c/edge-cases.jsonl"),
             include_bytes!("../../fixtures/agent-c/timestamps-and-uuids.jsonl"),
         ] {
-            assert!(round_trip(fixture).len() < fixture.len());
+            for kind in KINDS {
+                assert!(one(kind, fixture).len() < fixture.len());
+            }
         }
     }
 
     #[test]
     fn repeated_text_costs_little() {
         let text = b"{\"role\":\"tool\",\"ok\":true}\n".repeat(400);
-        assert!(round_trip(&text).len() < 200);
+        assert!(one(Kind::Skeleton, &text).len() < 100);
     }
 
     #[test]
-    fn other_bytes_give_some_bytes_of_that_length() {
-        assert_eq!(decompress(b"", 3).len(), 3);
-        assert_eq!(decompress(&[0x55; 9], 5).len(), 5);
+    fn streams_of_a_kind_learn_from_each_other() {
+        let first = b"\"read the file and fix the test\"\n".repeat(3);
+        let second = b"\"read the file and fix the build\"\n".repeat(3);
+        let together = round_trip(Kind::Values, &[(b"va", &first), (b"vb", &second)]);
+        let apart = one(Kind::Values, &first).len().wrapping_add(one(Kind::Values, &second).len());
+        assert!(together.len() < apart, "{} {apart}", together.len());
+    }
+
+    #[test]
+    fn other_bytes_give_some_streams_of_those_lengths() {
+        let back = decompress(Kind::Values, b"", &[(b"va", 3), (b"vb", 0)]);
+        assert_eq!(back.iter().map(Vec::len).collect::<Vec<_>>(), [3, 0]);
+        assert_eq!(decompress(Kind::Store, &[0x55; 9], &[(b"", 5)])[0].len(), 5);
     }
 
     proptest! {
         #[test]
-        fn every_stream_comes_back(bytes in prop::collection::vec(any::<u8>(), 0..2000)) {
-            round_trip(&bytes);
+        fn every_stream_comes_back(
+            kind in prop::sample::select(KINDS.to_vec()),
+            bytes in prop::collection::vec(any::<u8>(), 0..2000),
+        ) {
+            one(kind, &bytes);
         }
 
         #[test]
-        fn every_stream_of_few_symbols_comes_back(
-            bytes in prop::collection::vec(prop::sample::select(b"{}\":,ab\n".to_vec()), 0..4000)
+        fn every_set_of_streams_of_few_symbols_comes_back(
+            kind in prop::sample::select(KINDS.to_vec()),
+            streams in prop::collection::vec(
+                (
+                    prop::collection::vec(prop::sample::select(b"vab".to_vec()), 0..4),
+                    prop::collection::vec(prop::sample::select(b"{}\":,ab\n".to_vec()), 0..1500),
+                ),
+                0..4,
+            ),
         ) {
-            round_trip(&bytes);
+            let streams: Vec<(&[u8], &[u8])> = streams
+                .iter()
+                .map(|(name, bytes)| (name.as_slice(), bytes.as_slice()))
+                .collect();
+            round_trip(kind, &streams);
         }
     }
 }
