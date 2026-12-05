@@ -110,6 +110,12 @@ machine, tool versions, and per mode the size, the ratio against `zstd -19 --lon
 same files, times, peak memory and bit-exactness of every tool
 ([ADR 0015](adr/0015-bench-report-from-values-json.md)).
 
+The benchmark block of the README, between `<!-- bench:start -->` and `<!-- bench:end -->`, is
+never edited by hand: `cargo run -p bench -- report --readme README.md <subset run> <whole set
+run>` writes it from two directories under `results/`, and the block names the command it was
+written with. `scripts/ci.sh acceptance` runs that command on a copy and is red when the block
+differs ([ADR 0027](adr/0027-readme-benchmark-block-from-checked-in-results.md)).
+
 ### `bench proto`
 
 `cargo run -p bench -- proto <dir>` runs the field-stream prototype: it splits every JSON line
@@ -154,10 +160,12 @@ Checks of the repository itself are subcommands of the crate `xtask`, run by
 ## CI path filter
 
 In CI, `scripts/ci.sh changes <base>` (`xtask changes`) prints `code=false` when only
-`README.md`, `LICENSE-*` or Markdown below `docs/` changed since the base, and the workflow
-then skips the jobs `static`, `cargo-test` and `acceptance`; without a base, or when in
-doubt, it prints `code=true`
-([ADR 0008](adr/0008-path-filter-for-documentation-only-changes.md)).
+`LICENSE-*` or Markdown below `docs/` changed since the base, and the workflow then skips the
+jobs `static`, `cargo-test` and `acceptance`; without a base, or when in doubt, it prints
+`code=true` ([ADR 0008](adr/0008-path-filter-for-documentation-only-changes.md)).
+`README.md`, `results/` and `docs/img/bench-*` count as code, because the acceptance checks
+the benchmark block of the README against the results
+([ADR 0027](adr/0027-readme-benchmark-block-from-checked-in-results.md)).
 
 ## Releases
 

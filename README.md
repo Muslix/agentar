@@ -132,12 +132,10 @@ Checks, lint rules, coverage, the benchmark image and every `bench` command:
 
 ## Benchmark
 
-<!-- bench:start -->
-Measured on 2026-12-04 on the public test set ([docs/testset.md](docs/testset.md)): agent
-trajectories of Claude Code-style, OpenHands and DeepSWE runs, MIT-licensed, in three JSONL
-formats. Intel Core i3-12100, one thread per tool. **Ratio** is original size over packed
-size; **vs zstd** is the ratio over the ratio of `zstd -19 --long=31` on the same files, so
-above 1.00 means smaller than zstd.
+Measured on the public test set ([docs/testset.md](docs/testset.md)): agent trajectories of
+Claude Code-style, OpenHands and DeepSWE runs, MIT-licensed, in three JSONL formats. The charts
+show the run on the subset from the tables below; "agentar prototype 1" in them is
+`bench proto, zstd -19 per stream` in the tables, and OpenZL is its command line `zli`.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/img/bench-size-tar-dark.svg">
@@ -158,60 +156,63 @@ above 1.00 means smaller than zstd.
   <img alt="Peak memory while packing 100 MB as one tar, lower is better: OpenZL 212 MiB, zstd 248 MiB, agentar prototype 1 455 MiB, xz 674 MiB" src="docs/img/bench-pack-memory-light.svg" width="49%">
 </picture>
 
-In short: prototype 1 packs 9 % smaller than zstd as one tar and twice as fast, but needs
-almost twice the memory, and file by file it is 8 % larger. OpenZL is by far the fastest
-and clp-s the only one that searches, but both pack larger than plain zstd on these logs.
+<!-- bench:start -->
+Measured with `bench run` on 12th Gen Intel(R) Core(TM) i3-12100 (4 logical cores), one thread per tool. **Ratio** is original size over packed size; **vs zstd** is the ratio over the ratio of `zstd -19 --long=31` on the same files, so above 1.00 means smaller than zstd. agentar's prototypes (`bench proto`) are in bold. This block is written by `bench report --readme README.md results/2026-12-04-public-agents-subset results/2026-12-04-public-agents` from the `values.json` of these runs; `scripts/ci.sh` fails when it differs.
+
+In short, against `zstd -19 --long=31` on the same files: **bench proto, zstd -19 per stream** 1.09 as one tar and 0.93 file by file on the subset, 1.03 as one tar and 0.98 file by file on the whole test set.
 
 <details>
 <summary>All numbers as tables</summary>
 
-**Subset: 499 files, 100 MB, packed as one tar**
+**Subset `public-agents-subset` (2026-12-04): 499 files, 100.0 MB, packed as one tar**
 
-| Tool | Packed | Ratio | vs zstd | Pack | Unpack | Peak memory | Same bytes |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | :---: |
-| **agentar prototype 1** | **4.51 MB** | **22.2×** | **1.09** | 18.1 s | 0.48 s | 455 MiB | ✅ |
-| `xz -9e` | 4.64 MB | 21.5× | 1.06 | 60.7 s | 0.29 s | 674 MiB | ✅ |
-| `zstd -19 --long=31` | 4.94 MB | 20.3× | 1.00 | 37.8 s | 0.19 s | 248 MiB | ✅ |
-| OpenZL `serial -l 9` | 7.30 MB | 13.7× | 0.68 | 1.3 s | 0.27 s | 212 MiB | ✅ |
+| Tool                                 |  Packed | Ratio | vs zstd |   Pack | Unpack | Peak memory | Same bytes |
+| :----------------------------------- | ------: | ----: | ------: | -----: | -----: | ----------: | ---------: |
+| **bench proto, zstd -19 per stream** | 4.51 MB | 22.2× |    1.09 | 18.1 s | 0.48 s |     455 MiB |          ✅ |
+| xz -9e                               | 4.64 MB | 21.5× |    1.06 | 60.7 s | 0.29 s |     674 MiB |          ✅ |
+| zstd -19 --long=31                   | 4.94 MB | 20.3× |    1.00 | 37.8 s | 0.19 s |     248 MiB |          ✅ |
+| zli --profile serial -l 9            | 7.30 MB | 13.7× |    0.68 |  1.3 s | 0.27 s |     212 MiB |          ✅ |
 
-**Subset, file by file** (clp-s packs only this way)
+**Subset, file by file**
 
-| Tool | Packed | Ratio | vs zstd | Pack | Unpack | Peak memory | Same bytes |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | :---: |
-| `xz -9e` | 6.16 MB | 16.2× | 1.04 | 61.6 s | 1.6 s | 656 MiB | ✅ |
-| `zstd -19 --long=31` | 6.40 MB | 15.6× | 1.00 | 42.2 s | 2.5 s | 230 MiB | ✅ |
-| **agentar prototype 1** | **6.91 MB** | **14.5×** | **0.93** | 19.5 s | 1.8 s | 304 MiB | ✅ |
-| clp-s, level 19 | 8.30 MB | 12.0× | 0.77 | 186.6 s | 6.0 s | 640 MiB | ❌ same JSON only |
-| OpenZL `serial -l 9` | 8.54 MB | 11.7× | 0.75 | 4.0 s | 2.6 s | 176 MiB | ✅ |
+| Tool                                 |  Packed | Ratio | vs zstd |    Pack | Unpack | Peak memory |       Same bytes |
+| :----------------------------------- | ------: | ----: | ------: | ------: | -----: | ----------: | ---------------: |
+| xz -9e                               | 6.16 MB | 16.2× |    1.04 |  61.6 s |  1.6 s |     656 MiB |                ✅ |
+| zstd -19 --long=31                   | 6.40 MB | 15.6× |    1.00 |  42.2 s |  2.5 s |     230 MiB |                ✅ |
+| **bench proto, zstd -19 per stream** | 6.91 MB | 14.5× |    0.93 |  19.5 s |  1.8 s |     304 MiB |                ✅ |
+| clp-s --compression-level 19         | 8.30 MB | 12.0× |    0.77 | 186.6 s |  6.0 s |     640 MiB | ❌ same JSON only |
+| zli --profile serial -l 9            | 8.54 MB | 11.7× |    0.75 |   4.0 s |  2.6 s |     176 MiB |                ✅ |
 
-**Trained dictionaries (measure split)**
+**Trained dictionaries (measure split of the subset)**
 
-Dictionaries are trained on 80 % of the subset and measured on the other 20 % (100 files,
-86 MB); the dictionary counts in the size.
+Tools that train are trained on 399 files of the subset (14.4 MB) and measured on the other 100 files (85.6 MB); the dictionary counts in the size.
 
-| Tool, measure split, one tar | Ratio | vs zstd |
-| --- | ---: | ---: |
-| agentar prototype 1 | 25.5× | 1.13 |
-| agentar prototype 1, 110 KiB dictionary | 23.3× | 1.03 |
-| `zstd -19 --long=31` | 22.6× | 1.00 |
-| `zstd -19 --long=31`, 110 KiB dictionary | 21.1× | 0.93 |
-| `zstd -19 --long=31`, 1 MiB dictionary | 20.6× | 0.91 |
-| OpenZL `lz`, trained (309 s of training) | 15.4× | 0.68 |
+| Tool                                                 | One tar | vs zstd | File by file | vs zstd | Training |
+| :--------------------------------------------------- | ------: | ------: | -----------: | ------: | -------: |
+| **bench proto, zstd -19 per stream (measure split)** |   25.5× |    1.13 |        22.6× |    1.06 |          |
+| **bench proto, zstd -19 per stream -D 110 KiB**      |   23.3× |    1.03 |        22.2× |    1.04 |   0.90 s |
+| zstd -19 --long=31 (measure split)                   |   22.6× |    1.00 |        21.3× |    1.00 |          |
+| zstd -19 --long=31 -D 110 KiB                        |   21.1× |    0.93 |        20.9× |    0.98 |   20.3 s |
+| zstd -19 --long=31 -D 1 MiB                          |   20.6× |    0.91 |        20.4× |    0.96 |   25.7 s |
+| zli --profile lz (trained)                           |   15.4× |    0.68 |        15.1× |    0.71 |  308.9 s |
 
-Whole test set, 988 files, 610 MB (xz, OpenZL and clp-s would take more than an hour here):
+**Whole test set `public-agents` (2026-12-04): 988 files, 609.8 MB**
 
-| Tool | One tar | vs zstd | File by file | vs zstd |
-| --- | ---: | ---: | ---: | ---: |
-| agentar prototype 1 | 19.9× | 1.03 | 15.4× | 0.98 |
-| `zstd -19 --long=31` | 19.3× | 1.00 | 15.8× | 1.00 |
+| Tool                                 | One tar | vs zstd | File by file | vs zstd |
+| :----------------------------------- | ------: | ------: | -----------: | ------: |
+| **bench proto, zstd -19 per stream** |   19.9× |    1.03 |        15.4× |    0.98 |
+| zstd -19 --long=31                   |   19.3× |    1.00 |        15.8× |    1.00 |
 
 </details>
 
-Search on the packed subset (pattern `error`): `zstd -19 --long=31` piped into `grep` takes
-0.19 s as one tar; clp-s searches its archives without unpacking in 5.5 s. Full reports with
-versions, training times and every column:
-[subset](results/2026-12-04-public-agents-subset/report.md),
-[whole set](results/2026-12-04-public-agents/report.md).
+Search on the packed subset, the same pattern with every tool that searches (its command is in the report):
+
+| Tool                         | One tar | File by file |
+| :--------------------------- | ------: | -----------: |
+| zstd -19 --long=31           |  0.19 s |        3.9 s |
+| clp-s --compression-level 19 |         |        5.5 s |
+
+Full reports with versions, training times and every column: [subset](results/2026-12-04-public-agents-subset/report.md), [whole set](results/2026-12-04-public-agents/report.md).
 <!-- bench:end -->
 
 ## License
