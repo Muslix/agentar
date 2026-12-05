@@ -14,6 +14,7 @@ mod bytes;
 mod codes;
 mod delta;
 mod json;
+mod lz;
 mod pack;
 mod prototype;
 mod render;

@@ -2,13 +2,15 @@
 //! quotes is kept once, found again by its BLAKE3, and its value stream holds only a reference
 //! to it. One store serves every file of a source, so a string shared by lines or by files is
 //! stored once. Prototype A keeps an entry close to an earlier one as a delta against it
-//! ([`delta`], ADR 0029). Pure: knows no files.
+//! ([`delta`], ADR 0029), and can keep the entries by field path with similar ones next to each
+//! other ([`Store::order`], ADR 0030). Pure: knows no files.
 
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
 
 use super::delta::{self, Earlier};
 use super::{base64, bytes};
+use crate::minhash::{self, Index};
 
 /// A string value is long when the bytes between its quotes, as written, are at least this
 /// many.
@@ -213,6 +215,110 @@ fn is_long(value: &[u8]) -> bool {
     value.first() == Some(&b'"') && value.len().saturating_sub(2) >= MIN_LEN
 }
 
+impl Store {
+    /// Every entry number once, in the order prototype A keeps the store in: group by group, an
+    /// entry in the first of `groups` that names it, then the entries no group names as one
+    /// group more. Inside a group an entry follows the most similar earlier entry of the group ([`Index::closest`])
+    /// and the entries that follow that one already, so similar strings sit together; an entry
+    /// with base64 or without a similar one starts a family of its own. Every entry comes after
+    /// the one it follows, so a delta against it still points back.
+    pub fn order(&self, groups: &[Vec<usize>]) -> Vec<usize> {
+        let mut placed = vec![false; self.entries.len()];
+        let mut order = Vec::with_capacity(self.entries.len());
+        let rest: Vec<usize> = (0..self.entries.len()).collect();
+        for group in groups.iter().chain([&rest]) {
+            let fresh: Vec<usize> = group
+                .iter()
+                .copied()
+                .filter(|&number| {
+                    placed
+                        .get_mut(number)
+                        .is_some_and(|seen| !std::mem::replace(seen, true))
+                })
+                .collect();
+            order.extend(self.families(&fresh));
+        }
+        order
+    }
+
+    /// The entries `group` names, each family together in the order of its first entry, and
+    /// inside a family each entry after the one it is most similar to.
+    fn families(&self, group: &[usize]) -> Vec<usize> {
+        let mut index = Index::default();
+        let mut indexed = Vec::new();
+        let mut roots = Vec::new();
+        let mut children: HashMap<usize, Vec<usize>> = HashMap::new();
+        for (at, entry) in group
+            .iter()
+            .map(|&number| self.entries.get(number))
+            .enumerate()
+        {
+            let Some(entry) = entry.filter(|entry| base64::split(entry).is_none()) else {
+                roots.push(at);
+                continue;
+            };
+            let signature = index.signature(&minhash::shingles(entry));
+            match index.closest(&signature).and_then(|id| indexed.get(id)) {
+                Some(&parent) => children.entry(parent).or_default().push(at),
+                None => roots.push(at),
+            }
+            index.insert(&signature);
+            indexed.push(at);
+        }
+        let mut order = Vec::with_capacity(group.len());
+        let mut next: Vec<usize> = roots.into_iter().rev().collect();
+        while let Some(at) = next.pop() {
+            order.extend(group.get(at));
+            next.extend(children.remove(&at).into_iter().flatten().rev());
+        }
+        order
+    }
+
+    /// The store with its entries in `order`, entry numbers as [`Self::order`] gives them, and
+    /// for each old entry number its new one.
+    pub fn reordered(&self, order: &[usize]) -> (Self, Vec<usize>) {
+        let mut store = Self::default();
+        let mut new = vec![0; self.entries.len()];
+        let mut unused = 0;
+        for (position, (number, entry)) in order
+            .iter()
+            .filter_map(|&number| Some((number, self.entries.get(number)?)))
+            .enumerate()
+        {
+            *new.get_mut(number).unwrap_or(&mut unused) = position;
+            store.numbers.insert(blake3::hash(entry), position);
+            store.entries.push(entry.clone());
+        }
+        (store, new)
+    }
+}
+
+/// The entry number a record of a value stream refers to, `None` when it is no reference.
+pub fn referenced(record: &[u8]) -> Option<usize> {
+    match record.split_first() {
+        Some((&REFERENCE, digits)) => number(digits),
+        _ => None,
+    }
+}
+
+/// `text`, the records of a value stream each followed by a newline, with every reference
+/// naming the entry number that `new` gives for its old one.
+pub fn renumbered(text: &[u8], new: &[usize]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(text.len());
+    for record in text.split_inclusive(|&byte| byte == b'\n') {
+        let bare = record.strip_suffix(b"\n").unwrap_or(record);
+        match referenced(bare).and_then(|number| new.get(number)) {
+            Some(number) => {
+                out.push(REFERENCE);
+                out.extend_from_slice(number.to_string().as_bytes());
+                out.push(b'\n');
+            }
+            None => out.extend_from_slice(record),
+        }
+    }
+    out
+}
+
 /// The entry number in the digits of a reference.
 fn number(digits: &[u8]) -> Option<usize> {
     std::str::from_utf8(digits).ok()?.parse().ok()
@@ -229,6 +335,57 @@ mod tests {
     /// A string value as written with `len` bytes between its quotes.
     fn string(fill: char, len: usize) -> Vec<u8> {
         format!("\"{}\"", fill.to_string().repeat(len)).into_bytes()
+    }
+
+    /// Prototype A keeps the entries group by group, an entry after the most similar earlier
+    /// one of its group; base64 starts a family of its own, and the entries no group names come
+    /// last, in their order.
+    #[test]
+    fn entries_are_ordered_by_group_and_then_by_similarity() {
+        let (a, b) = (quoted(&letters(600, 1)), quoted(&letters(600, 2)));
+        let (mut a_edited, mut b_edited) = (a.clone(), b.clone());
+        a_edited.splice(300..305, *b"EDIT");
+        b_edited.splice(100..101, *b"X");
+        let image = format!("\"data:image/png;base64,{}\"", "aGk1".repeat(40)).into_bytes();
+        let mut store = Store::default();
+        for entry in [
+            &a,
+            &b,
+            &a_edited,
+            &image,
+            &b_edited,
+            &quoted(&letters(600, 3)),
+        ] {
+            store.reference(entry).unwrap();
+        }
+        let groups = [vec![1, 0, 2, 99, 4, 1], vec![3, 4, 0]];
+        let order = store.order(&groups);
+        assert_eq!(order, [1, 4, 0, 2, 3, 5]);
+        let (reordered, new) = store.reordered(&order);
+        assert_eq!(new, [2, 0, 3, 4, 1, 5]);
+        for (position, &number) in order.iter().enumerate() {
+            assert_eq!(reordered.entries[position], store.entries[number]);
+            let reference = format!("\0{position}");
+            assert_eq!(
+                reordered.value(reference.as_bytes()),
+                Some(store.entries[number].as_slice())
+            );
+        }
+        // Found again by its hash under its new number.
+        let mut found = reordered.clone();
+        assert_eq!(found.reference(&a_edited), Some(b"\x003".to_vec()));
+        assert_eq!(found, reordered);
+        // The entries no group names are one group more.
+        assert_eq!(store.order(&[]), [0, 2, 1, 4, 3, 5]);
+    }
+
+    #[test]
+    fn references_in_a_value_stream_are_renumbered() {
+        assert_eq!(referenced(b"\x0012"), Some(12));
+        assert_eq!(referenced(b"\"x\""), None);
+        let text = b"\x001\n\"plain\"\n\x005\n\x0042\n";
+        let new = [3, 0, 1, 2, 4, 5];
+        assert_eq!(renumbered(text, &new), b"\x000\n\"plain\"\n\x005\n\x0042\n");
     }
 
     #[test]

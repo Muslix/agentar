@@ -148,7 +148,10 @@ a trained dictionary, and `values.json` gets its counts on the test set
 `fields-delta`, also keeps a long string close to an earlier one as a delta against it
 (`bench/src/proto/delta.rs`, the MinHash index shared with `bench analyze` in
 `bench/src/minhash.rs`,
-[ADR 0029](adr/0029-near-duplicate-long-strings-as-deltas.md)). A new prototype is a
+[ADR 0029](adr/0029-near-duplicate-long-strings-as-deltas.md)), and `fields-lz` keeps the
+store ordered by field path and similarity and packs each stream with the smallest of zstd,
+LZMA2 and brotli (`bench/src/proto/lz.rs`,
+[ADR 0030](adr/0030-best-lz-method-per-stream-and-an-ordered-store.md)). A new prototype is a
 type that implements the trait, a name in `Name`, and entries in `bench/tools.json`; a test
 fails until it has entries that pack, unpack and train through it.
 

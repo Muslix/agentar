@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 
 use super::codes::{self, Codes, Kind, Reader};
 use super::json;
-use super::store::Store;
+use super::store::{self, Store};
 
 /// A file split into streams, with the BLAKE3 of the original to check the way back.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -156,6 +156,28 @@ impl Streams {
     pub fn bit_exact(&self, store: &Store) -> bool {
         self.rebuild(store)
             .is_some_and(|file| blake3::hash(&file) == self.checksum)
+    }
+
+    /// The entry numbers of the store that each value stream refers to, path by path, each in
+    /// the order of its first reference and only in the first path that refers to it: the
+    /// groups of [`Store::order`].
+    pub fn groups(&self) -> Vec<Vec<usize>> {
+        self.values
+            .values()
+            .map(|stream| {
+                records(&stream.text)
+                    .filter_map(store::referenced)
+                    .collect()
+            })
+            .collect()
+    }
+
+    /// Makes every reference name the entry number that `new` gives for its old one, after the
+    /// store was reordered ([`Store::reordered`]).
+    pub fn renumber(&mut self, new: &[usize]) {
+        for stream in self.values.values_mut() {
+            stream.text = store::renumbered(&stream.text, new);
+        }
     }
 
     /// The streams to keep, each with its name: `s` the skeletons, `f` the fallback, and for
@@ -348,6 +370,27 @@ mod tests {
     fn split(file: &[u8]) -> (Streams, Store) {
         let mut store = Store::default();
         (Streams::split(file, &mut store), store)
+    }
+
+    /// The groups of the store are the entries each path refers to first; after reordering the
+    /// store and renumbering the references, the file comes back.
+    #[test]
+    fn groups_and_renumbered_references_follow_the_store() {
+        let long = |fill: char| format!("\"{}\"", fill.to_string().repeat(70));
+        let (x, y, z) = (long('x'), long('y'), long('z'));
+        let file = format!("{{\"a\":{x},\"b\":{y}}}\n{{\"a\":{z},\"b\":{x}}}\n");
+        let (mut streams, store) = split(file.as_bytes());
+        assert_eq!(streams.groups(), [vec![0, 2], vec![1, 0]]);
+        let (reordered, new) = store.reordered(&store.order(&streams.groups()));
+        assert_eq!(new, [0, 2, 1]);
+        streams.renumber(&new);
+        assert_eq!(streams.groups(), [vec![0, 1], vec![2, 0]]);
+        assert_eq!(streams.rebuild(&reordered), Some(file.into_bytes()));
+        assert!(
+            streams
+                .rebuild(&store)
+                .is_some_and(|other| other != streams.rebuild(&reordered).unwrap())
+        );
     }
 
     #[test]
