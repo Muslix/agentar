@@ -52,17 +52,17 @@ source directories, then `cargo run --release -p bench -- proto bits <tar>`):
 
 | stream | bytes | zstd -19 bits/byte | ADR 0031 bits/byte | cm bits/byte | zstd / cm |
 | :--- | ---: | ---: | ---: | ---: | ---: |
-| skeleton | 15402993 | 0.006 | 0.475 | 0.018 | 0.35 |
-| values | 8017787 | 0.454 | 0.610 | 0.326 | 1.39 |
-| store | 47599469 | 0.615 | 1.097 | 0.523 | 1.18 |
-| codes | 658557 | 4.544 | 5.744 | 3.668 | 1.24 |
-| tar | 394999 | 0.173 | 0.222 | 0.147 | 1.17 |
-| index | 8142 | 2.218 | 2.310 | 1.830 | 1.21 |
-| **total** | 72081947 | 0.500 | 0.947 | 0.420 | 1.19 |
+| skeleton | 15402993 | 0.006 | 0.475 | 0.012 | 0.54 |
+| values | 8017787 | 0.454 | 0.610 | 0.317 | 1.43 |
+| store | 47599469 | 0.615 | 1.097 | 0.514 | 1.20 |
+| codes | 658557 | 4.544 | 5.744 | 3.663 | 1.24 |
+| tar | 394999 | 0.173 | 0.222 | 0.143 | 1.20 |
+| index | 8142 | 2.218 | 2.310 | 1.836 | 1.21 |
+| **total** | 72081947 | 0.500 | 0.947 | 0.412 | 1.22 |
 
-Every kind codes smaller than with the core of ADR 0031; the streams together 56 % smaller,
-and 1.19 times smaller than zstd -19. Only the skeleton stays behind zstd (35485 against
-12362 bytes): its lines repeat almost whole, which long-distance matching codes for a few
+Every kind codes smaller than with the core of ADR 0031; the streams together 57 % smaller
+(3709076 against 8536988 bytes), and 1.22 times smaller than zstd -19. Only the skeleton
+stays behind zstd (22734 against 12362 bytes): its lines repeat almost whole, which long-distance matching codes for a few
 bits each.
 
 Rejected:
@@ -78,7 +78,7 @@ Rejected:
 ## Consequences
 
 - About four times slower than the core: `bench proto bits` on the subset (coding, decoding
-  and zstd -19 over 72 MB) took about 4.3 minutes instead of 66 s, single-threaded; the
+  and zstd -19 over 72 MB) took about 4 minutes instead of 66 s, single-threaded; the
   target of some MB/s needs work (LP-46 measures speed and memory).
 - Memory per kind: up to 2^22 counters per context (16 MiB each, at most 10 contexts), the
   match table (up to 2^20 slots) and the bytes of the kind, plus 8.6 MiB for the second APM.
