@@ -103,11 +103,15 @@ Rejected:
   process on the same machine for part of its time, so its 216 s and 91 s do not reproduce;
   the speeds above are from the measure split, 85 % of the bytes, which ran without a second
   B process.
-- On the whole set `public-agents` only the round trip was checked (ADR 0022):
-  `bench run public-agents --tools results/tools-public-agents-cm.json` in the benchmark image
-  (`fields-cm`, tar mode only) gave all 988 files back byte for byte; packing took about 21
-  minutes, unpacking 9, with a peak of 2.3 GiB. Its sizes are not published; the comparison
-  report measures them. File by file the whole set was not run: it would take as long again.
+- On the whole set `public-agents` only the round trip was checked (ADR 0022), as two runs of
+  `fields-cm` one after the other, each under an hour:
+  `scripts/bench-image.sh --run public-agents --tools results/tools-public-agents-cm.json`
+  (tar mode) and the same with `results/tools-public-agents-cm-per-file.json` (file by file).
+  Every file came back byte for byte, 988 of 988 in tar mode and file by file. Packing took
+  about 21 minutes in tar mode and 24 file by file, unpacking 9 and 11, with a peak of 2.3 GiB
+  in tar mode and 1.1 GiB file by file; the file-by-file run shared the machine with other
+  work, but with no second B process. Their sizes are not published; the comparison report
+  measures them.
 - Two B measurements on one machine slow each other to less than half their speed, as both
   work through large tables: run them one after the other.
 - Every kind is coded even when empty, two bytes each: in file by file mode 2 KB of 5.4 MB.
