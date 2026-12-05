@@ -38,10 +38,32 @@ of phase L2 must stay appendable, so a delta may only refer to an earlier string
    compressed like every stream. Both count as `store` in the packed bytes per kind of stream.
    Every delta names how many entries back its reference is.
 5. **The thresholds were chosen on `public-agents-subset` only** (ADR 0022), in tar mode:
-   copies of at least 16 or 32 bytes made the packed store larger than without deltas, 64 and
-   more smaller; 96 to 256 bytes gave about the same, 128 the smallest. With 128, keeping a
-   delta from a quarter or from half of the string copied gave about the same, and asking for
-   97 % or more saved less.
+   with half of the string copied, copies of at least 16 or 32 bytes made the packed store
+   larger than without deltas, 64 and more smaller; 96 to 256 bytes gave about the same, 128
+   the smallest. With 128, keeping a delta from a quarter or from half of the string copied
+   gave about the same, and asking for 97 % or more saved less. Each variant was measured by
+   changing `WINDOW` in `bench/src/proto/delta.rs` (the shortest copy is twice it) or the share
+   in `Earlier::delta`, building `bench`, and packing the files of the subset as one tar
+   archive in path order (`tar --sort=name --format=ustar`) with
+   `bench proto pack --prototype fields-delta --streams <file>`; the table gives `store` from
+   that file. For the chosen variant and for no deltas it is the same as in the tar runs of
+   `bench run` (see Consequences).
+
+   | shortest copy | delta kept from copied | packed store bytes |
+   | ---: | ---: | ---: |
+   | no deltas | | 3657528 |
+   | 16 | 50 % | 3985928 |
+   | 32 | 50 % | 3776324 |
+   | 32 | 90 % | 3702431 |
+   | 32 | 97 % | 3637319 |
+   | 64 | 50 % | 3630475 |
+   | 96 | 50 % | 3620338 |
+   | **128** | **50 %** | **3618481** |
+   | 128 | 25 % | 3620101 |
+   | 128 | 97 % | 3634269 |
+   | 128 | 99 % | 3641455 |
+   | 192 | 50 % | 3620511 |
+   | 256 | 50 % | 3620160 |
 
 Rejected:
 
@@ -62,6 +84,20 @@ Rejected:
   `bench run public-agents-subset --tools results/tools-prototypes.json` in the benchmark
   image). zstd over the whole store already finds most near-duplicates. Ordering similar
   strings next to each other is a different lever (LP-42).
+- That list measures against zstd only. OpenZL and clp-s on the same subset are in the full
+  run of the built-in list
+  ([report](../../results/2026-12-04-public-agents-subset/report.md), from
+  `scripts/bench-image.sh --run public-agents-subset`): against the same zstd baseline
+  `zli --profile serial -l 9` packs 0.68 times as small in tar mode and 0.75 per file,
+  `zli --profile lz (trained)` 0.68 and 0.71 on the measure split, and
+  `clp-s --compression-level 19` 0.77 per file (JSON-equal, not bit-exact); prototype A packs
+  1.10 times as small in tar mode and 0.93 per file.
+- On the whole set `public-agents` only the round trip was checked (ADR 0022):
+  `bench run public-agents --tools results/tools-public-agents-deltas.json` in the benchmark
+  image, the three entries of prototype A, gave every file back byte for byte: 988 of 988 in
+  tar mode and file by file, and 198 of 198 of the measure split in both modes, also with the
+  dictionary trained on the other 790 files. Its sizes are not published; the comparison
+  report LP-54 measures them.
 - Packing costs a MinHash signature per long string and a hash table per reference; unpacking
   only copies. Signatures cost 256 bytes per distinct long string while packing.
 - The packed bytes of prototype 1 do not change; a golden file pins those of prototype A.

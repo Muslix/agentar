@@ -22,7 +22,8 @@ use crate::minhash::{self, Index};
 
 /// Bytes of the earlier string a copy is found by: the windows at every multiple of it are
 /// looked up, so every match of [`MIN_COPY`] bytes or more holds one. Chosen on
-/// `public-agents-subset` (ADR 0029): 8 and 16 pack larger, 48 to 128 about the same.
+/// `public-agents-subset`, see the table and the command in ADR 0029: windows of 8 and 16
+/// pack the store larger than without deltas, 48 to 128 about the same.
 const WINDOW: usize = 64;
 /// The shortest copy.
 pub const MIN_COPY: usize = 2 * WINDOW;
