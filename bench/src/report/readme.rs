@@ -1,7 +1,11 @@
 //! The benchmark block of the README, `bench report --readme`: Markdown made from the values of
 //! two runs of `bench run`, one on the subset and one on the whole test set, written between
-//! the lines [`START`] and [`END`]. Every number in it is from these values. Numbers, tool names
-//! and versions only, never a file name or line content; it describes and does not rate. Pure.
+//! the lines [`START`] and [`END`], with the charts it shows (see [`charts`]). Every number in
+//! them is from these values. Numbers, tool names and versions only, never a file name or line
+//! content; it describes and does not rate. Pure.
+
+mod charts;
+mod svg;
 
 use std::cmp::Ordering;
 
@@ -11,6 +15,8 @@ use crate::run::{
     strings,
 };
 use crate::table;
+
+pub use charts::Image;
 
 /// The line before the block.
 pub const START: &str = "<!-- bench:start -->";
@@ -27,11 +33,13 @@ pub struct Source<'a> {
 }
 
 /// The block from the run on the subset and the run on the whole test set, the markers
-/// included; `command` is the command line that writes it, named in the block.
-pub fn block(command: &str, subset: &Source, whole: &Source) -> String {
+/// included, and the chart files it shows; `command` is the command line that writes it, named
+/// in the block.
+pub fn block(command: &str, subset: &Source, whole: &Source) -> (String, Vec<Image>) {
     let subset_bases = baselines(&subset.values.tools);
     let whole_bases = baselines(&whole.values.tools);
-    let mut out = format!("{START}\n{}", intro(command, subset, whole));
+    let (pictures, images) = charts::charts(subset.values, &subset_bases);
+    let mut out = format!("{START}\n{pictures}{}", intro(command, subset, whole));
     out.push_str(&in_short(subset, &subset_bases, whole, &whole_bases));
     out.push_str("<details>\n<summary>All numbers as tables</summary>\n");
     out.push_str(&mode_table(subset.values, Mode::Tar, &subset_bases));
@@ -40,12 +48,13 @@ pub fn block(command: &str, subset: &Source, whole: &Source) -> String {
     out.push_str(&whole_set(whole.values, &whole_bases));
     out.push_str("\n</details>\n");
     out.push_str(&search(subset.values));
-    format!(
+    let block = format!(
         "{out}\nFull reports with versions, training times and every column: [subset]({}), \
          [whole set]({}).\n{END}",
         report_link(subset.dir),
         report_link(whole.dir)
-    )
+    );
+    (block, images)
 }
 
 /// `readme` with the lines from [`START`] to [`END`] replaced by `block`; an error when either
@@ -443,11 +452,7 @@ fn is_prototype(tool: &ToolInfo) -> bool {
 /// The name of a tool as a cell, in bold for a prototype.
 fn name(values: &Values, tool: &str) -> String {
     let cell = table::cell(tool);
-    if values
-        .tools
-        .iter()
-        .any(|info| info.name == tool && is_prototype(info))
-    {
+    if charts::prototype(values, tool) {
         format!("**{cell}**")
     } else {
         cell
@@ -537,6 +542,10 @@ mod tests {
     }
 
     fn render(subset: &Values, whole: &Values) -> String {
+        draw(subset, whole).0
+    }
+
+    fn draw(subset: &Values, whole: &Values) -> (String, Vec<Image>) {
         block(
             COMMAND,
             &Source {
@@ -554,6 +563,33 @@ mod tests {
     fn the_block_holds_every_number() {
         let values = values();
         assert_eq!(format!("{}\n", render(&values, &values)), GOLDEN_BLOCK);
+    }
+
+    #[test]
+    fn the_charts_are_the_golden_ones() {
+        let golden = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/golden/readme-img");
+        let values = values();
+        let (block, images) = draw(&values, &values);
+        let paths: Vec<&str> = images.iter().map(|image| image.path.as_str()).collect();
+        let charts = [
+            "bench-size-tar",
+            "bench-size-files",
+            "bench-pack-time",
+            "bench-pack-memory",
+        ];
+        let expected: Vec<String> = charts
+            .iter()
+            .flat_map(|chart| {
+                ["light", "dark"].map(|theme| format!("docs/img/{chart}-{theme}.svg"))
+            })
+            .collect();
+        assert_eq!(paths, expected);
+        for image in &images {
+            let file = image.path.trim_start_matches("docs/img/");
+            let wanted = std::fs::read_to_string(format!("{golden}/{file}")).unwrap();
+            assert_eq!(image.svg, wanted, "{file}");
+            assert!(block.contains(&format!("\"{}\"", image.path)), "{file}");
+        }
     }
 
     #[test]
@@ -671,14 +707,36 @@ mod tests {
             block.contains(" failed |         |\n\n</details>"),
             "not last: {block}"
         );
+        // A run without numbers has no bar.
+        let (_, images) = draw(&values, &values);
+        assert_eq!(images.len(), 8);
+        for image in images {
+            assert!(!image.svg.contains("xz -9e"), "{}", image.path);
+        }
     }
 
     #[test]
     fn without_a_measured_baseline_the_comparison_is_empty() {
         let mut values = values();
         values.runs.retain(|run| run.tool != "zstd -19 --long=31");
-        let block = render(&values, &values);
+        let (block, images) = draw(&values, &values);
         assert!(!block.contains("In short"), "{block}");
+        // Without a baseline, no size chart; time and memory stay.
+        let paths: Vec<&str> = images.iter().map(|image| image.path.as_str()).collect();
+        assert_eq!(
+            paths,
+            [
+                "docs/img/bench-pack-time-light.svg",
+                "docs/img/bench-pack-time-dark.svg",
+                "docs/img/bench-pack-memory-light.svg",
+                "docs/img/bench-pack-memory-dark.svg",
+            ]
+        );
+        assert!(!block.contains("bench-size"), "{block}");
+        assert!(
+            block.contains("src=\"docs/img/bench-pack-time-light.svg\" width=\"49%\""),
+            "{block}"
+        );
         let xz = [
             "xz -9e", "0.10 MB", "10.5×", "", "31.5 s", "1.8 s", "47 MiB", "✅",
         ];
@@ -690,12 +748,15 @@ mod tests {
         let mut values = values();
         values.tools.clear();
         values.runs.clear();
-        let block = render(&values, &values);
+        let (block, images) = draw(&values, &values);
+        assert_eq!(images, []);
         assert!(
             block.contains("the ratio of `none` on the same files"),
             "{block}"
         );
         for gone in [
+            "The charts show",
+            "<picture>",
             "In short",
             "Subset",
             "Trained dictionaries",

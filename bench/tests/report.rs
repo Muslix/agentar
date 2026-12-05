@@ -6,7 +6,7 @@
 #![cfg(test)]
 
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 const GOLDEN: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/golden");
@@ -162,6 +162,7 @@ fn invented_values_give_the_golden_readme_block() {
         fs::read_to_string(dir.0.join("README.md")).unwrap(),
         expected
     );
+    assert_golden_charts(&dir);
     // The reports of the runs stay as they are.
     assert!(!dir.0.join("subset/report.md").exists());
     assert!(!dir.0.join("whole/report.md").exists());
@@ -171,6 +172,38 @@ fn invented_values_give_the_golden_readme_block() {
         fs::read_to_string(dir.0.join("README.md")).unwrap(),
         expected
     );
+}
+
+/// The file names in `dir`, sorted.
+fn names(dir: &Path) -> Vec<String> {
+    let mut names: Vec<String> = fs::read_dir(dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .collect();
+    names.sort();
+    names
+}
+
+/// The charts below `dir` are exactly the golden ones, `tests/golden/readme-img/`.
+fn assert_golden_charts(dir: &Dir) {
+    let written = dir.0.join("docs/img");
+    let golden = Path::new(GOLDEN).join("readme-img");
+    assert_eq!(names(&written), names(&golden));
+    for name in names(&golden) {
+        assert_eq!(
+            fs::read_to_string(written.join(&name)).unwrap(),
+            fs::read_to_string(golden.join(&name)).unwrap(),
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn charts_that_cannot_be_written_are_an_error_and_the_readme_stays() {
+    let dir = readme_dir("readme-charts", Some(README), &["subset", "whole"]);
+    fs::write(dir.0.join("docs"), "not a directory").unwrap();
+    readme_fails(&dir, "docs/img: Not a directory (os error 20)");
+    assert_eq!(fs::read_to_string(dir.0.join("README.md")).unwrap(), README);
 }
 
 /// Runs `bench report --readme README.md subset whole` in `dir`, which must fail with exactly

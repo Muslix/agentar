@@ -110,9 +110,12 @@ enum Command {
     /// and replaces the benchmark block of FILE, the lines from <!-- bench:start --> to
     /// <!-- bench:end -->, with tables made from them: the subset as one tar and file by file,
     /// the measure split with trained dictionaries, and the whole test set, every prototype
-    /// (`bench proto`) in bold. The block names the command, with the directories as given:
-    /// run it from the directory of FILE, so that the links to the reports work. Prints the
-    /// block too.
+    /// (`bench proto`) in bold. Above them, charts of the subset: the packed size against the
+    /// baseline as one tar and file by file, and the time and peak memory to pack it as one
+    /// tar, each written as docs/img/bench-<chart>-light.svg and -dark.svg next to FILE, with
+    /// the same numbers in their alternative texts. The block names the command, with the
+    /// directories as given: run it from the directory of FILE, so that the links to the
+    /// reports and charts work. Prints the block too.
     Report(report::Args),
     /// Split JSON lines into field streams and rebuild every file from them, bit for bit
     ///
