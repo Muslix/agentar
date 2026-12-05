@@ -49,5 +49,14 @@ cargo run --release -p lm-spike -- bits testdata/models/smollm2-135m testdata/lm
 ```
 
 `--selected` writes the bytes of the measured windows, so other tools can be measured on
-exactly the same bytes; the ADR names the commands for zstd, xz and paq8px in the benchmark
-image.
+exactly the same bytes. zstd, xz and paq8px run in the benchmark image (built by
+`scripts/bench-image.sh`), each checked for a bit-exact round trip; sizes in bytes:
+
+```sh
+docker run --rm --network none --user "$(id -u):$(id -g)" -v "$PWD/testdata/lm-spike:/data:ro" \
+  agentar-bench bash -c 'cd /tmp && for f in /data/selected.txt /data/strings.txt; do
+    zstd -q -19 --long=31 "$f" -o z && zstd -q -d --long=31 z -o zd && cmp zd "$f" && echo "$f zstd $(stat -c %s z)"
+    xz -9e -c "$f" > x && xz -d -c x | cmp - "$f" && echo "$f xz $(stat -c %s x)"
+    paq8px -8 "$f" p > /dev/null 2>&1 && paq8px -d p pd > /dev/null 2>&1 && cmp pd "$f" && echo "$f paq8px $(stat -c %s p)"
+    rm -f z zd x p pd; done'
+```
