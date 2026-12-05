@@ -237,7 +237,8 @@ base64 of the URL alphabet (`-_`), with escaped slashes (`\/`) or with line brea
 to the first such character, and only when that piece is long enough; none of the public sets
 writes images that way. The base64 class of `bench analyze` and the base64 strings of the
 prototype are wider (any base64 of 64 characters, see [analysis.md](analysis.md)); images are
-counted apart from them.
+counted apart from them. The prototypes keep base64 as bytes in all of these forms, also images
+inside longer strings ([ADR 0037](adr/0037-base64-block-forms-and-images-inside-strings.md)).
 
 `bench analyze` shows per source and in total the number of images, their bytes and their share
 of all bytes. `bench run` counts them in every file and writes them to `values.json`. When a file
@@ -392,7 +393,9 @@ absent when the files hold no image.
 `long_strings`, `stored_strings`, `store_bytes` and `dedup_saved_bytes` (what the store saves,
 negative when long strings do not repeat), `timestamps`, `uuids` and `code_saved_bytes`, and
 the base64 among the stored strings: `base64_strings`, `base64_bytes` (the text, before
-unpacking) and `base64_binary_bytes` (after). They are counted per source and per file as
+unpacking) and `base64_binary_bytes` (after), and the pieces of it that are image files,
+`base64_png`, `base64_jpeg`, `base64_gif` and `base64_webp` (0 in an older `values.json`, which
+did not count them). They are counted per source and per file as
 `bench proto <dir>` does, so they do not describe the packed run in tar mode, which shares one
 store and one delta state across all files. Sizes, times and peak memory of the prototype are
 in its runs like those of every tool.

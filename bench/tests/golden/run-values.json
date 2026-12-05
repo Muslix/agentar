@@ -98,7 +98,11 @@
     "dedup_saved_bytes": -12,
     "base64_strings": 2,
     "base64_bytes": 1200,
-    "base64_binary_bytes": 900
+    "base64_binary_bytes": 900,
+    "base64_png": 0,
+    "base64_jpeg": 0,
+    "base64_gif": 0,
+    "base64_webp": 0
   },
   "images": {
     "all": {

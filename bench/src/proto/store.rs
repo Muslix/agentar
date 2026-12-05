@@ -10,6 +10,7 @@ use std::collections::hash_map::Entry;
 
 use super::delta::{self, Earlier};
 use super::{base64, bytes};
+use crate::images::Format;
 use crate::minhash::{self, Index};
 
 /// A string value is long when the bytes between its quotes, as written, are at least this
@@ -77,35 +78,49 @@ impl Store {
     }
 }
 
-/// The base64 among the entries of a store, as [`base64::split`] finds it.
+/// The base64 among the entries of a store, as [`base64::find`] finds it.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Base64 {
     /// Entries that hold base64.
     pub strings: u64,
-    /// The base64 text of those entries, without quotes and prefix.
+    /// The base64 text of those entries as written, without the text around it.
     pub text_bytes: u64,
     /// The bytes that text decodes to.
     pub binary_bytes: u64,
+    /// Pieces of base64 that decode to a PNG, JPEG, GIF or WebP file, per format.
+    pub png: u64,
+    pub jpeg: u64,
+    pub gif: u64,
+    pub webp: u64,
 }
 
 impl Store {
     /// The base64 among the entries.
     pub fn base64(&self) -> Base64 {
         let mut found = Base64::default();
-        for entry in &self.entries {
-            if let Some((before, binary)) = base64::split(entry) {
-                let text = entry.len().saturating_sub(before).saturating_sub(1);
-                found.strings = found.strings.saturating_add(1);
+        for runs in self.entries.iter().map(|entry| base64::find(entry)) {
+            found.strings = found.strings.saturating_add(u64::from(!runs.is_empty()));
+            for run in runs {
+                let text = run.end.saturating_sub(run.start);
                 found.text_bytes = found.text_bytes.saturating_add(len_u64(text));
-                found.binary_bytes = found.binary_bytes.saturating_add(len_u64(binary.len()));
+                let binary = len_u64(run.binary.len());
+                found.binary_bytes = found.binary_bytes.saturating_add(binary);
+                let format = match run.format() {
+                    Some(Format::Png) => &mut found.png,
+                    Some(Format::Jpeg) => &mut found.jpeg,
+                    Some(Format::Gif) => &mut found.gif,
+                    Some(Format::Webp) => &mut found.webp,
+                    None => continue,
+                };
+                *format = format.saturating_add(1);
             }
         }
         found
     }
 
     /// The store as two streams to keep: `text` holds every entry and a newline, an entry with
-    /// base64 as [`BASE64`] and the part before the base64; `binary` holds the bytes of each
-    /// such base64, its length first ([`bytes::put_len`]).
+    /// base64 as [`BASE64`] and the entry without its base64; `binary` holds per such entry
+    /// where its base64 sat, how it was written and its bytes ([`base64::cut`]).
     pub fn encode(&self) -> (Vec<u8>, Vec<u8>) {
         let mut streams = Encoded::default();
         for entry in &self.entries {
@@ -146,10 +161,7 @@ impl Store {
         for record in text.split_inclusive(|&byte| byte == b'\n') {
             let entry = record.strip_suffix(b"\n")?;
             let entry = match entry.split_first() {
-                Some((&BASE64, before)) => {
-                    let len = bytes::take_len(&mut binary)?;
-                    base64::join(before, bytes::take(&mut binary, len)?)
-                }
+                Some((&BASE64, text)) => base64::join(text, &mut binary)?,
                 Some((&DELTA, inserted)) => {
                     let back = bytes::take_len(&mut copies)?;
                     let earlier = store.entries.len().checked_sub(back)?;
@@ -178,15 +190,13 @@ struct Encoded {
 impl Encoded {
     /// Adds `entry` with its base64 as binary; `false`, adding nothing, when it holds none.
     fn push_base64(&mut self, entry: &[u8]) -> bool {
-        let Some((before, bytes)) = base64::split(entry) else {
+        let runs = base64::find(entry);
+        if runs.is_empty() {
             return false;
-        };
+        }
         self.text.push(BASE64);
-        self.text
-            .extend_from_slice(entry.get(..before).unwrap_or_default());
+        base64::cut(entry, &runs, &mut self.text, &mut self.binary);
         self.text.push(b'\n');
-        bytes::put_len(&mut self.binary, bytes.len());
-        self.binary.extend_from_slice(&bytes);
         true
     }
 
@@ -253,7 +263,7 @@ impl Store {
             .map(|&number| self.entries.get(number))
             .enumerate()
         {
-            let Some(entry) = entry.filter(|entry| base64::split(entry).is_none()) else {
+            let Some(entry) = entry.filter(|entry| base64::find(entry).is_empty()) else {
                 roots.push(at);
                 continue;
             };
@@ -420,21 +430,31 @@ mod tests {
         let mut store = Store::default();
         let image = format!("\"data:image/png;base64,{}\"", "aGk1".repeat(20)).into_bytes();
         let bare = format!("\"{}\"", "aGk1".repeat(16)).into_bytes();
-        for value in [&string('a', 70), &image, &bare] {
+        let png = format!("iVBORw0KGgoAAAAN{}", "aGk1".repeat(16));
+        let gif = format!("R0lGODlhAQABAIAA{}", "aGk1".repeat(16));
+        let escaped = format!("\"[{{\\\"a\\\":\\\"{png}\\\"}}, {gif}]\"").into_bytes();
+        let jpeg = format!("/9j/4AAQSkZJRgAB{}", "aGk1".repeat(16));
+        let webp = format!("UklGRiQAAABXRUJQ{}", "aGk1".repeat(16));
+        let both = format!("\"{jpeg} {webp}\"").into_bytes();
+        for value in [&string('a', 70), &image, &bare, &escaped, &both] {
             store.reference(value);
         }
         assert_eq!(
             store.base64(),
             Base64 {
-                strings: 2,
-                text_bytes: 80 + 64,
-                binary_bytes: 60 + 48,
+                strings: 4,
+                text_bytes: 80 + 64 + 4 * 80,
+                binary_bytes: 60 + 48 + 4 * 60,
+                png: 1,
+                jpeg: 1,
+                gif: 1,
+                webp: 1,
             }
         );
         let (text, binary) = store.encode();
-        assert_eq!(binary.len(), 1 + 60 + 1 + 48);
+        assert_eq!(binary.len(), 4 + 60 + 4 + 48 + 2 * (1 + 2 * 3 + 60 + 60));
         assert!(text.starts_with(&string('a', 70)));
-        assert!(text.ends_with(b"\n\x01\"\n"));
+        assert!(text.ends_with(b"\n\x01\"\"\n\x01\"[{\\\"a\\\":\\\"\\\"}, ]\"\n\x01\" \"\n"));
         let back = Store::decode(&text, &binary).unwrap();
         assert_eq!(back, store);
         assert_eq!(Store::decode(b"", b""), Some(Store::default()));

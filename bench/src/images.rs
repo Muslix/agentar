@@ -80,14 +80,34 @@ fn value(letter: u8) -> Option<u32> {
     u32::try_from(at).ok()
 }
 
-/// Whether `head` is the start of a PNG, JPEG, GIF or WebP file (a RIFF file whose form is
-/// `WEBP`; the four bytes between are its size).
+/// Whether `head` is the start of a PNG, JPEG, GIF or WebP file.
 fn is_image(head: &[u8; 12]) -> bool {
-    head.starts_with(b"\x89PNG\r\n\x1a\n")
-        || head.starts_with(b"\xff\xd8\xff")
-        || head.starts_with(b"GIF87a")
-        || head.starts_with(b"GIF89a")
-        || (head.starts_with(b"RIFF") && head.ends_with(b"WEBP"))
+    format(head).is_some()
+}
+
+/// The formats of image files that the signature at their start names.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Format {
+    Png,
+    Jpeg,
+    Gif,
+    Webp,
+}
+
+/// The format of the image file that `bytes` start with, `None` when they start no PNG, JPEG,
+/// GIF or WebP file (a RIFF file whose form is `WEBP`; the four bytes between are its size).
+pub fn format(bytes: &[u8]) -> Option<Format> {
+    if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        Some(Format::Png)
+    } else if bytes.starts_with(b"\xff\xd8\xff") {
+        Some(Format::Jpeg)
+    } else if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
+        Some(Format::Gif)
+    } else if bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WEBP".as_slice()) {
+        Some(Format::Webp)
+    } else {
+        None
+    }
 }
 
 /// The images of one line.

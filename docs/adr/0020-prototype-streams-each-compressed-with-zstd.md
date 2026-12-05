@@ -1,6 +1,6 @@
 # 0020: Prototype streams each compressed with zstd, measured as a tool of `bench run`
 
-- Status: accepted
+- Status: accepted; its base64 point extended by [0037](0037-base64-block-forms-and-images-inside-strings.md)
 - Date: 2026-12-04
 
 ## Context

@@ -21,7 +21,11 @@
       "dedup_saved_bytes": 148,
       "base64_strings": 1,
       "base64_bytes": 120,
-      "base64_binary_bytes": 90
+      "base64_binary_bytes": 90,
+      "base64_png": 0,
+      "base64_jpeg": 0,
+      "base64_gif": 0,
+      "base64_webp": 0
     },
     {
       "source": "agent-b",
@@ -44,7 +48,11 @@
       "dedup_saved_bytes": -6,
       "base64_strings": 0,
       "base64_bytes": 0,
-      "base64_binary_bytes": 0
+      "base64_binary_bytes": 0,
+      "base64_png": 0,
+      "base64_jpeg": 0,
+      "base64_gif": 0,
+      "base64_webp": 0
     },
     {
       "source": "agent-c",
@@ -67,7 +75,11 @@
       "dedup_saved_bytes": -6,
       "base64_strings": 0,
       "base64_bytes": 0,
-      "base64_binary_bytes": 0
+      "base64_binary_bytes": 0,
+      "base64_png": 0,
+      "base64_jpeg": 0,
+      "base64_gif": 0,
+      "base64_webp": 0
     }
   ],
   "total": {
@@ -90,6 +102,10 @@
     "dedup_saved_bytes": 136,
     "base64_strings": 1,
     "base64_bytes": 120,
-    "base64_binary_bytes": 90
+    "base64_binary_bytes": 90,
+    "base64_png": 0,
+    "base64_jpeg": 0,
+    "base64_gif": 0,
+    "base64_webp": 0
   }
 }
