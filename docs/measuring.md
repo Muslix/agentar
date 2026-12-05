@@ -447,15 +447,15 @@ exactly `report.md`, and the acceptance also checks that `bench report` on the r
 set (`<whole>`, always last) and replaces the lines from `<!-- bench:start -->` to
 `<!-- bench:end -->` of the README with a block made from them
 ([ADR 0027](adr/0027-readme-benchmark-block-from-checked-in-results.md)). Runs on the subset are
-merged only when they share the test set, the machine and the split and no input changed;
-a tool in several of them counts from the newest run (by date, then the one named later), and
-every run is compared with the baseline of its own run
+merged only when they share the test set, the machine and the split, no input changed and each
+is of another day; a tool in several of them counts from the newest run, whatever the order they
+are named in, and every run is compared with the baseline of its own run
 ([ADR 0035](adr/0035-readme-block-from-several-runs-on-the-subset.md)):
 
 | Part | What it shows |
 | --- | --- |
-| Charts | for the subset, bars of the packed size against the baseline as one tar and file by file (best first, lines at the thresholds 1.3× and 2×), and of the pack time and peak memory as one tar (lowest first); prototypes highlighted, a note under a name for a prototype, the baseline, a tool that is not bit-exact and failed files; variants of a prototype (its name before the first comma is that of a prototype listed before it) only in the tables |
-| Intro | CPU, logical cores and threads of the run on the subset, the baseline, and the command that wrote the block |
+| Charts | for the subset, bars of the packed size against the baseline as one tar and file by file (best first, lines at the thresholds 1.3× and 2×), and of the pack time and peak memory as one tar (lowest first); prototypes highlighted, a note under a name for a prototype, the baseline, a tool that is not bit-exact and failed files; variants of a prototype (its name before the first comma is that of a prototype listed before it in its run) only in the tables |
+| Intro | CPU, logical cores and threads of the runs on the subset, the baseline, and the command that wrote the block |
 | In short | per prototype (a tool that packs with `bench proto`), variants left out, its ratio against the baseline in each mode, on the subset and on the whole test set |
 | Subset, one tar and file by file | every run on all files in that mode, best ratio first, failed runs last: packed size in MB, ratio, ratio against the baseline, pack and unpack time, peak memory while packing, and whether every file came back (✅, ❌ same JSON only, ❌, with the failed files) |
 | Trained dictionaries | the split, then per tool on the measure split its ratio and ratio against the baseline in each mode and its training time |

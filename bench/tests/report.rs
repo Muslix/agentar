@@ -338,3 +338,22 @@ fn missing_values_of_a_further_run_on_the_subset_are_an_error() {
     );
     assert_eq!(fs::read_to_string(dir.0.join("README.md")).unwrap(), README);
 }
+
+#[test]
+fn runs_of_the_same_day_are_not_merged_and_the_readme_stays() {
+    let dir = readme_dir(
+        "readme-same-day",
+        Some(README),
+        &["subset", "again", "whole"],
+    );
+    let out = report_in(&dir, &["--readme", "README.md", "subset", "again", "whole"]);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert!(out.stdout.is_empty(), "{out:?}");
+    assert_eq!(
+        String::from_utf8(out.stderr).unwrap(),
+        "bench report: again: measured on the same day as subset (2026-12-04); which run is \
+         newer is unknown, so only runs of different days are merged\n"
+    );
+    assert_eq!(fs::read_to_string(dir.0.join("README.md")).unwrap(), README);
+    assert!(!dir.0.join("docs").exists());
+}

@@ -1,7 +1,7 @@
 //! Several runs of `bench run` on the same test set read as one (ADR 0035): only runs on the
-//! same test set, on the same machine and with the same split, none with changed inputs. A tool
-//! in several runs counts from the newest run, by date and, on the same date, the one given
-//! later; every run is compared with the baseline of its own run. Pure.
+//! same test set, on the same machine and with the same split, none with changed inputs, each
+//! of another day. A tool in several runs counts from the newest run, whatever the order they
+//! are given in; every run is compared with the baseline of its own run. Pure.
 
 use super::is_prototype;
 use crate::report::render::{base, baselines};
@@ -34,8 +34,9 @@ pub struct Merged<'a> {
 pub struct Tool<'a> {
     pub info: &'a ToolInfo,
     /// A prototype whose name before its first comma is that of a prototype listed before it on
-    /// the same files (`bench proto cm, orders and match model only` after `bench proto cm,
-    /// context mixing per kind of stream`): in the tables, not in the charts or in short.
+    /// the same files in the run it comes from (`bench proto cm, orders and match model only`
+    /// after `bench proto cm, context mixing per kind of stream`): in the tables, not in the
+    /// charts or in short.
     pub variant: bool,
 }
 
@@ -48,19 +49,21 @@ pub struct Row<'a> {
 
 impl<'a> Merged<'a> {
     /// The runs `first` and `more` as one; an error naming the run when one is on another test
-    /// set, on another machine or with another split than `first`, or when its inputs changed.
+    /// set, on another machine or with another split than `first`, when its inputs changed, or
+    /// when two runs are of the same day: `values.json` holds only the date, so which of them is
+    /// newer is unknown.
     pub fn of(first: &Source<'a>, more: &[Source<'a>]) -> Result<Self, String> {
         let mut sources: Vec<&Source<'a>> = std::iter::once(first).chain(more).collect();
         for source in &sources {
             check(first, source)?;
         }
-        // Stable: on the same date the run given later stays later, and wins.
         sources.sort_by_key(|source| source.values.date.as_str());
-        let mut tools: Vec<(&'a ToolInfo, Vec<Row<'a>>)> = Vec::new();
+        one_per_day(&sources)?;
+        let mut tools: Vec<(Tool<'a>, Vec<Row<'a>>)> = Vec::new();
         for source in &sources {
             let values: &'a Values = source.values;
             let bases = baselines(&values.tools);
-            for info in &values.tools {
+            for (at, info) in values.tools.iter().enumerate() {
                 let rows = values
                     .runs
                     .iter()
@@ -70,14 +73,20 @@ impl<'a> Merged<'a> {
                         base: base(&values.runs, &bases, run),
                     })
                     .collect();
-                match tools.iter_mut().find(|(known, _)| known.name == info.name) {
-                    Some(known) => *known = (info, rows),
-                    None => tools.push((info, rows)),
+                let tool = Tool {
+                    info,
+                    variant: variant(values.tools.get(..at).unwrap_or_default(), info),
+                };
+                match tools
+                    .iter_mut()
+                    .find(|(known, _)| known.info.name == info.name)
+                {
+                    Some(known) => *known = (tool, rows),
+                    None => tools.push((tool, rows)),
                 }
             }
         }
-        let mut dates: Vec<&'a str> = sources.iter().map(|s| s.values.date.as_str()).collect();
-        dates.dedup();
+        let dates: Vec<&'a str> = sources.iter().map(|s| s.values.date.as_str()).collect();
         let mut names: Vec<&'a str> = Vec::new();
         for source in &sources {
             let values: &'a Values = source.values;
@@ -85,7 +94,7 @@ impl<'a> Merged<'a> {
             let new = name.filter(|name| !names.contains(name));
             names.extend(new);
         }
-        let infos: Vec<&'a ToolInfo> = tools.iter().map(|&(info, _)| info).collect();
+        let (tools, rows): (Vec<Tool<'a>>, Vec<Vec<Row<'a>>>) = tools.into_iter().unzip();
         Ok(Self {
             testset: &first.values.testset,
             dates,
@@ -93,15 +102,8 @@ impl<'a> Merged<'a> {
             split: &first.values.split,
             dirs: sources.iter().map(|source| source.dir).collect(),
             baselines: names,
-            tools: infos
-                .iter()
-                .enumerate()
-                .map(|(at, &info)| Tool {
-                    info,
-                    variant: variant(infos.get(..at).unwrap_or_default(), info),
-                })
-                .collect(),
-            rows: tools.into_iter().flat_map(|(_, rows)| rows).collect(),
+            tools,
+            rows: rows.into_iter().flatten().collect(),
         })
     }
 
@@ -148,11 +150,28 @@ fn check(first: &Source, other: &Source) -> Result<(), String> {
     Ok(())
 }
 
-/// Whether `tool` is a variant of a prototype in `before` (see [`Tool::variant`]).
-fn variant(before: &[&ToolInfo], tool: &ToolInfo) -> bool {
+/// An error naming the later of two runs of the same day in `sources`, sorted by date.
+fn one_per_day(sources: &[&Source]) -> Result<(), String> {
+    let same = sources
+        .iter()
+        .zip(sources.iter().skip(1))
+        .find(|(a, b)| a.values.date == b.values.date);
+    if let Some((a, b)) = same {
+        return Err(format!(
+            "{}: measured on the same day as {} ({}); which run is newer is unknown, so only \
+             runs of different days are merged",
+            b.dir, a.dir, b.values.date
+        ));
+    }
+    Ok(())
+}
+
+/// Whether `tool` is a variant of a prototype listed `before` it in its run (see
+/// [`Tool::variant`]).
+fn variant(before: &[ToolInfo], tool: &ToolInfo) -> bool {
     let stem = |info: &ToolInfo| info.name.split(',').next().unwrap_or_default().to_owned();
     is_prototype(tool)
-        && before.iter().any(|&earlier| {
+        && before.iter().any(|earlier| {
             is_prototype(earlier) && earlier.files == tool.files && stem(earlier) == stem(tool)
         })
 }
@@ -237,19 +256,57 @@ mod tests {
     }
 
     #[test]
-    fn on_the_same_date_the_run_given_later_wins() {
-        let first = values(GOLDEN_VALUES);
-        let mut second = values(GOLDEN_VALUES);
-        for run in &mut second.runs {
-            if let Outcome::Measured(numbers) = &mut run.outcome {
-                numbers.total_bytes = 1;
-            }
-        }
-        let later = merged((&first, "first"), &[(&second, "second")]);
-        assert_eq!(total(&later, "xz -9e", true), Some(1));
-        assert_eq!(later.dates, ["2026-12-04"]);
-        let earlier = merged((&second, "second"), &[(&first, "first")]);
-        assert_eq!(total(&earlier, "xz -9e", true), Some(80_000));
+    fn runs_of_the_same_day_are_not_merged_in_any_order() {
+        let (older, newer) = (values(GOLDEN_VALUES), values(LATER_VALUES));
+        let source = |values, dir| Source { values, dir };
+        let refused = |first, more: &[Source]| Merged::of(&first, more).err();
+        let reason = |run: &str, other: &str| {
+            format!(
+                "{run}: measured on the same day as {other} (2026-12-04); which run is newer is \
+                 unknown, so only runs of different days are merged"
+            )
+        };
+        assert_eq!(
+            refused(source(&older, "a"), &[source(&older, "b")]),
+            Some(reason("b", "a"))
+        );
+        // Not next to each other as given, and with a run of another day between them.
+        assert_eq!(
+            refused(
+                source(&older, "a"),
+                &[source(&newer, "later"), source(&older, "b")]
+            ),
+            Some(reason("b", "a"))
+        );
+        assert_eq!(
+            refused(
+                source(&newer, "later"),
+                &[source(&older, "b"), source(&older, "a")]
+            ),
+            Some(reason("a", "b"))
+        );
+    }
+
+    #[test]
+    fn a_variant_is_one_in_the_run_it_comes_from() {
+        let main = "bench proto cm, context mixing per kind of stream";
+        let variant = "bench proto cm, orders only";
+        // An older run with the variant alone, a newer one with the main entry alone.
+        let mut older = values(LATER_VALUES);
+        "2026-12-03".clone_into(&mut older.date);
+        older.tools.retain(|tool| !tool.name.starts_with(main));
+        let mut newer = values(LATER_VALUES);
+        newer.tools.retain(|tool| tool.name != variant);
+        let merged = merged((&older, "older"), &[(&newer, "newer")]);
+        let names: Vec<&str> = merged
+            .tools
+            .iter()
+            .map(|tool| tool.info.name.as_str())
+            .collect();
+        let at = |name: &str| names.iter().position(|&found| found == name);
+        assert!(at(variant) < at(main), "{names:?}");
+        assert!(!merged.variant(main));
+        assert!(!merged.variant(variant));
     }
 
     #[test]
