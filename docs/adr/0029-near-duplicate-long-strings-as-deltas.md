@@ -55,9 +55,13 @@ Rejected:
 
 ## Consequences
 
-- On the subset the store with deltas is only slightly smaller than without, see the report
-  under `results/` and the pull request of LP-41: zstd over the whole store already finds most
-  near-duplicates. Ordering similar strings next to each other is a different lever (LP-42).
+- On the subset deltas save little: in tar mode over all files the packed store shrinks from
+  3657528 to 3618481 bytes and the packed size from 4510507 to 4471460 bytes, 1.10 instead of
+  1.09 times smaller than `zstd -19 --long=31`; per file 6885084 instead of 6912587 bytes
+  ([report](../../results/2026-12-05-public-agents-subset-deltas/report.md), from
+  `bench run public-agents-subset --tools results/tools-prototypes.json` in the benchmark
+  image). zstd over the whole store already finds most near-duplicates. Ordering similar
+  strings next to each other is a different lever (LP-42).
 - Packing costs a MinHash signature per long string and a hash table per reference; unpacking
   only copies. Signatures cost 256 bytes per distinct long string while packing.
 - The packed bytes of prototype 1 do not change; a golden file pins those of prototype A.
