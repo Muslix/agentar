@@ -111,6 +111,18 @@ enum Command {
     /// `bench run` writes the same report at its end. Prints the report too. Every number is
     /// from values.json; numbers, tool names and versions only, never file names or line
     /// content. No rating, no go or no-go.
+    ///
+    /// With --readme FILE and a second directory WHOLE, it writes no report.md: it reads the
+    /// values.json of the run on the subset (DIR) and of the run on the whole test set (WHOLE)
+    /// and replaces the benchmark block of FILE, the lines from <!-- bench:start --> to
+    /// <!-- bench:end -->, with tables made from them: the subset as one tar and file by file,
+    /// the measure split with trained dictionaries, and the whole test set, every prototype
+    /// (`bench proto`) in bold. Above them, charts of the subset: the packed size against the
+    /// baseline as one tar and file by file, and the time and peak memory to pack it as one
+    /// tar, each written as docs/img/bench-<chart>-light.svg and -dark.svg next to FILE, with
+    /// the same numbers in their alternative texts. The block names the command, with the
+    /// directories as given: run it from the directory of FILE, so that the links to the
+    /// reports and charts work. Prints the block too.
     Report(report::Args),
     /// Split JSON lines into field streams and rebuild every file from them, bit for bit
     ///
@@ -184,7 +196,12 @@ mod tests {
     fn names_match_the_command_line() {
         for sub in Cli::command().get_subcommands() {
             let mut args = vec!["bench", sub.get_name()];
-            args.extend(sub.get_positionals().map(|_| "value"));
+            // Only the required ones: an optional one may need an option too (report WHOLE).
+            args.extend(
+                sub.get_positionals()
+                    .filter(|arg| arg.is_required_set())
+                    .map(|_| "value"),
+            );
             let parsed = Cli::try_parse_from(args).map(|cli| cli.command);
             assert_eq!(
                 parsed.as_ref().map(Command::name).ok(),

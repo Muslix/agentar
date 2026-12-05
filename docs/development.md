@@ -110,6 +110,14 @@ machine, tool versions, and per mode the size, the ratio against `zstd -19 --lon
 same files, times, peak memory and bit-exactness of every tool
 ([ADR 0015](adr/0015-bench-report-from-values-json.md)).
 
+The benchmark block of the README, between `<!-- bench:start -->` and `<!-- bench:end -->`, and
+its charts `docs/img/bench-*.svg` are never edited by hand: `cargo run -p bench -- report
+--readme README.md <subset run> <whole set run>` writes them from two directories under
+`results/`, and the block names the command it was written with. `scripts/ci.sh acceptance`
+runs that command on a copy and is red when the block or a chart differs
+([ADR 0027](adr/0027-readme-benchmark-block-from-checked-in-results.md),
+[ADR 0028](adr/0028-readme-charts-drawn-by-bench-report.md)).
+
 ### `bench proto`
 
 `cargo run -p bench -- proto <dir>` runs the field-stream prototype: it splits every JSON line
@@ -128,11 +136,17 @@ is what value and code streams hold less than the value streams would without co
 ([ADR 0018](adr/0018-uuids-and-timestamps-as-codes-checked-on-the-way-back.md)). Stored
 strings that are base64 count before and after decoding.
 
-`bench proto pack`, `unpack` and `train` make it a packer that `bench run` measures next to
-the other tools: every stream compressed with zstd -19 on its own, with or without a trained
-dictionary, and `values.json` gets the counts of the prototype on the test set
+`bench proto pack`, `unpack` and `train` run a prototype, named by `--prototype`, as a packer
+that `bench run` measures next to the other tools. Every prototype implements one trait
+(`bench/src/proto/prototype.rs`): pack, unpack, train, and the packed bytes per kind of stream,
+which `bench run` keeps in `values.json` and `bench report` shows
+([ADR 0025](adr/0025-one-interface-for-the-prototypes-and-their-bytes-per-stream.md)).
+Prototype 1, `fields-zstd`, compresses every stream with zstd -19 on its own, with or without
+a trained dictionary, and `values.json` gets its counts on the test set
 ([measuring.md](measuring.md#prototype),
-[ADR 0020](adr/0020-prototype-streams-each-compressed-with-zstd.md)).
+[ADR 0020](adr/0020-prototype-streams-each-compressed-with-zstd.md)). A new prototype is a
+type that implements the trait, a name in `Name`, and entries in `bench/tools.json`; a test
+fails until it has entries that pack, unpack and train through it.
 
 ## Checks of the repository (`xtask`)
 
@@ -148,10 +162,13 @@ Checks of the repository itself are subcommands of the crate `xtask`, run by
 ## CI path filter
 
 In CI, `scripts/ci.sh changes <base>` (`xtask changes`) prints `code=false` when only
-`README.md`, `LICENSE-*` or Markdown below `docs/` changed since the base, and the workflow
-then skips the jobs `static`, `cargo-test` and `acceptance`; without a base, or when in
-doubt, it prints `code=true`
-([ADR 0008](adr/0008-path-filter-for-documentation-only-changes.md)).
+`LICENSE-*` or Markdown below `docs/` changed since the base, and the workflow then skips the
+jobs `static`, `cargo-test` and `acceptance`; without a base, or when in doubt, it prints
+`code=true` ([ADR 0008](adr/0008-path-filter-for-documentation-only-changes.md)).
+`README.md`, `results/` and `docs/img/bench-*` count as code, because the acceptance checks
+the benchmark block of the README and its charts against the results
+([ADR 0027](adr/0027-readme-benchmark-block-from-checked-in-results.md),
+[ADR 0028](adr/0028-readme-charts-drawn-by-bench-report.md)).
 
 ## Releases
 

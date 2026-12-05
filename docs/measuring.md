@@ -35,7 +35,14 @@ are written then too).
 When the whole test set takes too long, measure its fixed subset `public-agents-subset`
 (about 100 MB, [testset.md](testset.md#fixed-subset)) the same way:
 `scripts/bench-image.sh --fetch public-agents-subset`, then
-`scripts/bench-image.sh --run public-agents-subset`.
+`scripts/bench-image.sh --run public-agents-subset`. paq8px, too slow even for the subset, is
+measured on a fixed sample of about 3.5 MB from the measure split of the subset with a list of
+its own ([testset.md](testset.md#fixed-sample)).
+
+Prototypes are tuned on the subset and the fixtures only. `public-agents-rest` (the files of
+`public-agents` outside the subset) and `public-agents-holdout` (a second public set,
+[testset.md](testset.md#hold-out-set)) are measured the same way, but only by the comparison
+report of all prototypes ([ADR 0026](adr/0026-hold-out-test-sets-pinned-as-lists.md)).
 
 The output holds numbers, tool names, versions and commands only, never a file name or line
 content, so it can run on private logs and be posted.
@@ -93,7 +100,7 @@ environment variables:
 | `files` | `all` or `measure` (see [Split](#split)) |
 | `modes` | optional: `["tar", "per-file"]` (the default) or one of them (see [Modes](#modes)) |
 | `train` | optional: writes the dictionary `$DICT` from the samples in the directory `$SAMPLES`; only with `"files": "measure"` |
-| `pack` | packs `$IN` into `$OUT` (`$DICT` is set too) |
+| `pack` | packs `$IN` into `$OUT` (`$DICT` is set too); may write its packed bytes per kind of stream to `$STREAMS` (see [Prototype](#prototype)) |
 | `unpack` | unpacks `$IN` into `$OUT` |
 | `search` | optional: searches the packed output `$IN` for the fixed pattern and writes the number of matches to `$OUT` (see [Search](#search)) |
 
@@ -217,7 +224,15 @@ image, the files without images are the files themselves, and nothing is measure
 
 ## Prototype
 
-`bench proto pack [--dict FILE] IN OUT` splits its input as `bench proto <dir>` does
+Every prototype packs through one interface
+([ADR 0025](adr/0025-one-interface-for-the-prototypes-and-their-bytes-per-stream.md)):
+`bench proto pack --prototype NAME [--dict FILE] [--streams FILE] IN OUT`, `bench proto unpack
+--prototype NAME [--dict FILE] IN OUT` and `bench proto train --prototype NAME SAMPLES DICT`;
+`bench proto pack --help` lists the names. With `--streams`, pack writes its packed bytes per
+kind of stream as JSON; the built-in entries pass `$STREAMS`, so their runs in `values.json`
+have them (see `streams` below).
+
+Prototype 1, `fields-zstd`, splits its input as `bench proto <dir>` does
 ([ADR 0019](adr/0019-field-streams-on-bytes.md),
 [ADR 0017](adr/0017-long-strings-stored-once-per-source.md),
 [ADR 0018](adr/0018-uuids-and-timestamps-as-codes-checked-on-the-way-back.md)) and compresses
@@ -232,7 +247,7 @@ that is base64 (alone or after `data:…;base64,`) is kept as the bytes it decod
 encode back to the same text; nothing else happens to images. `bench proto unpack` gives the
 input back; packing unpacks again and fails if the input would not come back, so `bench run`
 counts the file or the run as failed.
-`bench proto train SAMPLES DICT` trains one zstd dictionary on the streams of the samples; it
+`bench proto train` trains one zstd dictionary on the streams of the samples; it
 writes an empty one when zstd finds the samples too few, so `dictionary_bytes` shows it. Pack,
 unpack and train run in one thread, like the other entries.
 
@@ -291,6 +306,7 @@ made from it: [`run-values.md`](../bench/tests/golden/run-values.md). The layout
 | `files_failed`, `failed_bytes` | per-file mode: files whose packing or unpacking failed, and their bytes; sizes, times and searches leave them out |
 | `failure` | the first of those failures (`pack` or `unpack`, and why), `null` without one |
 | `error` | instead of the numbers, when a step failed: `version`, `train`, `tar`, `pack`, `unpack` or `search`, and why |
+| `streams` | only for a pack that wrote them to `$STREAMS`: the packed bytes per kind of stream, `skeleton`, `values`, `store` (long strings), `codes`, `fallback`, `tar` (the tar frame) and `index`, each with its framing, summed over the files; they add up to `packed_bytes` |
 
 `images` holds the base64 images ([Base64 images](#base64-images)) of all files (`all`) and of
 the measure split (`measure`), each as `strings` and `bytes` (absent in an older `values.json`).
@@ -363,3 +379,34 @@ rounded half up; times are in seconds with three decimals, rounded as Rust's `{:
 `scripts/ci.sh tests` and `scripts/ci.sh acceptance` check that the invented values give
 exactly `report.md`, and the acceptance also checks that `bench report` on the results of its
 `bench run` on the fixtures writes the same `report.md` as `bench run` did.
+
+### The benchmark block of the README
+
+`bench report --readme README.md <dir> <whole>` writes no `report.md`. It reads the
+`values.json` of the run on the subset (`<dir>`) and of the run on the whole test set
+(`<whole>`) and replaces the lines from `<!-- bench:start -->` to `<!-- bench:end -->` of the
+README with a block made from them
+([ADR 0027](adr/0027-readme-benchmark-block-from-checked-in-results.md)):
+
+| Part | What it shows |
+| --- | --- |
+| Charts | for the subset, bars of the packed size against the baseline as one tar and file by file (best first, lines at the thresholds 1.3× and 2×), and of the pack time and peak memory as one tar (lowest first); prototypes highlighted, a note under a name for a prototype, the baseline, a tool that is not bit-exact and failed files |
+| Intro | CPU, logical cores and threads of the run on the subset, the baseline, and the command that wrote the block |
+| In short | per prototype (a tool that packs with `bench proto`) its ratio against the baseline in each mode, on the subset and on the whole test set |
+| Subset, one tar and file by file | every run on all files in that mode, best ratio first, failed runs last: packed size in MB, ratio, ratio against the baseline, pack and unpack time, peak memory while packing, and whether every file came back (✅, ❌ same JSON only, ❌, with the failed files) |
+| Trained dictionaries | the split, then per tool on the measure split its ratio and ratio against the baseline in each mode and its training time |
+| Whole test set | per tool on all files its ratio and ratio against the baseline in each mode |
+| Search | per tool with a search on all files of the subset its search time in each mode |
+
+Ratios are rounded to one decimal and the ratio against the baseline to two, sizes are in MB
+(10^6 bytes) and memory in whole MiB, times in seconds with two decimals below one second and
+one above; prototypes are in bold. The charts use the same names and rounding; each is
+written as `docs/img/bench-<chart>-light.svg` and `-dark.svg` next to the README, and the
+`<picture>` element that shows it has an alternative text with the same numbers
+([ADR 0028](adr/0028-readme-charts-drawn-by-bench-report.md)). The block names its command with
+the directories as given; run it from the directory of the README, so that the links to the
+reports and charts work. An example from invented values:
+[`readme-block.stdout`](../bench/tests/golden/readme-block.stdout) and its charts in
+[`readme-img/`](../bench/tests/golden/readme-img/). `scripts/ci.sh acceptance` runs the command
+the block of `README.md` names on a copy and compares the block and the charts byte for byte; a
+changed number or chart is red.

@@ -1,0 +1,64 @@
+{
+  "tools": [
+    {
+      "name": "zstd -19 --long=31",
+      "version": "zstd -qV",
+      "threads": 1,
+      "files": "all",
+      "pack": "zstd -q -19 --long=31 -T\"$THREADS\" \"$IN\" -o \"$OUT\"",
+      "unpack": "zstd -q -d --long=31 \"$IN\" -o \"$OUT\"",
+      "search": "rm -f \"$OUT.failed\"; { zstd -q -d -c --long=31 \"$IN\" || : > \"$OUT.failed\"; } | { grep -F -c error; test $? -le 1; } > \"$OUT\" && test ! -e \"$OUT.failed\""
+    },
+    {
+      "name": "xz -9e",
+      "version": "xz -V",
+      "threads": 1,
+      "files": "all",
+      "pack": "xz -9e -T\"$THREADS\" -c \"$IN\" > \"$OUT\"",
+      "unpack": "xz -d -c \"$IN\" > \"$OUT\""
+    },
+    {
+      "name": "brotli -q 11 --large_window=30",
+      "version": "brotli --version",
+      "threads": 1,
+      "files": "all",
+      "pack": "brotli -c -q 11 --large_window=30 \"$IN\" > \"$OUT\"",
+      "unpack": "brotli -d -c \"$IN\" > \"$OUT\""
+    },
+    {
+      "name": "bsc -b1024 -e2",
+      "version": "bsc 2>&1 || :",
+      "threads": 1,
+      "files": "all",
+      "pack": "bsc e \"$IN\" \"$OUT\" -b1024 -e2",
+      "unpack": "bsc d \"$IN\" \"$OUT\""
+    },
+    {
+      "name": "7z -m0=PPMd -mx=9",
+      "version": "dpkg-query -W -f '${Version}' 7zip",
+      "threads": 1,
+      "files": "all",
+      "pack": "rm -f \"$OUT.7z\" && 7z a -t7z -m0=PPMd -mx=9 -mmt=\"$THREADS\" -bso0 -bsp0 \"$OUT.7z\" \"$IN\" && mv \"$OUT.7z\" \"$OUT\"",
+      "unpack": "7z e -so -bsp0 \"$IN\" > \"$OUT\""
+    },
+    {
+      "name": "zpaq -m5",
+      "version": "dpkg-query -W -f '${Version}' zpaq",
+      "threads": 1,
+      "files": "all",
+      "pack": "rm -f \"$OUT.zpaq\" && zpaq a \"$OUT.zpaq\" \"$IN\" -m5 -t\"$THREADS\" && mv \"$OUT.zpaq\" \"$OUT\"",
+      "unpack": "rm -rf \"$OUT.d\" \"$OUT.zpaq\" && ln \"$IN\" \"$OUT.zpaq\" && zpaq x \"$OUT.zpaq\" -to \"$OUT.d\" -t\"$THREADS\" && find \"$OUT.d\" -type f -exec mv {} \"$OUT\" \\; && rm -rf \"$OUT.d\" \"$OUT.zpaq\""
+    },
+    {
+      "name": "paq8px -8",
+      "version": "paq8px 2>&1 | grep -o -m 1 'paq8px data compressor v[0-9]*'",
+      "threads": 1,
+      "files": "all",
+      "modes": [
+        "tar"
+      ],
+      "pack": "paq8px -8 \"$IN\" \"$OUT\"",
+      "unpack": "paq8px -d \"$IN\" \"$OUT\""
+    }
+  ]
+}

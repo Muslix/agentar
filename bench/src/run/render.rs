@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use super::split;
 use super::tools::{Files, Mode};
 use crate::images::Found;
-use crate::proto::Counts;
+use crate::proto::{Counts, StreamBytes};
 use crate::table;
 
 /// Version of the layout of `values.json`; raised when a field changes its meaning or goes.
@@ -185,6 +185,11 @@ pub enum Outcome {
 #[derive(Debug, Default, PartialEq, Deserialize, Serialize)]
 pub struct Measured {
     pub packed_bytes: u64,
+    /// The packed bytes per kind of stream, which a prototype reports through `$STREAMS`;
+    /// absent for the other tools and in a `values.json` written before they were counted.
+    /// Boxed, so that a failed run stays small.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub streams: Option<Box<StreamBytes>>,
     pub dictionary_bytes: u64,
     /// Packed bytes and dictionary together: what is compared.
     pub total_bytes: u64,
@@ -492,6 +497,15 @@ mod tests {
     fn measured() -> Measured {
         Measured {
             packed_bytes: 900,
+            streams: Some(Box::new(StreamBytes {
+                skeleton: 100,
+                values: 300,
+                store: 400,
+                codes: 50,
+                fallback: 20,
+                tar: 10,
+                index: 20,
+            })),
             dictionary_bytes: 100,
             total_bytes: 1000,
             train_seconds: Some(0.5),
@@ -599,6 +613,7 @@ mod tests {
             threads: 1,
             outcome: Outcome::Measured(Measured {
                 packed_bytes: 400,
+                streams: None,
                 total_bytes: 500,
                 files_identical: 3,
                 files_json_equal: 0,

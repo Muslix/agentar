@@ -3,6 +3,7 @@
 //! rate. Pure.
 
 use crate::images::Found;
+use crate::proto::KINDS;
 use crate::run::{
     BitExact, Files, Images, Measured, Mode, Outcome, Run, ToolInfo, Values, machine_table,
     packed_original, ratio, strings,
@@ -27,6 +28,10 @@ files; 2.00 is half the size of the baseline.\n\
 every other file came back with the same JSON records, else `no`. `(N failed)`: N files failed \
 to pack or unpack and are left out of the sizes and times. `failed: ...`: the step that failed; \
 the run has no numbers.\n\
+- **packed bytes per kind of stream**: what a prototype reports about its packed output: the \
+skeletons of the lines, the value streams, the store of long strings, the code streams, the \
+fallback lines, the tar frame and the index, each with its framing, so they add up to the \
+packed bytes (the dictionary not included); their share of it in parentheses.\n\
 - **matches**: counted by the search of each tool, which counts different things; compare \
 search times within a mode, and counts only between runs of the same tool.\n\
 - **image share**: the bytes of base64 images (`\"data\":\"...\"` strings of 1000 or more base64 \
@@ -59,6 +64,7 @@ pub fn markdown(values: &Values) -> String {
         || NOT_COUNTED.to_owned(),
         |found| images(values, found, &baselines),
     ));
+    out.push_str(&streams(&values.runs));
     out.push_str(&training(values));
     out.push_str(&search(&values.runs));
     out.push_str(COLUMNS);
@@ -68,7 +74,7 @@ pub fn markdown(values: &Values) -> String {
 /// The baseline of each set of files: of the tools that train nothing and pack and unpack with
 /// the commands of the first tool of the list (`zstd -19 --long=31` in the built-in list), the
 /// first one measured on that set.
-fn baselines(tools: &[ToolInfo]) -> Vec<(Files, &str)> {
+pub(super) fn baselines(tools: &[ToolInfo]) -> Vec<(Files, &str)> {
     tools.first().map_or_else(Vec::new, |first| {
         [Files::All, Files::Measure]
             .into_iter()
@@ -180,7 +186,7 @@ fn results(values: &Values, mode: Mode, baselines: &[(Files, &str)]) -> String {
 }
 
 /// The measured run of the baseline for `run`: the same mode, the same files.
-fn base<'a>(
+pub(super) fn base<'a>(
     runs: &'a [Run],
     baselines: &[(Files, &str)],
     run: &Run,
@@ -403,7 +409,7 @@ fn bits_per_byte(run: &Run, measured: &Measured) -> String {
 
 /// The ratio of a run over the ratio of its baseline run, two decimals:
 /// `(original * base total) / (total * base original)`, originals less their failed bytes.
-fn versus(run: &Run, measured: &Measured, base: &Run, numbers: &Measured) -> String {
+pub(super) fn versus(run: &Run, measured: &Measured, base: &Run, numbers: &Measured) -> String {
     let product = |a: u64, b: u64| u128::from(a).saturating_mul(u128::from(b));
     table::hundredths(
         product(packed_original(run, measured), numbers.total_bytes),
@@ -419,6 +425,42 @@ fn verdict(count: usize, measured: &Measured) -> String {
     } else {
         format!("{verdict} ({} failed)", measured.files_failed)
     }
+}
+
+/// One row per measured run whose pack reported its bytes per kind of stream: each kind with
+/// its share of the packed bytes; empty when no run did.
+fn streams(runs: &[Run]) -> String {
+    let rows: Vec<Vec<String>> = runs
+        .iter()
+        .filter_map(|run| match &run.outcome {
+            Outcome::Measured(measured) => measured.streams.as_deref().map(|streams| {
+                let packed = measured.packed_bytes;
+                let mut row = vec![
+                    table::cell(&run.tool),
+                    run.mode.name().to_owned(),
+                    run.files.name().to_owned(),
+                ];
+                row.extend(
+                    streams
+                        .list()
+                        .map(|bytes| format!("{bytes} ({})", table::percent(bytes, packed))),
+                );
+                row.push(packed.to_string());
+                row
+            }),
+            Outcome::Failed { .. } => None,
+        })
+        .collect();
+    if rows.is_empty() {
+        return String::new();
+    }
+    let mut header = strings(["tool", "mode", "files"]);
+    header.extend(KINDS.map(str::to_owned));
+    header.push("packed bytes".to_owned());
+    format!(
+        "\n## Packed bytes per kind of stream\n\n{}",
+        table::markdown(&header, &rows)
+    )
 }
 
 /// One row per tool whose dictionary was trained, from its first measured run; empty when
