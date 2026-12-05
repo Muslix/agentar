@@ -342,28 +342,30 @@ fn lines(run: &[u8]) -> Vec<(usize, usize)> {
 }
 
 /// Where base64 that starts `text` ends, and where the line before that ends. Lines as wide as
-/// the first belong to it; it ends after a line that ends in `=`, before a wider line, and after
-/// the first shorter line, unless that comes right after the first line: then the shorter line
-/// is other text, as in `<base64>\nDone`.
+/// the first belong to it; it ends before a wider line, after the first shorter line and after a
+/// line that ends in `=` once the characters so far make whole groups of four. Otherwise the
+/// padding goes on in the next line, which always belongs to it. A shorter line right after the
+/// first is other text, as in `<base64>\nDone`.
 fn image_end(text: &[u8]) -> (usize, usize) {
     let lines = lines(text);
     let count =
         |&(start, end): &(usize, usize)| letters(text.get(start..end).unwrap_or_default()).count();
     let width = lines.first().map_or(0, count);
-    let mut ends = vec![0];
+    let (mut ends, mut total, mut padding) = (vec![0], 0_usize, false);
     for (index, line) in lines.iter().enumerate() {
         let chars = count(line);
-        if chars > width || (chars < width && index < 2) {
+        if !padding && (chars > width || (chars < width && index < 2)) {
             break;
         }
         ends.push(line.1);
-        if chars < width
-            || text
-                .get(..line.1)
-                .is_some_and(|piece| piece.ends_with(b"="))
-        {
+        total = total.saturating_add(chars);
+        let last = text
+            .get(..line.1)
+            .is_some_and(|piece| piece.ends_with(b"="));
+        if padding || chars < width || (last && total.rem_euclid(4) == 0) {
             break;
         }
+        padding = last;
     }
     let mut taken = ends.into_iter().rev();
     let end = taken.next().unwrap_or(0);

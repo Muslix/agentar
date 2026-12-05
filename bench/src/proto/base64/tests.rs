@@ -244,6 +244,29 @@ fn lines_around_an_image_and_cut_off_images() {
     assert_eq!(through_streams(&written, &runs), written);
 }
 
+/// Padding split over two lines belongs to the image, also right after its first line: the
+/// 352 characters of this image end in `=\n=` at both widths.
+#[test]
+fn padding_over_two_lines_belongs_to_the_image() {
+    let gif = file(b"GIF89a", 1);
+    for width in [27, 351] {
+        let form = Form {
+            lines: Some(wrapped(width, false, false)),
+            ..PLAIN
+        };
+        let text = String::from_utf8(encode(&gif, form)).unwrap();
+        assert!(text.ends_with("=\\n="), "{text}");
+        for after in [" y", "\\nDone"] {
+            let written = value("x ", &format!("{text}{after}"));
+            let runs = find(&written);
+            assert_eq!(runs.len(), 1, "{width} {after}");
+            assert_eq!(runs[0].binary, gif, "{width} {after}");
+            assert_eq!(&written[runs[0].end..], format!("{after}\"").as_bytes());
+            assert_eq!(through_streams(&written, &runs), written);
+        }
+    }
+}
+
 #[test]
 fn breaks_at_either_end_of_a_run_stay_text() {
     assert_eq!(trimmed(b"\\n\\rab\\nc\\r\\n"), (4, 9));
