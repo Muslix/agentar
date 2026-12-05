@@ -41,7 +41,7 @@ of phase L2 must stay appendable, so a delta may only refer to an earlier string
    copies of at least 16 or 32 bytes made the packed store larger than without deltas, 64 and
    more smaller; 96 to 256 bytes gave about the same, 128 the smallest. With 128, keeping a
    delta from a quarter or from half of the string copied gave about the same, and asking for
-   90 % or more gave less.
+   97 % or more saved less.
 
 Rejected:
 
