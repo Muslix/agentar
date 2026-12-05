@@ -208,7 +208,7 @@ fn contexts(kind: Kind) -> &'static [Context] {
 #[derive(Debug)]
 struct Table {
     context: Context,
-    table: Vec<u32>,
+    counters: Vec<u32>,
     /// 32 minus log 2 of the slots: the hash shifted right by it is a slot.
     shift: u32,
     hash: u32,
@@ -308,7 +308,7 @@ impl Model {
                 let bits = if small { bits.min(SMALL_BITS) } else { bits };
                 Table {
                     context,
-                    table: vec![NEW; 1_usize.wrapping_shl(bits)],
+                    counters: vec![NEW; 1_usize.wrapping_shl(bits)],
                     shift: 32_u32.wrapping_sub(bits),
                     hash: 0,
                     slot: 0,
@@ -332,9 +332,9 @@ impl Model {
     /// Starts the next stream, of the field path in `name`: a new record and a new word.
     pub fn start(&mut self, name: &[u8]) {
         let state = &mut self.state;
-        state.path = name
-            .iter()
-            .fold(0, |path, &byte| hash(u64::from(path).wrapping_shl(8) | u64::from(byte)));
+        state.path = name.iter().fold(0, |path, &byte| {
+            hash(u64::from(path).wrapping_shl(8) | u64::from(byte))
+        });
         state.record = state.bytes.len();
         state.above = state.record;
         state.word = 0;
@@ -348,7 +348,7 @@ impl Model {
         for table in &mut self.tables {
             let hash = (table.hash ^ partial).wrapping_mul(HASH_SLOT);
             table.slot = usize::try_from(hash.wrapping_shr(table.shift)).unwrap_or_default();
-            let counter = table.table.get(table.slot).copied().unwrap_or(NEW);
+            let counter = table.counters.get(table.slot).copied().unwrap_or(NEW);
             self.mixer.add(stretch(probability(counter)));
         }
         self.mixer.add(self.matcher.predict(partial));
@@ -367,7 +367,10 @@ impl Model {
     /// Learns `bit`, the bit [`Self::predict`] predicted.
     pub fn update(&mut self, bit: bool) {
         for table in &mut self.tables {
-            let counter = table.table.get_mut(table.slot).unwrap_or(&mut self.spare);
+            let counter = table
+                .counters
+                .get_mut(table.slot)
+                .unwrap_or(&mut self.spare);
             *counter = adapt(*counter, bit);
         }
         self.matcher.update(bit);
@@ -437,7 +440,7 @@ mod tests {
             Model::new(kind, len)
                 .tables
                 .iter()
-                .map(|table| table.table.len())
+                .map(|table| table.counters.len())
                 .collect()
         };
         assert_eq!(slots(Kind::Tar, 0), [1 << 12; 6]);
@@ -482,6 +485,16 @@ mod tests {
         assert_ne!(other.hash(Word), state.hash(Word));
         assert_eq!(other.hash(Order(1)), state.hash(Order(1)));
         assert_ne!(other.hash(Order(2)), state.hash(Order(2)));
+    }
+
+    #[test]
+    fn the_contexts_see_paths_and_the_end_of_the_record_before() {
+        let mut state = State::default();
+        let mut other = State::default();
+        for &byte in b"ab cd\nxy" {
+            state.push(byte);
+            other.push(byte);
+        }
         other.path = 7;
         assert_ne!(other.hash(Path), state.hash(Path));
         assert_ne!(other.hash(PathColumn), state.hash(PathColumn));

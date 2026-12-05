@@ -21,7 +21,7 @@ const START: i32 = 1 << 14;
 const LIMIT: i32 = 1 << 22;
 /// How fast the weights learn: a weight moves by the input times the error, shifted right by
 /// this.
-const RATE: u32 = 10;
+const RATE: u32 = 11;
 /// How fast a point of an [`Apm`] moves: by `1 / 2^APM_RATE` of the distance to the bit.
 const APM_RATE: u32 = 7;
 /// The points of an [`Apm`] per context.

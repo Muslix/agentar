@@ -124,7 +124,11 @@ fn common(bytes: &[u8], ptr: usize, end: usize) -> usize {
     }
     let before = bytes.get(..ptr).unwrap_or_default().iter().rev();
     let last = bytes.get(..end).unwrap_or_default().iter().rev();
-    let len = before.zip(last).take(MAX_LEN).take_while(|(a, b)| a == b).count();
+    let len = before
+        .zip(last)
+        .take(MAX_LEN)
+        .take_while(|(a, b)| a == b)
+        .count();
     if len >= MIN { len } else { 0 }
 }
 
@@ -143,9 +147,9 @@ mod tests {
     fn learned(bytes: &[u8]) -> Matcher {
         let mut matcher = Matcher::new(12);
         let mut last = 0_u64;
-        for end in 1..=bytes.len() {
-            last = last.wrapping_shl(8) | u64::from(bytes[end - 1]);
-            matcher.byte(&bytes[..end], hash(last));
+        for (end, &byte) in bytes.iter().enumerate() {
+            last = last.wrapping_shl(8) | u64::from(byte);
+            matcher.byte(&bytes[..=end], hash(last));
         }
         matcher
     }
@@ -193,9 +197,9 @@ mod tests {
         let mut matcher = Matcher::new(1);
         let mut last = 0_u64;
         let bytes = b"abcdefghijklmnop";
-        for end in 1..=bytes.len() {
-            last = last.wrapping_shl(8) | u64::from(bytes[end - 1]);
-            matcher.byte(&bytes[..end], hash(last));
+        for (end, &byte) in bytes.iter().enumerate() {
+            last = last.wrapping_shl(8) | u64::from(byte);
+            matcher.byte(&bytes[..=end], hash(last));
             assert_eq!(matcher.len, 0);
             assert_eq!(matcher.predict(1), 0);
         }

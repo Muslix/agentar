@@ -106,7 +106,10 @@ mod tests {
         let line = br#"{"type":"assistant","text":"ok"}"#;
         let packed = one(Kind::Values, line);
         let hex: Vec<String> = packed.iter().map(|byte| format!("{byte:02x}")).collect();
-        assert_eq!(hex.concat(), "");
+        assert_eq!(
+            hex.concat(),
+            "975a0b7f17a9bd11267ec694c3530d5949dea7a64d68a1093f76"
+        );
     }
 
     #[test]
@@ -145,7 +148,9 @@ mod tests {
         let first = b"\"read the file and fix the test\"\n".repeat(3);
         let second = b"\"read the file and fix the build\"\n".repeat(3);
         let together = round_trip(Kind::Values, &[(b"va", &first), (b"vb", &second)]);
-        let apart = one(Kind::Values, &first).len().wrapping_add(one(Kind::Values, &second).len());
+        let apart = one(Kind::Values, &first)
+            .len()
+            .wrapping_add(one(Kind::Values, &second).len());
         assert!(together.len() < apart, "{} {apart}", together.len());
     }
 
