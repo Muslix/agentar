@@ -67,7 +67,8 @@ URLs, allowed licenses, size, SHA-256, date and the 300 to 800 MB total.
   Tool outputs are `user` messages.
 
 None of the three contains base64 images, so this set says nothing about images in
-transcripts; that has to be checked on private data (LP-15).
+transcripts; that has to be checked on private data (LP-15) and on the proposed
+[set with screenshots](#logs-with-screenshots-proposed-set-public-agents-screens).
 
 ## Candidates not selected
 
@@ -266,9 +267,135 @@ Not selected for the hold-out set:
   `ChrisDing1105/unified-agent-trajectories`, `LANA-research/LANA-Code-Agent-Trajectories`;
 - archives: `agent-evals/hal_traces` (zip files, 113 GB).
 
+## Logs with screenshots: proposed set `public-agents-screens`
+
+The sets above hold almost no images, but agent sessions can carry screenshots as base64 inside
+the JSON, and then the screenshots are a large part of the bytes
+([measuring.md](measuring.md#base64-images)). This section proposes a third public set for this
+class of logs (LP-48); its list `bench/testsets/public-agents-screens.csv` and lock file follow in
+the next item. Surveyed 2026-12-05 through the Hugging Face API and the dataset cards, like the
+other sets; every revision below is a commit of the dataset repository.
+
+### How the sources were found
+
+- Searches for browser and computer-use agent data (`computer-use`, `browser-use`, `osworld`,
+  `webarena`, `gui-agent`, `playwright`, `web-trajectories`, `screenshot`, …), and all 711
+  datasets tagged `format:agent-traces`. Of these, 130 carry a license that the test set lists
+  allow (MIT, Apache-2.0, BSD-3-Clause, CC-BY-4.0, CC0-1.0).
+- Of each such dataset with at least 2 MB of JSONL, up to five files were sampled (their first
+  3 MB) and the base64 strings counted that start with the signature of a PNG, JPEG, WebP or GIF
+  file. 25 datasets held images; the strongest were downloaded whole and counted completely.
+- Most public browser and computer-use benchmarks do not fit: they store screenshots as separate
+  files (image folders, zip or tar archives, videos) or as Parquet tables, or have no license.
+  The agents that do embed screenshots in their logs are mostly coding agents that look at their
+  own work: renders, web apps in a headless browser, the desktop.
+
+### Recommendation
+
+| Short name | Dataset (revision) | License | Format | Files | Agent and images |
+| --- | --- | --- | --- | --- | --- |
+| `oneshot-3d` | [cfahlgren1/oneshot-3d-bench-traces][7] (`509ee41`) | CC-BY-4.0 | `claude-code-session-jsonl`, `codex-session-jsonl` | 16 | Claude Code and Codex with eight models building a 3D model in one shot, checking their own renders as screenshots |
+| `neurips26-repro` | [chans/neurips26-repro-traces][8] (`d3c870e`) | CC-BY-4.0 | `claude-code-session-jsonl` (24 files), the Hub's session trace format (6 files) | 30 | long sessions reproducing machine learning papers; screenshots of web apps and figures between text work |
+| `pine-of-glass` | [thomasmustier/pine-of-glass-sessions][9] (`6a335bc`) | MIT | `pi-session-jsonl` | 84 | Pi (and five Amp threads converted to Pi's format) building a web app; screenshots of the app |
+| `pi-computer-use` | [thomasmustier/pi-computer-use-sessions][10] (`8353644`) | MIT | `pi-session-jsonl` | 6 | Pi with a computer-use tool; full-desktop screenshots |
+| `fable-5-boeing-747` | [victor/fable-5-boeing-747-trace][11] (`e146afb`) | MIT | `claude-code-session-jsonl` | 1 | one long Claude Code session in a loop of headless screenshots of a Three.js scene |
+
+The files are taken by rule:
+
+- `oneshot-3d`: every `.jsonl` below `*/claude-code/` and `*/codex/`, not the twelve Pi sessions
+  below `*/pi/` (406.5 MB, 97 % images): they would push the set above 800 MB, and
+  `pine-of-glass` and `pi-computer-use` already cover Pi's format.
+- `pine-of-glass` and `pi-computer-use`: every session file, not `manifest.jsonl`.
+- `neurips26-repro`: every `.jsonl`; `fable-5-boeing-747`: `trace.jsonl`.
+
+None of these datasets is in `public-agents` or `public-agents-holdout`. Every file ends with a
+newline, none contains a CR, and every line is valid JSON. Files, lines and bytes per source,
+measured on the files of these rules in `testdata/public-agents-screens/`, one folder per source
+(`cargo run --release -p bench -- inventory testdata/public-agents-screens`):
+
+| source | files | lines | bytes |
+| :--- | ---: | ---: | ---: |
+| `fable-5-boeing-747` | 1 | 1 311 | 31 572 932 |
+| `neurips26-repro` | 30 | 24 150 | 165 923 026 |
+| `oneshot-3d` | 16 | 5 608 | 256 615 587 |
+| `pi-computer-use` | 6 | 62 | 2 972 090 |
+| `pine-of-glass` | 84 | 21 279 | 146 387 719 |
+| **total** | **137** | **52 410** | **603 471 354** |
+
+Images, counted once during the survey (every base64 run of at least 1000 characters that
+starts with the signature of an image file, whatever its key):
+
+| source | PNG | JPEG | distinct images | image bytes | image share | of them repeated |
+| :--- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `fable-5-boeing-747` | 180 | 88 | 134 | 29 377 016 | 93.0 % | 46.5 % |
+| `neurips26-repro` | 338 | 22 | 171 | 79 646 568 | 48.0 % | 24.5 % |
+| `oneshot-3d` | 232 | 299 | 302 | 233 701 410 | 91.1 % | 14.5 % |
+| `pi-computer-use` | 12 | 0 | 10 | 2 895 784 | 97.4 % | 16.0 % |
+| `pine-of-glass` | 90 | 0 | 83 | 48 229 132 | 32.9 % | 5.5 % |
+| **total** | **852** | **409** | **700** | **393 849 910** | **65.3 %** | **16.8 %** |
+
+"Repeated" is the share of all bytes taken by copies of an image seen before in the same source.
+No source holds WebP or GIF images. Most images are between about 600×340 and 2000×1600 pixels; the
+computer-use sessions hold full-desktop screenshots of 1920×1080.
+
+Why these sources:
+
+- **`oneshot-3d`** is the largest permissively licensed source of real sessions with
+  screenshots, and holds two native formats with eight models; the agents inspect their own
+  results through screenshots again and again, as agents that test user interfaces do.
+- **`neurips26-repro`** is the closest to a mixed working transcript: long sessions where
+  screenshots come between reading, coding and command output, about half of the bytes.
+- **`pine-of-glass`** adds Pi's format with a lower image share (a third), from real work on one
+  open-source project; some images were removed from the shared copy by the uploader.
+- **`pi-computer-use`** are the only permissively licensed computer-use sessions found with the
+  screenshots inside the log; small, but the real case of full-desktop screenshots.
+- **`fable-5-boeing-747`** is one long session with many small screenshots, each stored twice.
+
+### What the formats mean for packing and measuring
+
+- **Claude Code** writes an image as `{"type":"image","source":{"type":"base64",…,"data":"…"}}`
+  in the tool result and then again in `toolUseResult` as `{"type":"image","file":{"base64":"…",
+  …}}`, in the same line: every screenshot is stored twice.
+- **Codex** writes `{"type":"input_image","image_url":"data:image/png;base64,…"}`, and its tool
+  outputs can hold images as escaped JSON inside a string (`\"data\":\"…\"`).
+- **Pi** writes `{"type":"image","data":"…","mimeType":"image/png"}`.
+- In `fable-5-boeing-747` and in 27 of the 30 files of `neurips26-repro`, the JSON is written with
+  a space after `,` and `:`, not compact as Claude Code writes it: the uploaders wrote the lines
+  again. Bit-exactness holds on them as on any file, but their syntax bytes differ from native
+  logs.
+- The image rule of `bench` (`"data":"…"`, compact, [ADR 0021](adr/0021-base64-images-counted-and-measured-apart.md))
+  finds only part of these images: `bench analyze` counts 333 images with 90 677 764 bytes,
+  15.0 % of the set, against 65.3 % above. It misses data URLs (Codex), the second copy under
+  `file.base64` (Claude Code) and every image in spaced JSON. Its base64 class (any key, 64
+  characters or more) holds 52.2 % of the bytes, and most second copies land in "long strings
+  seen before in the same file" (`cargo run --release -p bench -- analyze
+  testdata/public-agents-screens`). Before this set is measured with and without images, the
+  rule has to cover these forms, or the "without images" numbers keep most of the images.
+
+### Candidates not selected
+
+- `Valen-Team/Roller-WildClawBench-Trajectories` (MIT, 6.9 GB of JSONL): its images are inputs
+  of the tasks (photos, posters, puzzles), not screenshots; 65 % images in a sample of eight
+  files. A possible later set for "images, not screenshots".
+- `armand0e/claude-fable-5-claude-code` (MIT, 75 MB, also uploaded again under three other
+  names) and `AlinCiocan/fable-5-claude-code-traces` (CC-BY-4.0, 50 MB): 41 % and 24 % images,
+  mostly small (320×180 is the most common size), sessions pooled from several people.
+- `thomasmustier/codex-computer-use-mcp-sessions` (MIT, 3.6 MB): images in one of five sessions.
+- `woxQAQ/pi-web` (MIT, 61 MB): 0.2 % images in the sample.
+- `pedroreoli/argos-computer-use-mcp` (Apache-2.0): computer-use tool calls without images.
+- Screenshots as separate files, archives, videos or Parquet:
+  `xlangai/ubuntu_osworld_verified_trajs` (zip files, 495 GB),
+  `Hongliang1997/WebVoyager-Trajectories-GPT-4V`, `mlfoundations-cua-dev/osworld-trajectories`,
+  `webarena-x/webarena-infinity-trajectories`, `AGuyWithAnAI/computer-use-large` (videos),
+  `gui-wm/agentnet-success-v1` (Parquet).
+- No license or `other`: `OpenHandsCommunity/eval-output-webarena` (three single files of 9 to
+  12 GB), `WebArena-Pro/neurips_2026_traces_generic_agent` (tar files), `lukakuma/web-trajectories-*`.
+
 ## Using the data
 
-The datasets of both sets are MIT-licensed, which allows downloading, copying and measuring.
+The datasets of `public-agents` and the hold-out set are MIT-licensed, which allows downloading,
+copying and measuring. The proposed set with screenshots adds two CC-BY-4.0 datasets, which allow
+the same with attribution: the list names the source of every file.
 The trajectories contain text from public GitHub repositories (SWE-bench tasks and other
 open-source projects) and model outputs; some sessions of the hold-out set also hold paths and
 host names of the machines they ran on, as their cards say. Nothing from these files goes into
@@ -280,3 +407,8 @@ the repo, reports or logs: `bench` prints numbers only.
 [4]: https://huggingface.co/datasets/CooperBench/qwen9b-solo-claude-code
 [5]: https://huggingface.co/datasets/Infatoshi/kernelbench-hard-traces
 [6]: https://huggingface.co/datasets/thomasmustier/pi-mono-sessions
+[7]: https://huggingface.co/datasets/cfahlgren1/oneshot-3d-bench-traces
+[8]: https://huggingface.co/datasets/chans/neurips26-repro-traces
+[9]: https://huggingface.co/datasets/thomasmustier/pine-of-glass-sessions
+[10]: https://huggingface.co/datasets/thomasmustier/pi-computer-use-sessions
+[11]: https://huggingface.co/datasets/victor/fable-5-boeing-747-trace
