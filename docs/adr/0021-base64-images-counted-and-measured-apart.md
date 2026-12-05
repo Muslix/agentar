@@ -1,6 +1,6 @@
 # 0021: Base64 images counted and every set measured again without them
 
-- Status: accepted
+- Status: accepted; the rule of the first point superseded by [0036](0036-images-found-by-their-file-signature.md)
 - Date: 2026-12-04
 
 ## Context

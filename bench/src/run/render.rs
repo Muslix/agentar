@@ -274,8 +274,8 @@ fn images(values: &Values, images: Images) -> String {
     );
     if !values.runs_without_images.is_empty() {
         out.push_str(
-            "\n## Runs without images\n\nThe same runs on the files with every image emptied to \
-             `\"data\":\"\"`.\n\n",
+            "\n## Runs without images\n\nThe same runs on the files with every image emptied \
+             (its base64 characters left out).\n\n",
         );
         out.push_str(&runs(&values.runs_without_images));
     }

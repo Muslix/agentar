@@ -97,7 +97,8 @@ bit-exactness: byte-identical, only JSON-equal, or neither ([measuring.md](measu
 [ADR 0016](adr/0016-one-command-per-step-in-the-image.md)). `public-agents-subset` is a fixed
 subset of about 100 MB for a shorter run.
 
-Base64 screenshots (`"data":"…"` strings of 1000 or more base64 characters) are counted
+Base64 screenshots (runs of 1000 or more base64 characters that decode to the start of a PNG,
+JPEG, GIF or WebP file, [ADR 0036](adr/0036-images-found-by-their-file-signature.md)) are counted
 apart: `bench analyze` shows their share per source, and when a set holds any, `bench run`
 measures every tool again on the files with every image emptied, so the report shows each
 ratio with and without them and the share of the images in the output of zstd

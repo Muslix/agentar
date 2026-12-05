@@ -216,22 +216,34 @@ the bytes and of what zstd writes. A packer that only packs text better gains li
 every measurement shows how much of a set they are and every ratio with and without them
 ([ADR 0021](adr/0021-base64-images-counted-and-measured-apart.md)).
 
-**The rule.** An image is the string value of a member written exactly as `"data":"…"` (no
-space, no escape in the key) of at least 1000 characters of `A-Z a-z 0-9 + / =` and nothing
-else: the matches of the extended regular expression `"data":"[A-Za-z0-9+/=]{1000,}"`, leftmost
-first and without overlaps, in every line, JSON or not. Its bytes are its characters between the
-quotes. This is how Claude Code writes the images it sends to the model
-(`{"type":"base64","media_type":"image/png","data":"…"}`), and the rule of the first manual count
-on real sessions, which used `grep -ohE` and `sed -E 's/…/"data":""/g'` with this expression;
-that count also counted the 9 bytes of `"data":"` and the closing quote of each match.
-Base64 under another key, after `data:…;base64,`, or with escaped slashes (`\/`) does not count.
-The base64 class of `bench analyze` and the base64 strings of the prototype are wider (any key,
-64 characters, see [analysis.md](analysis.md)); images are counted apart from them.
+**The rule** ([ADR 0036](adr/0036-images-found-by-their-file-signature.md)). An image is a run of
+at least 1000 characters of `A-Z a-z 0-9 + / =` with no such character right before or after it
+(the matches of the extended regular expression `[A-Za-z0-9+/=]{1000,}`, leftmost first, each as
+long as it goes), in every line, JSON or not, whose first 16 characters decode as base64 to the
+start of a PNG, JPEG, GIF or WebP file. Its bytes are the characters of the run. The key, spaces,
+escapes and a `data:…;base64,` prefix around it do not matter, so every form of the
+[logs with screenshots](testset.md#what-the-formats-mean-for-packing-and-measuring) counts:
+
+| Agent | Written as |
+| --- | --- |
+| Claude Code | `"data":"…"` in the tool result and again `"file":{"base64":"…",…}` in `toolUseResult` |
+| Codex | `"image_url":"data:image/png;base64,…"`, and `\"data\":\"…\"` in JSON escaped inside a tool output |
+| Pi | `"data":"…","mimeType":"image/png"` |
+| rewritten logs | `"data": "…"`, JSON with a space after `,` and `:` |
+
+Long base64 that is not an image does not count: signatures of thinking blocks, for example, are
+base64 of 1000 characters and more too. A character outside the standard alphabet ends a run, so
+base64 of the URL alphabet (`-_`), with escaped slashes (`\/`) or with line breaks counts only up
+to the first such character, and only when that piece is long enough; none of the public sets
+writes images that way. The base64 class of `bench analyze` and the base64 strings of the
+prototype are wider (any base64 of 64 characters, see [analysis.md](analysis.md)); images are
+counted apart from them.
 
 `bench analyze` shows per source and in total the number of images, their bytes and their share
 of all bytes. `bench run` counts them in every file and writes them to `values.json`. When a file
 holds an image, it then writes every file again with the characters of every image left out
-(each image becomes `"data":""`, every other byte stays, as the `sed` command does) and measures
+(`"data":"…"` becomes `"data":""`, `"data:image/png;base64,…"` becomes
+`"data:image/png;base64,"`, every other byte stays) and measures
 **every tool of the list again** on those files, in the same modes, splits and training as on the
 files themselves; so a run on a set with images takes about twice as long. When no file holds an
 image, the files without images are the files themselves, and nothing is measured again.
