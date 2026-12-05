@@ -20,8 +20,9 @@
 //! ([`bytes::put_len`]) and the bytes. The first frame is the index: [`FILE`] or [`TAR`], the
 //! number of members and per member its lines and whether its last line has no newline, then
 //! the names of the streams. Then the frame of the tar headers, the two of the store (three
-//! with deltas: the copies follow) and one per stream, in the order of the index. Unpacking refuses a frame that gives another length than it states, index bytes left
-//! over and frames after the last stream; it never reserves more than a frame states.
+//! with deltas: the copies follow) and one per stream, in the order of the index. Unpacking
+//! refuses a frame that gives another length than it states, index bytes left over and frames
+//! after the last stream; it never reserves more than a frame states.
 
 use std::io;
 
