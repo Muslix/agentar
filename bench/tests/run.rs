@@ -38,7 +38,7 @@ const TOOLS: &[&str] = &[
     "dpkg-query",
 ];
 /// The runs of the built-in list: two per tool, one for clp-s, which runs file by file only.
-const BUILT_IN_RUNS: usize = 41;
+const BUILT_IN_RUNS: usize = 43;
 
 /// A scratch repository root, removed when the test ends.
 struct Root(PathBuf);
@@ -419,7 +419,7 @@ fn check_fixture_tools(values: &Value) {
         versions,
         [
             zstd, xz, brotli, bsc, package, package, zstd, zstd, zstd, zli, zli, package, bench,
-            bench, bench, bench, bench, bench, bench, bench, bench
+            bench, bench, bench, bench, bench, bench, bench, bench, bench
         ]
     );
     for info in values["tools"].as_array().unwrap() {

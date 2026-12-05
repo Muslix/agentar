@@ -1,0 +1,111 @@
+{
+  "tools": [
+    {
+      "name": "zstd -19 --long=31",
+      "version": "zstd -qV",
+      "threads": 1,
+      "files": "all",
+      "pack": "zstd -q -19 --long=31 -T\"$THREADS\" \"$IN\" -o \"$OUT\"",
+      "unpack": "zstd -q -d --long=31 \"$IN\" -o \"$OUT\"",
+      "search": "rm -f \"$OUT.failed\"; { zstd -q -d -c --long=31 \"$IN\" || : > \"$OUT.failed\"; } | { grep -F -c error; test $? -le 1; } > \"$OUT\" && test ! -e \"$OUT.failed\""
+    },
+    {
+      "name": "bsc -b1024 -e2",
+      "version": "bsc 2>&1 || :",
+      "threads": 1,
+      "files": "all",
+      "pack": "bsc e \"$IN\" \"$OUT\" -b1024 -e2",
+      "unpack": "bsc d \"$IN\" \"$OUT\""
+    },
+    {
+      "name": "7z -m0=PPMd -mx=9",
+      "version": "dpkg-query -W -f '${Version}' 7zip",
+      "threads": 1,
+      "files": "all",
+      "pack": "rm -f \"$OUT.7z\" && 7z a -t7z -m0=PPMd -mx=9 -mmt=\"$THREADS\" -bso0 -bsp0 \"$OUT.7z\" \"$IN\" && mv \"$OUT.7z\" \"$OUT\"",
+      "unpack": "7z e -so -bsp0 \"$IN\" > \"$OUT\""
+    },
+    {
+      "name": "zstd -19 --long=31 (measure split)",
+      "version": "zstd -qV",
+      "threads": 1,
+      "files": "measure",
+      "pack": "zstd -q -19 --long=31 -T\"$THREADS\" \"$IN\" -o \"$OUT\"",
+      "unpack": "zstd -q -d --long=31 \"$IN\" -o \"$OUT\""
+    },
+    {
+      "name": "zli --profile serial -l 9",
+      "version": "zli --version",
+      "threads": 1,
+      "files": "all",
+      "pack": "zli compress -v 1 -f --profile serial -l 9 \"$IN\" -o \"$OUT\"",
+      "unpack": "zli decompress -v 1 -f \"$IN\" -o \"$OUT\""
+    },
+    {
+      "name": "clp-s --compression-level 19",
+      "version": "dpkg-query -W -f '${Version}' clp-core",
+      "threads": 1,
+      "files": "all",
+      "modes": [
+        "per-file"
+      ],
+      "pack": "rm -rf \"$OUT.d\" && clp-s c --single-file-archive --compression-level 19 \"$OUT.d\" \"$IN\" && mv \"$OUT.d\"/* \"$OUT\" && rmdir \"$OUT.d\"",
+      "unpack": "rm -rf \"$OUT.d\" && clp-s x --ordered \"$IN\" \"$OUT.d\" && mv \"$OUT.d\"/*.jsonl \"$OUT\" && rmdir \"$OUT.d\"",
+      "search": "clp-s s --count \"$IN\" '*: \"*error*\"' > \"$OUT.json\" && awk -F'\"count\":' 'NF > 1 { n += $2 } END { print n + 0 }' \"$OUT.json\" > \"$OUT\""
+    },
+    {
+      "name": "bench proto lz, best of zstd, LZMA2, brotli per stream",
+      "version": "bench --version",
+      "threads": 1,
+      "files": "all",
+      "pack": "bench proto pack --prototype fields-lz --streams \"$STREAMS\" \"$IN\" \"$OUT\"",
+      "unpack": "bench proto unpack --prototype fields-lz \"$IN\" \"$OUT\""
+    },
+    {
+      "name": "bench proto lz, best of zstd, LZMA2, brotli per stream (measure split)",
+      "version": "bench --version",
+      "threads": 1,
+      "files": "measure",
+      "pack": "bench proto pack --prototype fields-lz --streams \"$STREAMS\" \"$IN\" \"$OUT\"",
+      "unpack": "bench proto unpack --prototype fields-lz \"$IN\" \"$OUT\""
+    },
+    {
+      "name": "bench proto cm, context mixing per kind of stream",
+      "version": "bench --version",
+      "threads": 1,
+      "files": "all",
+      "pack": "bench proto pack --prototype fields-cm --streams \"$STREAMS\" \"$IN\" \"$OUT\"",
+      "unpack": "bench proto unpack --prototype fields-cm \"$IN\" \"$OUT\""
+    },
+    {
+      "name": "bench proto cm, context mixing per kind of stream (measure split)",
+      "version": "bench --version",
+      "threads": 1,
+      "files": "measure",
+      "pack": "bench proto pack --prototype fields-cm --streams \"$STREAMS\" \"$IN\" \"$OUT\"",
+      "unpack": "bench proto unpack --prototype fields-cm \"$IN\" \"$OUT\""
+    },
+    {
+      "name": "bench proto cm, tables of up to 2^18 slots",
+      "version": "bench --version",
+      "threads": 1,
+      "files": "all",
+      "modes": [
+        "tar"
+      ],
+      "pack": "bench proto pack --prototype fields-cm-small --streams \"$STREAMS\" \"$IN\" \"$OUT\"",
+      "unpack": "bench proto unpack --prototype fields-cm-small \"$IN\" \"$OUT\""
+    },
+    {
+      "name": "bench proto cm, orders and match model only",
+      "version": "bench --version",
+      "threads": 1,
+      "files": "all",
+      "modes": [
+        "tar"
+      ],
+      "pack": "bench proto pack --prototype fields-cm-orders --streams \"$STREAMS\" \"$IN\" \"$OUT\"",
+      "unpack": "bench proto unpack --prototype fields-cm-orders \"$IN\" \"$OUT\""
+    }
+  ]
+}

@@ -48,7 +48,10 @@ Sets, all from the public test set ([testset.md](testset.md)), all JSONL as publ
   `xz -9e` alone packs for 60.668 s plus 61.597 s, clp-s for 186.558 s and the training of
   OpenZL's `lz` profile takes 308.950 s. The subset is fixed: seed `agentar-subset-1`, at most
   100000000 bytes ([testset.md](testset.md#fixed-subset)). The whole set is measured with the
-  baseline and the prototype only.
+  baseline and the prototype only. Since prototypes A and B joined the list, it no longer fits
+  one run on the subset either (about 73 minutes): it is measured there as two lists
+  ([measuring.md](measuring.md#tools),
+  [ADR 0033](adr/0033-prototype-b-in-bench-run.md)).
 - **Split.** Tools that train a dictionary train on 80 % of the files and are measured on the
   other 20 % (seed `agentar-split-1`, [measuring.md](measuring.md#split)). On the subset the
   measure split is 100 files, 85563382 bytes: it holds the one OpenHands file of the subset

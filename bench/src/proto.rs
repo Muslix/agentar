@@ -18,6 +18,7 @@ mod codes;
 mod delta;
 mod json;
 mod lz;
+mod mixing;
 mod pack;
 mod prototype;
 mod render;

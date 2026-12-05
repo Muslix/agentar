@@ -8,6 +8,7 @@ use std::io;
 
 use serde::{Deserialize, Serialize};
 
+use super::mixing;
 use super::pack::{self, Variant};
 
 /// A packing method of phase 0.
@@ -36,6 +37,16 @@ pub enum Name {
     /// other, each stream the smallest of zstd, LZMA2 and brotli (ADR 0030)
     #[value(name = "fields-lz")]
     Lz,
+    /// Prototype B: the streams of prototype 1, those of a kind coded together bit by bit by
+    /// context mixing, no dictionary (ADR 0031 to ADR 0033)
+    #[value(name = "fields-cm")]
+    Cm,
+    /// Prototype B with tables of up to 2^18 instead of 2^22 slots per context (ADR 0033)
+    #[value(name = "fields-cm-small")]
+    CmSmall,
+    /// Prototype B with only the last 0 to 6 bytes and the match model as contexts (ADR 0033)
+    #[value(name = "fields-cm-orders")]
+    CmOrders,
 }
 
 impl Name {
@@ -45,6 +56,9 @@ impl Name {
             Self::Zstd => &FieldsZstd,
             Self::Delta => &FieldsDelta,
             Self::Lz => &FieldsLz,
+            Self::Cm => &FieldsCm(mixing::FULL),
+            Self::CmSmall => &FieldsCm(mixing::SMALL),
+            Self::CmOrders => &FieldsCm(mixing::ORDERS),
         }
     }
 }
@@ -200,6 +214,38 @@ impl Prototype for FieldsLz {
     }
 }
 
+/// Prototype B (ADR 0033): it learns while it codes and takes no dictionary.
+struct FieldsCm(mixing::Variant);
+
+impl FieldsCm {
+    /// An error when `dict` is not empty: prototype B has none.
+    fn no_dict(dict: &[u8]) -> io::Result<()> {
+        if dict.is_empty() {
+            return Ok(());
+        }
+        Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "prototype B takes no dictionary",
+        ))
+    }
+}
+
+impl Prototype for FieldsCm {
+    fn pack(&self, input: &[u8], dict: &[u8]) -> io::Result<Packed> {
+        Self::no_dict(dict)?;
+        mixing::pack(input, self.0)
+    }
+
+    fn unpack(&self, packed: &[u8], dict: &[u8]) -> io::Result<Vec<u8>> {
+        Self::no_dict(dict)?;
+        mixing::unpack(packed, self.0)
+    }
+
+    fn train(&self, _samples: &[Vec<u8>]) -> Vec<u8> {
+        Vec::new()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use clap::ValueEnum;
@@ -234,25 +280,58 @@ mod tests {
         assert_eq!(serde_json::from_str::<StreamBytes>(&json).unwrap(), one);
     }
 
+    #[test]
+    fn prototype_b_takes_no_dictionary() {
+        let input = include_bytes!("../../fixtures/agent-a/session-1.jsonl");
+        for name in [Name::Cm, Name::CmSmall, Name::CmOrders] {
+            let b = name.prototype();
+            assert_eq!(b.train(&[input.to_vec()]), Vec::<u8>::new());
+            let packed = b.pack(input, &[]).unwrap();
+            assert_eq!(b.unpack(&packed.bytes, &[]).unwrap(), input);
+            for err in [
+                b.pack(input, b"dict").unwrap_err(),
+                b.unpack(&packed.bytes, b"dict").unwrap_err(),
+            ] {
+                assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
+                assert_eq!(err.to_string(), "prototype B takes no dictionary");
+            }
+        }
+    }
+
     /// Every prototype has an entry in the built-in list of `bench run` that packs and unpacks
-    /// through `bench proto` with its name, and one that trains a dictionary.
+    /// through `bench proto` with its name, and one that trains a dictionary unless it is
+    /// prototype B, which takes none. The two variants of B are in the list of their
+    /// measurement instead (ADR 0033).
     #[test]
     fn every_prototype_is_in_the_built_in_list() {
-        let tools: serde_json::Value =
-            serde_json::from_str(include_str!("../../tools.json")).unwrap();
-        let commands: Vec<String> = tools["tools"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .flat_map(|tool| ["pack", "unpack", "train"].map(|step| tool[step].to_string()))
-            .collect();
+        let commands = |list: &str| -> Vec<String> {
+            let tools: serde_json::Value = serde_json::from_str(list).unwrap();
+            tools["tools"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .flat_map(|tool| ["pack", "unpack", "train"].map(|step| tool[step].to_string()))
+                .collect()
+        };
+        let built_in = commands(include_str!("../../tools.json"));
+        let measured = commands(include_str!(
+            "../../../results/tools-public-agents-subset-cm.json"
+        ));
         for name in Name::value_variants() {
             let value = name.to_possible_value().unwrap();
             let named = format!("--prototype {}", value.get_name());
-            for step in ["pack", "unpack", "train"] {
+            let variant = matches!(name, Name::CmSmall | Name::CmOrders);
+            let listed = if variant { &measured } else { &built_in };
+            let b = variant || *name == Name::Cm;
+            let steps = if b {
+                ["pack", "unpack"].as_slice()
+            } else {
+                ["pack", "unpack", "train"].as_slice()
+            };
+            for step in steps {
                 let call = format!("bench proto {step} {named}");
                 assert!(
-                    commands.iter().any(|command| command.contains(&call)),
+                    listed.iter().any(|command| command.contains(&call)),
                     "{call}"
                 );
             }
