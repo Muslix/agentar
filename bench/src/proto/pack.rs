@@ -224,7 +224,7 @@ fn encode(split: &Split, dict: &[u8], variant: Variant) -> io::Result<Packed> {
     let mut out = variant.magic().to_vec();
     let mut streams = StreamBytes::default();
     streams.add(Kind::Index, out.len());
-    for (stream, bytes) in frames(split, &index, &store) {
+    for (stream, _, bytes) in frames(split, &index, &store) {
         let start = out.len();
         let mut best = (STORED, bytes.to_vec());
         let mut candidates = vec![(ZSTD, compressor.compress(bytes)?)];
@@ -251,16 +251,17 @@ fn encode(split: &Split, dict: &[u8], variant: Variant) -> io::Result<Packed> {
 }
 
 /// Calls `visit` with every stream of `input` as prototype 1 splits it, with the kind of stream
-/// it holds, in the order of its packed file: the bytes [`pack`] compresses frame by frame.
+/// it holds and its name in the index (empty for the index, the tar headers and the store), in
+/// the order of its packed file: the bytes [`pack`] compresses frame by frame.
 pub fn each_stream(
     input: &[u8],
-    mut visit: impl FnMut(Kind, &[u8]) -> io::Result<()>,
+    mut visit: impl FnMut(Kind, &[u8], &[u8]) -> io::Result<()>,
 ) -> io::Result<()> {
     let split = Split::new(input, Variant::Whole);
     let index = index(&split);
     let store = Variant::Whole.encode(&split.store);
-    for (kind, bytes) in frames(&split, &index, &store) {
-        visit(kind, bytes)?;
+    for (kind, name, bytes) in frames(&split, &index, &store) {
+        visit(kind, &name, bytes)?;
     }
     Ok(())
 }
@@ -298,19 +299,25 @@ fn index(split: &Split) -> Vec<u8> {
     index
 }
 
-/// The frames of `split` before compression, each with the kind of stream it holds, in the
-/// order of the packed file: the index, the tar headers, the store, then every stream.
-fn frames<'a>(split: &'a Split, index: &'a [u8], store: &'a [Vec<u8>]) -> Vec<(Kind, &'a [u8])> {
+/// The frames of `split` before compression, each with the kind of stream it holds and its
+/// name in the index (empty for the frames before the streams), in the order of the packed
+/// file: the index, the tar headers, the store, then every stream.
+fn frames<'a>(
+    split: &'a Split,
+    index: &'a [u8],
+    store: &'a [Vec<u8>],
+) -> Vec<(Kind, Vec<u8>, &'a [u8])> {
     let fixed = [(Kind::Index, index), (Kind::Tar, split.frame.as_slice())];
     fixed
         .into_iter()
         .chain(store.iter().map(|bytes| (Kind::Store, bytes.as_slice())))
+        .map(|(kind, bytes)| (kind, Vec::new(), bytes))
         .chain(
             split
                 .streams
                 .parts()
                 .into_iter()
-                .map(|(name, bytes)| (kind_of(&name), bytes)),
+                .map(|(name, bytes)| (kind_of(&name), name, bytes)),
         )
         .collect()
 }

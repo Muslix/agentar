@@ -156,7 +156,11 @@ with its core (`bench/src/proto/cm.rs`): a binary arithmetic coder on 32-bit int
 model that predicts every bit from contexts of order 1 to 4 and mixes them with fixed weights,
 integers only; `bench proto bits <file>` codes every stream of `fields-zstd` with it and with
 zstd -19 and prints bits per byte per kind of stream
-([ADR 0031](adr/0031-context-mixing-core-for-prototype-b.md)). A new prototype is a
+([ADR 0031](adr/0031-context-mixing-core-for-prototype-b.md)). Since then the streams of a
+kind go through one model, with contexts chosen by the kind (field path, record before,
+words, orders up to 6), a match model for long repeats, a mixer that learns its weights and
+two APM stages ([ADR 0032](adr/0032-models-per-kind-of-stream-and-a-learning-mixer.md)).
+A new prototype is a
 type that implements the trait, a name in `Name`, and entries in `bench/tools.json`; a test
 fails until it has entries that pack, unpack and train through it.
 
