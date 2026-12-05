@@ -35,7 +35,7 @@ fn file(head: &[u8], copies: usize) -> Vec<u8> {
 }
 
 /// Lines of `width` characters broken by `\n` (or `\r\n`), with a break at the end or not.
-fn lines(width: usize, crlf: bool, trailing: bool) -> Lines {
+fn wrapped(width: usize, crlf: bool, trailing: bool) -> Lines {
     Lines {
         width,
         crlf,
@@ -71,15 +71,21 @@ fn every_form_comes_back_as_written() {
         (true, false, false, None, "-_w"),
         (true, true, false, None, "-_w=="),
         (false, true, true, None, "+\\/w=="),
-        (false, true, false, Some(lines(76, false, false)), "+/w=="),
+        (false, true, false, Some(wrapped(76, false, false)), "+/w=="),
         (
             false,
             true,
             false,
-            Some(lines(64, true, true)),
+            Some(wrapped(64, true, true)),
             "+/w==\\r\\n",
         ),
-        (false, false, true, Some(lines(60, false, true)), "+\\/w\\n"),
+        (
+            false,
+            false,
+            true,
+            Some(wrapped(60, false, true)),
+            "+\\/w\\n",
+        ),
     ];
     for (url, padded, escaped_slash, lines, end) in forms {
         let form = Form {
@@ -101,7 +107,7 @@ fn every_form_comes_back_as_written() {
         encode(
             &binary,
             Form {
-                lines: Some(lines(4, false, false)),
+                lines: Some(wrapped(4, false, false)),
                 ..PLAIN
             }
         )
@@ -185,12 +191,57 @@ fn images_inside_a_string_become_binary() {
     assert_eq!(through_streams(&written, &runs), written);
 
     let short = value("x ", &png_text[..60]);
-    let escaped_broken = value("x ", &format!("{jpeg_text}Q"));
     let few_chars = value("x ", &format!("i{}abc", "\\r".repeat(40)));
-    for written in [short, escaped_broken, few_chars] {
+    for written in [short, few_chars] {
         let shown = String::from_utf8_lossy(&written).into_owned();
         assert_eq!(find(&written), Vec::new(), "{shown}");
     }
+}
+
+/// Text on lines of its own around an image stays text, also when it is base64 itself, and
+/// an image cut off keeps its whole groups, also with escaped slashes and in lines.
+#[test]
+fn lines_around_an_image_and_cut_off_images() {
+    let png = file(b"\x89PNG\r\n\x1a\n", 1);
+    let jpeg = file(b"\xff\xd8\xff\xe0", 1);
+    let text = |bytes: &[u8], form: Form| String::from_utf8(encode(bytes, form)).unwrap();
+    let png_text = text(&png, PLAIN);
+    let escaped = Form {
+        escaped_slash: true,
+        ..PLAIN
+    };
+    let jpeg_lines = Form {
+        lines: Some(wrapped(76, false, false)),
+        ..escaped
+    };
+    let whole = [
+        (
+            format!("see shot.png\\n{png_text}\\nDone"),
+            &png,
+            "\\nDone\"",
+        ),
+        (format!("x\\\\n{png_text}"), &png, "\""),
+        (
+            format!("x {}\\nDone", text(&jpeg, jpeg_lines)),
+            &jpeg,
+            "\\nDone\"",
+        ),
+        (format!("x {}Q", text(&jpeg, escaped)), &jpeg, "Q\""),
+    ];
+    for (inner, bytes, after) in whole {
+        let written = value("", &inner);
+        let runs = find(&written);
+        assert_eq!(runs.len(), 1, "{inner}");
+        assert_eq!(&runs[0].binary, bytes);
+        assert_eq!(&written[runs[0].end..], after.as_bytes());
+        assert_eq!(through_streams(&written, &runs), written);
+    }
+    let cut_lines = text(&jpeg, jpeg_lines);
+    let written = value("x ", &cut_lines[..cut_lines.len().saturating_sub(3)]);
+    let runs = find(&written);
+    assert_eq!(runs.len(), 1);
+    assert_eq!(runs[0].binary.len(), 228);
+    assert_eq!(through_streams(&written, &runs), written);
 }
 
 #[test]
@@ -209,7 +260,7 @@ fn forms_come_back_from_their_bytes() {
             Form {
                 url: true,
                 escaped_slash: true,
-                lines: Some(lines(200, true, true)),
+                lines: Some(wrapped(200, true, true)),
                 ..PLAIN
             },
             3,
@@ -217,7 +268,7 @@ fn forms_come_back_from_their_bytes() {
         (
             Form {
                 padded: false,
-                lines: Some(lines(76, false, false)),
+                lines: Some(wrapped(76, false, false)),
                 ..PLAIN
             },
             2,
@@ -247,6 +298,20 @@ fn comes_back(binary: &[u8], form: Form) -> Result<(), TestCaseError> {
     prop_assert_eq!(&back, binary);
     prop_assert_eq!(encode(&back, read_form), text);
     Ok(())
+}
+
+/// Any form, in lines of 4 to 99 characters (an image of 264 bytes then has three lines or
+/// more).
+fn form() -> impl Strategy<Value = Form> {
+    let lines = proptest::option::of((4_usize..100, any::<bool>(), any::<bool>()));
+    (any::<bool>(), any::<bool>(), any::<bool>(), lines).prop_map(
+        |(url, padded, escaped_slash, lines)| Form {
+            url,
+            padded,
+            escaped_slash,
+            lines: lines.map(|(width, crlf, trailing)| wrapped(width, crlf, trailing)),
+        },
+    )
 }
 
 /// Any bytes, at least one.
@@ -282,29 +347,45 @@ proptest! {
         crlf in any::<bool>(),
         trailing in any::<bool>(),
     ) {
-        comes_back(&binary, Form { lines: Some(lines(width, crlf, trailing)), ..PLAIN })?;
+        comes_back(&binary, Form { lines: Some(wrapped(width, crlf, trailing)), ..PLAIN })?;
     }
 
-    /// Any text with images and other base64 in it comes back from its streams.
+    /// Any text with escapes, images and other base64 in it, written in any form, comes back
+    /// from its streams.
     #[test]
     fn a_string_with_images_comes_back(
         pieces in proptest::collection::vec(
             prop_oneof![
                 "[ -~]{0,20}".prop_map(String::into_bytes),
-                (0_usize..3, 0_usize..4, any::<bool>()).prop_map(|(head, copies, url)| {
+                prop::sample::select(vec![&b"\\/"[..], b"\\n", b"\\r\\n", b"\\\\"])
+                    .prop_map(<[u8]>::to_vec),
+                (0_usize..3, 0_usize..4, form()).prop_map(|(head, copies, form)| {
                     let head: &[u8] = [&b"\x89PNG\r\n\x1a\n"[..], b"\xff\xd8\xff", b"plain"][head];
-                    encode(&file(head, copies), Form { url, ..PLAIN })
+                    encode(&file(head, copies), form)
                 }),
             ],
-            0..6,
+            0..8,
         ),
     ) {
         let mut written = b"\"".to_vec();
         for piece in pieces {
-            written.extend(piece.iter().filter(|&&byte| byte != b'"' && byte != b'\\'));
+            written.extend(piece);
         }
         written.push(b'"');
         let runs = find(&written);
+        prop_assert_eq!(through_streams(&written, &runs), written);
+    }
+
+    /// An image between spaces is found in every form, also in lines.
+    #[test]
+    fn an_image_is_found_in_every_form(head in 0_usize..4, form in form()) {
+        let heads: [&[u8]; 4] = [b"\x89PNG\r\n\x1a\n", b"\xff\xd8\xff\xe0", b"GIF89a", b"RIFF\0\0\0\0WEBPVP8 "];
+        let image = file(heads[head], 1);
+        let text = String::from_utf8(encode(&image, form)).unwrap();
+        let written = value("x ", &format!("{text} y"));
+        let runs = find(&written);
+        prop_assert_eq!(runs.len(), 1);
+        prop_assert_eq!(&runs[0].binary, &image);
         prop_assert_eq!(through_streams(&written, &runs), written);
     }
 }

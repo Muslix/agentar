@@ -393,7 +393,9 @@ absent when the files hold no image.
 `long_strings`, `stored_strings`, `store_bytes` and `dedup_saved_bytes` (what the store saves,
 negative when long strings do not repeat), `timestamps`, `uuids` and `code_saved_bytes`, and
 the base64 among the stored strings: `base64_strings`, `base64_bytes` (the text, before
-unpacking) and `base64_binary_bytes` (after). They are counted per source and per file as
+unpacking) and `base64_binary_bytes` (after), and the pieces of it that are image files,
+`base64_png`, `base64_jpeg`, `base64_gif` and `base64_webp` (0 in an older `values.json`, which
+did not count them). They are counted per source and per file as
 `bench proto <dir>` does, so they do not describe the packed run in tar mode, which shares one
 store and one delta state across all files. Sizes, times and peak memory of the prototype are
 in its runs like those of every tool.

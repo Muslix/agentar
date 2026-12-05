@@ -6,8 +6,10 @@
 //!   (as in `bench analyze`, so hex digests and long words do not count): any base64;
 //! - **an image inside the text**: a run of base64 that decodes to the start of a PNG, JPEG,
 //!   GIF or WebP file ([`images::format`]), wherever it sits, for example in JSON escaped
-//!   inside a tool output or in a data URL inside Markdown. An image cut off in the middle of
-//!   a group of four keeps its last characters as text.
+//!   inside a tool output or in a data URL inside Markdown. Other text on lines of its own
+//!   before or after it (`shot.png\n<base64>`, `<base64>\nDone`) stays text; an image cut off
+//!   in the middle of a group of four keeps its whole groups as bytes and its last characters
+//!   as text.
 //!
 //! Base64 counts in each of its [`Form`]s: the standard or the URL alphabet, with or without
 //! padding, `/` escaped as `\/` or not, in lines of a fixed width broken by the JSON escape
@@ -224,23 +226,25 @@ fn data_payload(inner: &[u8]) -> Option<&[u8]> {
 
 /// The images inside `inner`, the text of a string between its quotes, which starts at
 /// `offset` in the value. A candidate is a longest run of base64 characters, `\/` and line
-/// breaks, without breaks at either end.
+/// breaks, without breaks at either end; it may hold several images, and other text on lines
+/// of their own around them.
 fn image_runs(inner: &[u8], offset: usize) -> Vec<Run> {
     let mut runs = Vec::new();
     let mut at = 0;
     while let Some(rest) = inner.get(at..).filter(|rest| !rest.is_empty()) {
         let len = run_len(rest);
-        let (start, end) = trimmed(rest.get(..len).unwrap_or_default());
-        let candidate = rest.get(start..end).filter(|text| text.len() >= MIN_CHARS);
-        let found = candidate.and_then(image);
-        if let Some((form, binary, chars)) = found {
-            let start = offset.saturating_add(at).saturating_add(start);
+        let (mut from, end) = trimmed(rest.get(..len).unwrap_or_default());
+        let candidate = |from: usize| rest.get(from..end).filter(|text| text.len() >= MIN_CHARS);
+        while let Some((skipped, taken, form, binary)) = candidate(from).and_then(image) {
+            let start = from.saturating_add(skipped);
+            let first = offset.saturating_add(at).saturating_add(start);
             runs.push(Run {
-                start,
-                end: start.saturating_add(chars),
+                start: first,
+                end: first.saturating_add(taken),
                 form,
                 binary,
             });
+            from = start.saturating_add(taken);
         }
         at = at.saturating_add(len.max(1));
     }
@@ -282,22 +286,88 @@ fn trimmed(run: &[u8]) -> (usize, usize) {
     (start, end)
 }
 
-/// An image in `text`: its form, its bytes and how many bytes of `text` it takes, all of it or,
-/// for an image cut off on one line, its whole groups of four. `None` when its head is no image
-/// or it does not come back as written.
-fn image(text: &[u8]) -> Option<(Form, Vec<u8>, usize)> {
-    let head = chars(text.get(..HEAD.saturating_mul(2)).unwrap_or(text));
-    let head = head.get(..HEAD)?;
+/// The first image in `text`, part of a candidate: the bytes of text before it (whole lines),
+/// the bytes it takes, its form and its bytes. It starts with the first line whose first
+/// [`HEAD`] characters decode to the start of an image file and ends with its lines
+/// ([`image_end`]), else one line earlier; cut off in the middle of a group of four, it takes
+/// its whole groups. `None` when no line starts an image of at least [`MIN_CHARS`] bytes that
+/// comes back as written.
+fn image(text: &[u8]) -> Option<(usize, usize, Form, Vec<u8>)> {
+    let start = lines(text)
+        .into_iter()
+        .filter(|(start, end)| start < end)
+        .map(|(start, _)| start)
+        .find(|&start| is_image_head(text.get(start..).unwrap_or_default()))?;
+    let rest = text.get(start..).unwrap_or_default();
+    let (end, before) = image_end(rest);
+    let piece = rest.get(..end).unwrap_or_default();
+    let whole = letters(piece).count();
+    let groups = whole.saturating_sub(whole.rem_euclid(4));
+    let cut = letters(piece)
+        .take(groups)
+        .last()
+        .map_or(0, |(after, _)| after);
+    [end, before, cut].into_iter().find_map(|end| {
+        let piece = rest.get(..end).filter(|piece| piece.len() >= MIN_CHARS)?;
+        read(piece).map(|(form, binary)| (start, end, form, binary))
+    })
+}
+
+/// Whether the first [`HEAD`] characters of `text` decode to the start of an image file.
+fn is_image_head(text: &[u8]) -> bool {
+    let head: Vec<u8> = letters(text).take(HEAD).map(|(_, letter)| letter).collect();
     let url = head.iter().any(|&byte| matches!(byte, b'-' | b'_'));
-    images::format(&decode(head, url)?)?;
-    if let Some((form, binary)) = read(text) {
-        return Some((form, binary, text.len()));
+    head.len() == HEAD && decode(&head, url).is_some_and(|bytes| images::format(&bytes).is_some())
+}
+
+/// Where each line of `run` starts and ends, between the breaks `\n`, `\r\n` and `\r`.
+fn lines(run: &[u8]) -> Vec<(usize, usize)> {
+    let mut lines = Vec::new();
+    let (mut start, mut at) = (0_usize, 0_usize);
+    while let Some(rest) = run.get(at..).filter(|rest| !rest.is_empty()) {
+        let (step, line_break) = match rest {
+            [b'\\', b'r', b'\\', b'n', ..] => (4, true),
+            [b'\\', b'n' | b'r', ..] => (2, true),
+            [b'\\', ..] => (2, false),
+            _ => (1, false),
+        };
+        if line_break {
+            lines.push((start, at));
+            start = at.saturating_add(step);
+        }
+        at = at.saturating_add(step);
     }
-    let whole = text.len().saturating_sub(text.len().rem_euclid(4));
-    let groups = text
-        .get(..whole)
-        .filter(|groups| !groups.contains(&b'\\'))?;
-    read(groups).map(|(form, binary)| (form, binary, whole))
+    lines.push((start, run.len()));
+    lines
+}
+
+/// Where base64 that starts `text` ends, and where the line before that ends. Lines as wide as
+/// the first belong to it; it ends after a line that ends in `=`, before a wider line, and after
+/// the first shorter line, unless that comes right after the first line: then the shorter line
+/// is other text, as in `<base64>\nDone`.
+fn image_end(text: &[u8]) -> (usize, usize) {
+    let lines = lines(text);
+    let count =
+        |&(start, end): &(usize, usize)| letters(text.get(start..end).unwrap_or_default()).count();
+    let width = lines.first().map_or(0, count);
+    let mut ends = vec![0];
+    for (index, line) in lines.iter().enumerate() {
+        let chars = count(line);
+        if chars > width || (chars < width && index < 2) {
+            break;
+        }
+        ends.push(line.1);
+        if chars < width
+            || text
+                .get(..line.1)
+                .is_some_and(|piece| piece.ends_with(b"="))
+        {
+            break;
+        }
+    }
+    let mut taken = ends.into_iter().rev();
+    let end = taken.next().unwrap_or(0);
+    (end, taken.next().unwrap_or(0))
 }
 
 /// The form of `text` and the bytes it decodes to, `None` when they do not give back exactly
@@ -335,19 +405,30 @@ fn read(text: &[u8]) -> Option<(Form, Vec<u8>)> {
 
 /// The characters of base64 as written: escapes left out, but `\/` as `/`.
 fn chars(text: &[u8]) -> Vec<u8> {
-    let mut out = Vec::with_capacity(text.len());
+    letters(text).map(|(_, letter)| letter).collect()
+}
+
+/// The characters of base64 as written, each with the index in `text` right after it: escapes
+/// left out, but `\/` as `/`.
+fn letters(text: &[u8]) -> impl Iterator<Item = (usize, u8)> + '_ {
     let mut escaped = false;
-    for &byte in text {
-        match (escaped, byte) {
-            (false, b'\\') => escaped = true,
-            (false, _) | (true, b'/') => {
-                out.push(byte);
-                escaped = false;
+    text.iter().enumerate().filter_map(move |(at, &byte)| {
+        let letter = match (escaped, byte) {
+            (false, b'\\') => {
+                escaped = true;
+                None
             }
-            (true, _) => escaped = false,
-        }
-    }
-    out
+            (false, _) | (true, b'/') => {
+                escaped = false;
+                Some(byte)
+            }
+            (true, _) => {
+                escaped = false;
+                None
+            }
+        };
+        letter.map(|letter| (at.saturating_add(1), letter))
+    })
 }
 
 /// The six bits of every byte of `alphabet`, [`NONE`] for every other byte.

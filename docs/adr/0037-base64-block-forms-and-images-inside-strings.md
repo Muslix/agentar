@@ -27,12 +27,17 @@ counts images; it does not turn them into bytes.
   written; otherwise it stays text. Nothing is guessed or normalised.
 - **Where.** As before, the whole text of a string value (alone or after `data:…;base64,`, at
   least 64 bytes, with an uppercase letter, a lowercase letter and a digit) in any form, whatever
-  it encodes. Otherwise every image inside the string: a longest run of base64 characters, `\/`
-  and line breaks (breaks at either end stay text) of at least 64 bytes whose first 16
-  characters decode to the start of a PNG, JPEG, GIF or WebP file, the signatures of ADR 0036.
-  Inside a longer string the signature is needed, so that words, paths and identifiers stay
-  text. An image cut off in the middle of a group of four (tool outputs truncate long output)
-  keeps its whole groups as bytes and its last one to three characters as text.
+  it encodes. Otherwise every image inside the string, found in a longest run of base64
+  characters, `\/` and line breaks (breaks at either end stay text): it starts with the first
+  line of the run whose first 16 characters decode to the start of a PNG, JPEG, GIF or WebP
+  file (the signatures of ADR 0036), and it ends with its lines: lines as wide as its first
+  line, then a shorter last line or one ending in `=`. Lines of other text before or after it
+  stay text (`shot.png\n<base64>`, `<base64>\nDone`); a shorter line right after the first line
+  counts as such text, so an image of only two lines keeps its second line as text. It needs
+  at least 64 bytes. Inside a longer string the signature is needed, so that words, paths and
+  identifiers stay text. An image cut off in the middle of a group of four (tool outputs
+  truncate long output) keeps its whole groups as bytes, also with `\/` and in lines, and its
+  last one to three characters as text.
 - **Stream layout.** An entry of the store with base64 is the marker byte, then the entry
   without its base64 in the text stream; the binary stream holds per entry the number of pieces
   and per piece the bytes of text before it, its form (one byte of flags, then the width of a
