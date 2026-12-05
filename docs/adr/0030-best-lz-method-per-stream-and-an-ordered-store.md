@@ -73,11 +73,24 @@ Rejected:
 
 ## Consequences
 
-- RESULTS
-- Packing tries three methods per frame: in tar mode on the subset it takes about six times as
-  long as `fields-delta`; unpacking runs one decoder per frame, LZMA2 and brotli are slower to
-  decode than zstd. MinHash signatures are computed twice per long string, once for the order
-  and once for the deltas.
+- On the subset prototype A packs 1.17 times as small as `zstd -19 --long=31` in tar mode
+  (`fields-delta` 1.10, prototype 1 1.09), 1.21 on the measure split, and 1.01 file by file
+  (`fields-delta` 0.93), 1.15 file by file on the measure split and 1.17 there with a trained
+  dictionary ([report](../../results/2026-12-05-public-agents-subset-lz/report.md), from
+  `bench run public-agents-subset --tools results/tools-public-agents-subset-lz.json` in the
+  benchmark image). The same run measures the bar: `xz -9e` 1.06, `brotli -q 11` 1.07 and
+  `bsc` 1.08 in tar mode; OpenZL 0.68 and clp-s 0.77 (per file, JSON-equal). zpaq, context
+  mixing and left out of that list, packs 1.38 in tar mode and 1.17 per file
+  ([report](../../results/2026-12-04-public-agents-subset-text-compressors/report.md)).
+  Prototype A stays below the 1.3 of the no-go threshold
+  ([ADR 0001](0001-measure-before-building.md)) on the subset; the comparison report decides on
+  data no prototype has seen.
+- File by file the prototype gains least: a file of its own has small streams, and the index,
+  the skeletons and many short value streams cost more than one zstd frame of the file.
+- Packing tries three methods per frame: in tar mode on the subset it took 136 s instead of
+  20 s for `fields-delta` and 727 instead of 501 MiB; unpacking 1.1 instead of 0.7 s, as LZMA2
+  and brotli decode slower than zstd. MinHash signatures are computed twice per long string,
+  once for the order and once for the deltas.
 - Appending stays possible: a block appended later orders only its own new strings, its deltas
   and references point back, and each of its frames picks its method again. The order pays off
   less in small blocks. Only zstd uses the trained dictionary; LZMA2 and brotli start empty in
