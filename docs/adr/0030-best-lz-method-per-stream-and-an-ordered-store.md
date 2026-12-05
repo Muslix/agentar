@@ -85,6 +85,11 @@ Rejected:
   Prototype A stays below the 1.3 of the no-go threshold
   ([ADR 0001](0001-measure-before-building.md)) on the subset; the comparison report decides on
   data no prototype has seen.
+- On the whole set `public-agents` only the round trip was checked (ADR 0022):
+  `bench run public-agents --tools results/tools-public-agents-lz.json` in the benchmark image
+  gave every file back byte for byte, 988 of 988 in tar mode and file by file. Packing took
+  about 18 minutes in tar mode, 20 file by file, with a peak of 3.9 GiB; its sizes are not
+  published, the comparison report measures them.
 - File by file the prototype gains least: a file of its own has small streams, and the index,
   the skeletons and many short value streams cost more than one zstd frame of the file.
 - Packing tries three methods per frame: in tar mode on the subset it took 136 s instead of
