@@ -419,7 +419,7 @@ fn check_fixture_tools(values: &Value) {
         versions,
         [
             zstd, xz, brotli, bsc, package, package, zstd, zstd, zstd, zli, zli, package, bench,
-            bench, bench
+            bench, bench, bench, bench, bench
         ]
     );
     for info in values["tools"].as_array().unwrap() {
