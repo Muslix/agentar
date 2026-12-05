@@ -300,7 +300,107 @@ mod tests {
         }
     }
 
+    /// A long string as written: `body` between quotes.
+    fn quoted(body: &[u8]) -> Vec<u8> {
+        [&b"\""[..], body, b"\""].concat()
+    }
+
+    /// `len` invented lowercase letters and spaces from a simple generator seeded with `seed`:
+    /// no run of 16 of them repeats by chance.
+    fn letters(len: usize, seed: u64) -> Vec<u8> {
+        let mut state = seed;
+        (0..len)
+            .map(|_| {
+                state = state
+                    .wrapping_mul(6_364_136_223_846_793_005)
+                    .wrapping_add(1_442_695_040_888_963_407);
+                match u8::try_from(state.wrapping_shr(59)).unwrap() {
+                    26.. => b' ',
+                    letter => b'a'.wrapping_add(letter),
+                }
+            })
+            .collect()
+    }
+
+    /// The store with the long strings `values`, as written, added in order.
+    fn store_of(values: &[Vec<u8>]) -> Store {
+        let mut store = Store::default();
+        for value in values {
+            store.reference(value).unwrap();
+        }
+        store
+    }
+
+    /// The records of the text stream of a store that hold a delta.
+    fn deltas(text: &[u8]) -> usize {
+        text.split_inclusive(|&byte| byte == b'\n')
+            .filter(|record| record.first() == Some(&DELTA))
+            .count()
+    }
+
+    /// An entry edited from an earlier one and an entry edited from that one are deltas; the
+    /// entry with base64 between them is no reference and stays binary.
+    #[test]
+    fn a_delta_of_a_delta_comes_back() {
+        let first = letters(600, 1);
+        let mut second = first.clone();
+        second.splice(100..110, *b"FIRST EDIT");
+        let mut third = second.clone();
+        third.splice(400..400, *b"SECOND EDIT");
+        let image = format!("\"data:image/png;base64,{}\"", "aGk1".repeat(100)).into_bytes();
+        let store = store_of(&[quoted(&first), image, quoted(&second), quoted(&third)]);
+        let (text, binary, copies) = store.encode_deltas();
+        assert_eq!(deltas(&text), 2);
+        assert_ne!(binary, Vec::<u8>::new());
+        // The second entry refers to the first, two entries back, past the image.
+        assert_eq!(copies.first(), Some(&2));
+        assert_eq!(Store::decode_deltas(&text, &binary, &copies), Some(store));
+        // Prototype 1 knows no deltas.
+        assert_eq!(Store::decode(&text, &binary), None);
+    }
+
+    /// A delta that refers to itself or to an entry before the first, a delta without copies
+    /// and copies left over are refused.
+    #[test]
+    fn deltas_that_refer_to_no_earlier_entry_are_refused() {
+        let first = quoted(&letters(200, 2));
+        let text = [&first[..], b"\n", &[DELTA], b"x\n"].concat();
+        let back = Store::decode_deltas(&text, b"", &[1, 0]).unwrap();
+        assert_eq!(back.entries, [first, b"x".to_vec()]);
+        for copies in [&[0, 0][..], &[2, 0], b"", &[1, 0, 7]] {
+            assert_eq!(Store::decode_deltas(&text, b"", copies), None, "{copies:?}");
+        }
+    }
+
     proptest! {
+        #[test]
+        fn entries_edited_from_earlier_ones_come_back(
+            seed in any::<u64>(),
+            edits in prop::collection::vec(
+                (
+                    any::<prop::sample::Index>(),
+                    prop::collection::vec((any::<prop::sample::Index>(), 0_usize..20, "[A-Z]{0,12}"), 0..4),
+                ),
+                1..6,
+            ),
+        ) {
+            // Long enough for copies; the edits can shorten it by 380 bytes at most.
+            let mut bodies = vec![letters(2 * delta::MIN_COPY + 200, seed)];
+            for (from, changes) in edits {
+                let mut body = from.get(&bodies).clone();
+                for (at, cut, insert) in changes {
+                    let at = at.index(body.len());
+                    let end = at.saturating_add(cut).min(body.len());
+                    body.splice(at..end, insert.into_bytes());
+                }
+                bodies.push(body);
+            }
+            let values: Vec<Vec<u8>> = bodies.iter().map(|body| quoted(body)).collect();
+            let store = store_of(&values);
+            let (text, binary, copies) = store.encode_deltas();
+            prop_assert_eq!(Store::decode_deltas(&text, &binary, &copies), Some(store));
+        }
+
         #[test]
         fn every_long_string_is_stored_once_and_every_value_comes_back(
             values in prop::collection::vec(prop_oneof![
