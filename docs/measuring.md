@@ -161,8 +161,8 @@ compared again as JSON: it is **JSON-equal** when, after dropping blank lines (o
 tabs, carriage returns), it has as many lines as the original and each pair of lines is
 byte-identical or both parse as JSON and give the same value. Values compare as `serde_json`
 reads them: object keys in any order (a key given twice keeps its last value), strings after
-decoding escapes, integers exactly up to 64 bits, other numbers as 64-bit floats (`1.50`
-equals `1.5`; `18446744073709551615` does not equal `-1`). A carriage return before the
+decoding escapes, integers exactly up to 64 bits, other numbers as the nearest 64-bit float
+(`1.50` equals `1.5`; `18446744073709551615` does not equal `-1`). A carriage return before the
 newline and a missing final newline do not count where both lines parse as JSON; a line that
 does not must come back byte-identical, including those. In tar mode a file is compared as
 JSON only when the unpacked archive reads back and holds it under its path.
@@ -371,7 +371,7 @@ made from it: [`run-values.md`](../bench/tests/golden/run-values.md). The layout
 | `file_count`, `original_bytes` | the files of the run and the sum of their sizes; less `failed_bytes`, the base of every ratio |
 | `packed_bytes`, `dictionary_bytes`, `total_bytes` | packed output, dictionary (0 without one) and both together: what is compared |
 | `train_seconds`, `train_peak_kib` | the training of the tool's dictionary (the same in both modes), `null` without one |
-| `pack_seconds`, `pack_peak_kib`, `unpack_seconds`, `unpack_peak_kib` | wall-clock seconds and peak memory in KiB |
+| `pack_seconds`, `pack_peak_kib`, `unpack_seconds`, `unpack_peak_kib` | wall-clock seconds and peak memory in KiB; seconds are written with the shortest decimal that reads back as the same 64-bit float, so `bench report` sees exactly the times `bench run` measured |
 | `search_seconds`, `search_peak_kib` | the same for the search, `null` for a tool without one |
 | `search_count` | the matches the search counted, summed over the files; `null` for a tool without a search |
 | `files_identical` | files whose SHA-256 after unpacking is the original's |
