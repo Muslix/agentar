@@ -13,15 +13,15 @@ are in [tools.md](tools.md).
 
 | Crate | Used by | Purpose | License | Source |
 | --- | --- | --- | --- | --- |
-| `clap` 4.6 (feature `derive`) | `bench` | command line parsing, help texts and errors | MIT OR Apache-2.0 | <https://crates.io/crates/clap> |
-| `serde` 1.0 (feature `derive`) | `bench` | derives serialization for the JSON output ([ADR 0003](adr/0003-bench-output-tables-and-json.md)) | MIT OR Apache-2.0 | <https://crates.io/crates/serde> |
-| `serde_json` 1.0 | `bench` | writes the JSON output (`--json`), escapes names correctly | MIT OR Apache-2.0 | <https://crates.io/crates/serde_json> |
+| `clap` 4.6 (feature `derive`) | `bench`, `lm-spike` | command line parsing, help texts and errors | MIT OR Apache-2.0 | <https://crates.io/crates/clap> |
+| `serde` 1.0 (feature `derive`) | `bench`, `lm-spike` | derives serialization for the JSON output ([ADR 0003](adr/0003-bench-output-tables-and-json.md)) and reads the model files of `lm-spike` | MIT OR Apache-2.0 | <https://crates.io/crates/serde> |
+| `serde_json` 1.0 | `bench`, `lm-spike` | writes the JSON output (`--json`), escapes names correctly; reads `config.json`, `vocab.json` and the safetensors header in `lm-spike` | MIT OR Apache-2.0 | <https://crates.io/crates/serde_json> |
 | `sha2` 0.10 (no default features) | `bench` | SHA-256 of test set files for `bench fetch` ([ADR 0011](adr/0011-bench-fetch-with-curl-and-a-lock-file.md)) and of long strings for `bench analyze` ([ADR 0012](adr/0012-bench-analyze-byte-classes.md)) | MIT OR Apache-2.0 | <https://crates.io/crates/sha2> |
 | `blake3` 1.8.3 (no default features; features `std`, `pure`) | `bench` | BLAKE3 of every file, to check the way back of the field-stream prototype ([ADR 0019](adr/0019-field-streams-on-bytes.md)), and of every long string, to find it in the store ([ADR 0017](adr/0017-long-strings-stored-once-per-source.md)) | CC0-1.0 OR Apache-2.0 OR Apache-2.0 WITH LLVM-exception, used under Apache-2.0 | <https://crates.io/crates/blake3> |
 | `zstd` 0.13 (no default features; feature `zdict_builder`) | `bench` | compresses every stream of the prototype and trains its dictionary ([ADR 0020](adr/0020-prototype-streams-each-compressed-with-zstd.md)) | MIT | <https://crates.io/crates/zstd> |
 | `brotli` 9.1 (no default features; feature `std`) | `bench` | brotli at quality 11, one of the methods prototype A chooses from per stream ([ADR 0030](adr/0030-best-lz-method-per-stream-and-an-ordered-store.md)); pure Rust | BSD-3-Clause AND MIT | <https://crates.io/crates/brotli> |
 | `lzma-rust2` 0.26 (no default features; features `std`, `encoder`, `optimization`) | `bench` | LZMA2, the method of `xz`, one of the methods prototype A chooses from per stream ([ADR 0030](adr/0030-best-lz-method-per-stream-and-an-ordered-store.md)); pure Rust, a port of XZ for Java | Apache-2.0 | <https://crates.io/crates/lzma-rust2> |
-| `proptest` 1.11 (no default features, feature `std`) | `bench`, `xtask` (tests only) | property tests for round trips ([ADR 0005](adr/0005-property-tests-golden-files-and-acceptance.md)) | MIT OR Apache-2.0 | <https://crates.io/crates/proptest> |
+| `proptest` 1.11 (no default features, feature `std`) | `bench`, `lm-spike`, `xtask` (tests only) | property tests for round trips ([ADR 0005](adr/0005-property-tests-golden-files-and-acceptance.md)) | MIT OR Apache-2.0 | <https://crates.io/crates/proptest> |
 
 `blake3` brings `arrayref` (BSD-2-Clause), `arrayvec`, `cfg-if` and `cpufeatures` (MIT OR
 Apache-2.0), `constant_time_eq` (CC0-1.0 OR MIT-0 OR Apache-2.0, used under Apache-2.0) and, at
