@@ -133,30 +133,31 @@ Checks, lint rules, coverage, the benchmark image and every `bench` command:
 ## Benchmark
 
 Measured on the public test set ([docs/testset.md](docs/testset.md)): agent trajectories of
-Claude Code-style, OpenHands and DeepSWE runs, MIT-licensed, in three JSONL formats. The charts
-show the run on the subset from the tables below; "agentar prototype 1" in them is
-`bench proto, zstd -19 per stream` in the tables, and OpenZL is its command line `zli`.
+Claude Code-style, OpenHands and DeepSWE runs, MIT-licensed, in three JSONL formats. Charts and
+tables name each tool as `bench run` does: OpenZL is its command line `zli`.
+
+<!-- bench:start -->
+The charts show the subset `public-agents-subset` from the tables below, agentar's prototypes highlighted.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/img/bench-size-tar-dark.svg">
-  <img alt="Packed size against zstd, 100 MB as one tar, higher is better: agentar prototype 1 1.09, xz -9e 1.06, zstd -19 --long=31 1.00, OpenZL 0.68; minimum 1.3, goal 2" src="docs/img/bench-size-tar-light.svg" width="720">
+  <img alt="Packed size against zstd, 100.0 MB as one tar, higher is better: bench proto, zstd -19 per stream 1.09× (agentar prototype); xz -9e 1.06×; zstd -19 --long=31 1.00× (baseline); zli --profile serial -l 9 0.68×; minimum 1.3×, goal 2×" src="docs/img/bench-size-tar-light.svg" width="720">
 </picture>
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/img/bench-size-files-dark.svg">
-  <img alt="Packed size against zstd, 100 MB file by file, higher is better: xz -9e 1.04, zstd 1.00, agentar prototype 1 0.93, clp-s 0.77 (same JSON, not same bytes), OpenZL 0.75; minimum 1.3, goal 2" src="docs/img/bench-size-files-light.svg" width="720">
+  <img alt="Packed size against zstd, 100.0 MB file by file, higher is better: xz -9e 1.04×; zstd -19 --long=31 1.00× (baseline); bench proto, zstd -19 per stream 0.93× (agentar prototype); clp-s --compression-level 19 0.77× (same JSON, not same bytes); zli --profile serial -l 9 0.75×; minimum 1.3×, goal 2×" src="docs/img/bench-size-files-light.svg" width="720">
 </picture>
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/img/bench-pack-time-dark.svg">
-  <img alt="Time to pack 100 MB as one tar, lower is better: OpenZL 1.3 s, agentar prototype 1 18.1 s, zstd 37.8 s, xz 60.7 s" src="docs/img/bench-pack-time-light.svg" width="49%">
+  <img alt="Time to pack 100.0 MB as one tar, lower is better: zli --profile serial -l 9 1.3 s; bench proto, zstd -19 per stream 18.1 s (agentar prototype); zstd -19 --long=31 37.8 s; xz -9e 60.7 s" src="docs/img/bench-pack-time-light.svg" width="49%">
 </picture>
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/img/bench-pack-memory-dark.svg">
-  <img alt="Peak memory while packing 100 MB as one tar, lower is better: OpenZL 212 MiB, zstd 248 MiB, agentar prototype 1 455 MiB, xz 674 MiB" src="docs/img/bench-pack-memory-light.svg" width="49%">
+  <img alt="Peak memory while packing 100.0 MB as one tar, lower is better: zli --profile serial -l 9 212 MiB; zstd -19 --long=31 248 MiB; bench proto, zstd -19 per stream 455 MiB (agentar prototype); xz -9e 674 MiB" src="docs/img/bench-pack-memory-light.svg" width="49%">
 </picture>
 
-<!-- bench:start -->
 Measured with `bench run` on 12th Gen Intel(R) Core(TM) i3-12100 (4 logical cores), one thread per tool. **Ratio** is original size over packed size; **vs zstd** is the ratio over the ratio of `zstd -19 --long=31` on the same files, so above 1.00 means smaller than zstd. agentar's prototypes (`bench proto`) are in bold. This block is written by `bench report --readme README.md results/2026-12-04-public-agents-subset results/2026-12-04-public-agents` from the `values.json` of these runs; `scripts/ci.sh` fails when it differs.
 
 In short, against `zstd -19 --long=31` on the same files: **bench proto, zstd -19 per stream** 1.09 as one tar and 0.93 file by file on the subset, 1.03 as one tar and 0.98 file by file on the whole test set.

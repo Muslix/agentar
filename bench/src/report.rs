@@ -1,7 +1,7 @@
 //! `bench report`: reads the `values.json` of one `bench run` and writes the report next to it,
 //! `report.md`; with `--readme`, reads the `values.json` of the run on the subset and of the run
-//! on the whole test set and writes the benchmark block of the README instead. Every number in
-//! them is from `values.json`.
+//! on the whole test set and writes the benchmark block of the README and its charts instead.
+//! Every number in them is from `values.json`.
 
 mod readme;
 mod render;
@@ -24,13 +24,15 @@ pub struct Args {
     #[arg(requires = "readme")]
     whole: Option<PathBuf>,
     /// Write the benchmark block of this README, the lines from <!-- bench:start --> to
-    /// <!-- bench:end -->, from the runs in DIR and WHOLE, instead of report.md
+    /// <!-- bench:end -->, and its charts in docs/img/ next to it, from the runs in DIR and
+    /// WHOLE, instead of report.md
     #[arg(long, value_name = "FILE", requires = "whole")]
     readme: Option<PathBuf>,
 }
 
 /// Reads `values.json` in the directory, writes `report.md` next to it and returns the report
-/// to print; with `--readme`, writes the benchmark block of the README and returns the block.
+/// to print; with `--readme`, writes the benchmark block of the README and its charts and
+/// returns the block.
 pub fn run(args: &Args) -> Result<String, String> {
     match (&args.readme, &args.whole) {
         (Some(file), Some(whole)) => readme(file, &args.dir, whole),
@@ -48,9 +50,9 @@ pub fn write(dir: &Path, values: &Values) -> Result<String, String> {
 }
 
 /// Replaces the benchmark block of the README `file` with the one made from the runs in
-/// `subset` and `whole`, and returns the block with a final newline. The block names the
-/// command: the file name of the README and both directories as given, so it reads the same
-/// wherever the README is when it is checked.
+/// `subset` and `whole`, writes the charts it shows below the directory of `file`, and returns
+/// the block with a final newline. The block names the command: the file name of the README and
+/// both directories as given, so it reads the same wherever the README is when it is checked.
 fn readme(file: &Path, subset: &Path, whole: &Path) -> Result<String, String> {
     let subset_values = load(subset)?;
     let whole_values = load(whole)?;
@@ -60,7 +62,7 @@ fn readme(file: &Path, subset: &Path, whole: &Path) -> Result<String, String> {
         .unwrap_or(file.as_os_str())
         .to_string_lossy();
     let command = format!("bench report --readme {name} {subset} {whole}");
-    let block = readme::block(
+    let (block, images) = readme::block(
         &command,
         &readme::Source {
             values: &subset_values,
@@ -73,6 +75,13 @@ fn readme(file: &Path, subset: &Path, whole: &Path) -> Result<String, String> {
     );
     let text = at(file, fs::read_to_string(file))?;
     let spliced = at(file, readme::splice(&text, &block))?;
+    let root = file.parent().unwrap_or(Path::new(""));
+    for image in images {
+        let target = root.join(&image.path);
+        let dir = target.parent().unwrap_or(root);
+        at(dir, fs::create_dir_all(dir))?;
+        at(&target, fs::write(&target, image.svg))?;
+    }
     at(file, fs::write(file, spliced))?;
     Ok(format!("{block}\n"))
 }

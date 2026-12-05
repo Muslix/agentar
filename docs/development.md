@@ -110,11 +110,13 @@ machine, tool versions, and per mode the size, the ratio against `zstd -19 --lon
 same files, times, peak memory and bit-exactness of every tool
 ([ADR 0015](adr/0015-bench-report-from-values-json.md)).
 
-The benchmark block of the README, between `<!-- bench:start -->` and `<!-- bench:end -->`, is
-never edited by hand: `cargo run -p bench -- report --readme README.md <subset run> <whole set
-run>` writes it from two directories under `results/`, and the block names the command it was
-written with. `scripts/ci.sh acceptance` runs that command on a copy and is red when the block
-differs ([ADR 0027](adr/0027-readme-benchmark-block-from-checked-in-results.md)).
+The benchmark block of the README, between `<!-- bench:start -->` and `<!-- bench:end -->`, and
+its charts `docs/img/bench-*.svg` are never edited by hand: `cargo run -p bench -- report
+--readme README.md <subset run> <whole set run>` writes them from two directories under
+`results/`, and the block names the command it was written with. `scripts/ci.sh acceptance`
+runs that command on a copy and is red when the block or a chart differs
+([ADR 0027](adr/0027-readme-benchmark-block-from-checked-in-results.md),
+[ADR 0028](adr/0028-readme-charts-drawn-by-bench-report.md)).
 
 ### `bench proto`
 
@@ -164,8 +166,9 @@ In CI, `scripts/ci.sh changes <base>` (`xtask changes`) prints `code=false` when
 jobs `static`, `cargo-test` and `acceptance`; without a base, or when in doubt, it prints
 `code=true` ([ADR 0008](adr/0008-path-filter-for-documentation-only-changes.md)).
 `README.md`, `results/` and `docs/img/bench-*` count as code, because the acceptance checks
-the benchmark block of the README against the results
-([ADR 0027](adr/0027-readme-benchmark-block-from-checked-in-results.md)).
+the benchmark block of the README and its charts against the results
+([ADR 0027](adr/0027-readme-benchmark-block-from-checked-in-results.md),
+[ADR 0028](adr/0028-readme-charts-drawn-by-bench-report.md)).
 
 ## Releases
 

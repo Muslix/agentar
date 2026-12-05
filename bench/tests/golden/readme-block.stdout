@@ -1,4 +1,25 @@
 <!-- bench:start -->
+The charts show the subset `invented` from the tables below, agentar's prototypes highlighted.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/img/bench-size-tar-dark.svg">
+  <img alt="Packed size against zstd, 1.0 MB as one tar, higher is better: xz -9e 1.25×; zli --profile serial -l 9 1.11×; bench proto, zstd -19 per stream 1.11× (agentar prototype); zstd -19 --long=31 1.00× (baseline); minimum 1.3×, goal 2×" src="docs/img/bench-size-tar-light.svg" width="720">
+</picture>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/img/bench-size-files-dark.svg">
+  <img alt="Packed size against zstd, 1.0 MB file by file, higher is better: clp-s --compression-level 19 1.90× (not the same bytes, 1 failed); xz -9e 1.26×; bench proto, zstd -19 per stream 1.12× (agentar prototype); zli --profile serial -l 9 1.09× (same JSON, not same bytes); zstd -19 --long=31 1.00× (baseline); minimum 1.3×, goal 2×" src="docs/img/bench-size-files-light.svg" width="720">
+</picture>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/img/bench-pack-time-dark.svg">
+  <img alt="Time to pack 1.0 MB as one tar, lower is better: bench proto, zstd -19 per stream 1.2 s (agentar prototype); zstd -19 --long=31 2.5 s; zli --profile serial -l 9 4.0 s; xz -9e 30.0 s" src="docs/img/bench-pack-time-light.svg" width="49%">
+</picture>
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/img/bench-pack-memory-dark.svg">
+  <img alt="Peak memory while packing 1.0 MB as one tar, lower is better: zli --profile serial -l 9 80 MiB; xz -9e 94 MiB; zstd -19 --long=31 100 MiB; bench proto, zstd -19 per stream 100 MiB (agentar prototype)" src="docs/img/bench-pack-memory-light.svg" width="49%">
+</picture>
+
 Measured with `bench run` on Invented CPU @ 2.0 GHz (4 logical cores), one thread per tool. **Ratio** is original size over packed size; **vs zstd** is the ratio over the ratio of `zstd -19 --long=31` on the same files, so above 1.00 means smaller than zstd. agentar's prototypes (`bench proto`) are in bold. This block is written by `bench report --readme README.md subset whole` from the `values.json` of these runs; `scripts/ci.sh` fails when it differs.
 
 In short, against `zstd -19 --long=31` on the same files: **bench proto, zstd -19 per stream** 1.11 as one tar and 1.12 file by file on the subset, 1.11 as one tar and 1.12 file by file on the whole test set.

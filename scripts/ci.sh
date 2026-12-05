@@ -29,8 +29,9 @@
 #               checks values.json, values.md and the analysis next to them (ADR 0013,
 #               ADR 0016); runs bench report on invented values, compared with its golden
 #               file, and on the results of that run (ADR 0015); checks that the benchmark
-#               block of README.md is what bench report --readme writes from the results it
-#               names, and that a changed number is red (ADR 0027)
+#               block of README.md and its charts in docs/img/ are what bench report --readme
+#               writes from the results it names, and that a changed number or chart is red
+#               (ADR 0027, ADR 0028)
 #   changes     path filter for the `changes` job (xtask changes, ADR 0008): prints only the
 #               line code=false when nothing but documentation changed since <base> (LICENSE-*,
 #               Markdown below docs/ except docs/img/bench-*; README.md and results/ are code,
@@ -910,16 +911,18 @@ check_report_acceptance() {
   echo "acceptance: bench report wrote the report of bench run fixtures"
 }
 
-# The benchmark block of README.md (ADR 0027): bench report --readme with the release binary
-# $bin, run on a copy of README.md with the directories the block names, must give README.md
-# byte for byte. Then the check is checked: a README with one number changed in the block, and
-# one whose block names no command, must be red. Scratch files go to $out.
+# The benchmark block of README.md and its charts (ADR 0027, ADR 0028): bench report --readme
+# with the release binary $bin, run on a copy of README.md with the directories the block names,
+# must give README.md and docs/img/bench-* byte for byte. Then the check is checked: a README
+# with one number changed in the block, one whose block names no command, a chart with one
+# value changed and a chart missing must each be red. Scratch files go to $out.
 check_readme_acceptance() {
-  step "acceptance: the benchmark block of README.md is what bench report --readme writes"
+  step "acceptance: the benchmark block of README.md and its charts are what bench report --readme writes"
   check_readme README.md || exit 1
 
-  step "acceptance: a changed number in the benchmark block is red"
-  mkdir -p "$out/probe"
+  step "acceptance: a changed number in the benchmark block or its charts is red"
+  mkdir -p "$out/probe/docs/img"
+  cp docs/img/bench-* "$out/probe/docs/img/"
   awk '/^<!-- bench:start -->$/ { inside = 1 }
     inside && !done && / 1\.00 \|/ { sub(/ 1\.00 \|/, " 1.01 |"); done = 1 }
     /^<!-- bench:end -->$/ { inside = 0 }
@@ -931,6 +934,19 @@ check_readme_acceptance() {
   expect_readme_red "differs from what bench report --readme writes"
   sed 's/`bench report --readme README\.md [^`]*`/`bench report`/' README.md >"$out/probe/README.md"
   expect_readme_red "the benchmark block must name its command once"
+
+  cp README.md "$out/probe/README.md"
+  local chart="$out/probe/docs/img/bench-size-tar-light.svg"
+  # The value at the end of the first bar gets a digit more: 1.09× becomes 11.09×.
+  sed -E '0,/paint-order="stroke">[0-9]/s/(paint-order="stroke">)([0-9])/\11\2/' \
+    docs/img/bench-size-tar-light.svg >"$chart"
+  if cmp -s docs/img/bench-size-tar-light.svg "$chart"; then
+    echo "acceptance: the probe found no value in docs/img/bench-size-tar-light.svg to change" >&2
+    exit 1
+  fi
+  expect_readme_red "docs/img/bench-size-tar-light.svg differs from what bench report --readme writes"
+  rm "$chart"
+  expect_readme_red "are not the ones bench report --readme writes"
 }
 
 # expect_readme_red <message>: check_readme on $out/probe/README.md must be red and print
@@ -951,17 +967,20 @@ expect_readme_red() {
 
 # check_readme <file>: the benchmark block of <file> names the command that writes it,
 # `bench report --readme README.md <subset> <whole set>`; that command, run with $bin on a copy
-# named README.md, must succeed without a word on standard error and leave the copy equal to
-# <file>. Prints the result, what differs to standard error; returns 1 when it differs. Scratch
-# files go to $out.
+# named README.md in an empty directory, must succeed without a word on standard error and leave
+# the copy equal to <file>, and the charts it writes there, docs/img/bench-*, equal to those
+# next to <file>, no more and no fewer. Prints the result, what differs to standard error;
+# returns 1 when it differs. Scratch files go to $out.
 check_readme() {
-  local readme="$1" runs status=0
+  local readme="$1" runs status=0 dir chart
+  dir="$(dirname "$readme")"
   runs="$(sed -n 's/.*`bench report --readme README\.md \([^`]*\)`.*/\1/p' "$readme")"
   if [ -z "$runs" ] || [ "$(wc -l <<<"$runs")" -ne 1 ]; then
     echo "acceptance: ${readme}: the benchmark block must name its command once:" \
       "\`bench report --readme README.md <subset> <whole set>\`" >&2
     return 1
   fi
+  rm -rf "$out/readme"
   mkdir -p "$out/readme"
   cp "$readme" "$out/readme/README.md"
   # Word splitting on purpose: the two directories the block names.
@@ -978,8 +997,30 @@ check_readme() {
       "cargo run -p bench -- report --readme README.md ${runs}" >&2
     return 1
   fi
-  echo "acceptance: the benchmark block of ${readme} is what bench report --readme writes" \
-    "from ${runs}"
+  if ! diff -u <(charts "$dir") <(charts "$out/readme") >&2; then
+    echo "acceptance: the charts next to ${readme} are not the ones bench report --readme" \
+      "writes (-kept +bench); write them again with:" \
+      "cargo run -p bench -- report --readme README.md ${runs}" >&2
+    return 1
+  fi
+  for chart in $(charts "$out/readme"); do
+    if ! diff -u "${dir}/${chart}" "${out}/readme/${chart}" >&2; then
+      echo "acceptance: ${chart} differs from what bench report --readme writes" \
+        "(-${dir}/${chart} +bench); write it again with:" \
+        "cargo run -p bench -- report --readme README.md ${runs}" >&2
+      return 1
+    fi
+  done
+  echo "acceptance: the benchmark block of ${readme} and its charts are what" \
+    "bench report --readme writes from ${runs}"
+}
+
+# charts <dir>: the charts of the benchmark block below <dir>, docs/img/bench-*, one path
+# relative to <dir> per line, sorted; nothing when there are none.
+charts() {
+  (cd "$1" && for chart in docs/img/bench-*; do
+    if [ -e "$chart" ]; then echo "$chart"; fi
+  done)
 }
 
 # run_fixtures <root> [<VAR=value>...]: runs `bench run fixtures` from <root> with the
