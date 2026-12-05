@@ -67,8 +67,8 @@ URLs, allowed licenses, size, SHA-256, date and the 300 to 800 MB total.
   Tool outputs are `user` messages.
 
 None of the three contains base64 images, so this set says nothing about images in
-transcripts; that has to be checked on private data (LP-15) and on the proposed
-[set with screenshots](#logs-with-screenshots-proposed-set-public-agents-screens).
+transcripts; that has to be checked on private data (LP-15) and on the
+[set with screenshots](#logs-with-screenshots-public-agents-screens).
 
 ## Candidates not selected
 
@@ -267,14 +267,27 @@ Not selected for the hold-out set:
   `ChrisDing1105/unified-agent-trajectories`, `LANA-research/LANA-Code-Agent-Trajectories`;
 - archives: `agent-evals/hal_traces` (zip files, 113 GB).
 
-## Logs with screenshots: proposed set `public-agents-screens`
+## Logs with screenshots: `public-agents-screens`
 
 The sets above hold almost no images, but agent sessions can carry screenshots as base64 inside
 the JSON, and then the screenshots are a large part of the bytes
-([measuring.md](measuring.md#base64-images)). This section proposes a third public set for this
-class of logs (LP-48); its list `bench/testsets/public-agents-screens.csv` and lock file follow in
-the next item. Surveyed 2026-12-05 through the Hugging Face API and the dataset cards, like the
-other sets; every revision below is a commit of the dataset repository.
+([measuring.md](measuring.md#base64-images)). `public-agents-screens` is a third public set for
+this class of logs: surveyed in LP-48, pinned as the list `bench/testsets/public-agents-screens.csv`
+and its lock file in LP-49. Surveyed 2026-12-05 through the Hugging Face API and the dataset
+cards, like the other sets; every URL of the list is pinned to the commit of the dataset
+repository given below.
+
+```sh
+scripts/bench-image.sh --fetch public-agents-screens   # into testdata/public-agents-screens/
+cd testdata/public-agents-screens && sha256sum -c ../../bench/testsets/public-agents-screens.lock
+```
+
+The list has the [columns of `public-agents`](#columns-of-the-list). `size_bytes` and, for the
+files stored in LFS, the SHA-256 come from the Hugging Face file tree of the pinned revision;
+the SHA-256 of every other file was computed from a download of it, and the LFS ones were
+checked the same way. The lock file was written by the first `bench fetch public-agents-screens`,
+which downloaded all 137 files in about a minute. `scripts/ci.sh docs` checks the list like the
+other full sets: header, fields, pinned https URLs, allowed licenses and 300 to 800 MB in total.
 
 ### How the sources were found
 
@@ -290,12 +303,12 @@ other sets; every revision below is a commit of the dataset repository.
   The agents that do embed screenshots in their logs are mostly coding agents that look at their
   own work: renders, web apps in a headless browser, the desktop.
 
-### Recommendation
+### Sources
 
 | Short name | Dataset (revision) | License | Format | Files | Agent and images |
 | --- | --- | --- | --- | --- | --- |
-| `oneshot-3d` | [cfahlgren1/oneshot-3d-bench-traces][7] (`509ee41`) | CC-BY-4.0 | `claude-code-session-jsonl`, `codex-session-jsonl` | 16 | Claude Code and Codex with eight models building a 3D model in one shot, checking their own renders as screenshots |
-| `neurips26-repro` | [chans/neurips26-repro-traces][8] (`d3c870e`) | CC-BY-4.0 | `claude-code-session-jsonl` (24 files), the Hub's session trace format (6 files) | 30 | long sessions reproducing machine learning papers; screenshots of web apps and figures between text work |
+| `oneshot-3d` | [cfahlgren1/oneshot-3d-bench-traces][7] (`509ee41`) | CC-BY-4.0 | `claude-code-session-jsonl` (8 files below `*/claude-code/`), `codex-session-jsonl` (8 files below `*/codex/`) | 16 | Claude Code and Codex with eight models building a 3D model in one shot, checking their own renders as screenshots |
+| `neurips26-repro` | [chans/neurips26-repro-traces][8] (`d3c870e`) | CC-BY-4.0 | `claude-code-session-jsonl` (24 files), `hub-session-trace-jsonl` (6 files in the Hub's Session Trace Simple Format, which start with a line of `"type":"session"`) | 30 | long sessions reproducing machine learning papers; screenshots of web apps and figures between text work |
 | `pine-of-glass` | [thomasmustier/pine-of-glass-sessions][9] (`6a335bc`) | MIT | `pi-session-jsonl` | 84 | Pi (and five Amp threads converted to Pi's format) building a web app; screenshots of the app |
 | `pi-computer-use` | [thomasmustier/pi-computer-use-sessions][10] (`8353644`) | MIT | `pi-session-jsonl` | 6 | Pi with a computer-use tool; full-desktop screenshots |
 | `fable-5-boeing-747` | [victor/fable-5-boeing-747-trace][11] (`e146afb`) | MIT | `claude-code-session-jsonl` | 1 | one long Claude Code session in a loop of headless screenshots of a Three.js scene |
@@ -308,9 +321,10 @@ The files are taken by rule:
 - `pine-of-glass` and `pi-computer-use`: every session file, not `manifest.jsonl`.
 - `neurips26-repro`: every `.jsonl`; `fable-5-boeing-747`: `trace.jsonl`.
 
-None of these datasets is in `public-agents` or `public-agents-holdout`. Every file ends with a
-newline, none contains a CR, and every line is valid JSON. Files, lines and bytes per source,
-measured on the files of these rules in `testdata/public-agents-screens/`, one folder per source
+As in the other lists, the path of a file is `<short name>/<path in the dataset>`, so each source
+is one folder of `testdata/public-agents-screens/`. None of these datasets is in `public-agents`
+or `public-agents-holdout`. Every file ends with a newline, none contains a CR, and every line is
+valid JSON (checked once after the download). Files, lines and bytes per source
 (`cargo run --release -p bench -- inventory testdata/public-agents-screens`):
 
 | source | files | lines | bytes |
@@ -370,7 +384,8 @@ Why these sources:
   characters or more) holds 52.2 % of the bytes, and most second copies land in "long strings
   seen before in the same file" (`cargo run --release -p bench -- analyze
   testdata/public-agents-screens`). Before this set is measured with and without images, the
-  rule has to cover these forms, or the "without images" numbers keep most of the images.
+  rule has to cover these forms (LP-63), or the "without images" numbers keep most of the
+  images.
 
 ### Candidates not selected
 
@@ -394,8 +409,8 @@ Why these sources:
 ## Using the data
 
 The datasets of `public-agents` and the hold-out set are MIT-licensed, which allows downloading,
-copying and measuring. The proposed set with screenshots adds two CC-BY-4.0 datasets, which allow
-the same with attribution: the list names the source of every file.
+copying and measuring. The set with screenshots adds two CC-BY-4.0 datasets, which allow the
+same with attribution: its list names the source of every file.
 The trajectories contain text from public GitHub repositories (SWE-bench tasks and other
 open-source projects) and model outputs; some sessions of the hold-out set also hold paths and
 host names of the machines they ran on, as their cards say. Nothing from these files goes into
