@@ -9,4 +9,6 @@
 
 # bench/src/run/exec.rs, the edge of `bench run`: the clock is read once per measured command
 # (Instant::now) and once for the date of the results directory (SystemTime::now).
-clippy::disallowed_methods 2
+# lm-spike/src/main.rs, the edge of the LP-52 spike: the clock is read once to time the
+# measurement (Instant::now).
+clippy::disallowed_methods 3
