@@ -1,7 +1,7 @@
 //! `bench report`: reads the `values.json` of one `bench run` and writes the report next to it,
-//! `report.md`; with `--readme`, reads the `values.json` of the run on the subset and of the run
-//! on the whole test set and writes the benchmark block of the README and its charts instead.
-//! Every number in them is from `values.json`.
+//! `report.md`; with `--readme`, reads the `values.json` of the runs on the subset and of the
+//! run on the whole test set and writes the benchmark block of the README and its charts
+//! instead. Every number in them is from `values.json`.
 
 mod readme;
 mod render;
@@ -18,15 +18,16 @@ use crate::run::{FORMAT, Values};
 #[derive(Debug, Clone, PartialEq, Eq, clap::Args)]
 pub struct Args {
     /// Directory of one run, results/<DATE>-<TESTSET>/: holds the values.json of bench run;
-    /// with --readme, the run on the subset
+    /// with --readme, a run on the subset
     dir: PathBuf,
-    /// With --readme: directory of the run on the whole test set
-    #[arg(requires = "readme")]
-    whole: Option<PathBuf>,
+    /// With --readme: more runs on the subset, then the run on the whole test set, last
+    #[arg(requires = "readme", value_name = "DIR")]
+    more: Vec<PathBuf>,
     /// Write the benchmark block of this README, the lines from <!-- bench:start --> to
-    /// <!-- bench:end -->, and its charts in docs/img/ next to it, from the runs in DIR and
-    /// WHOLE, instead of report.md
-    #[arg(long, value_name = "FILE", requires = "whole")]
+    /// <!-- bench:end -->, and its charts in docs/img/ next to it, instead of report.md: from
+    /// the runs on the subset, merged (a tool in several runs counts from the newest), and the
+    /// run on the whole test set
+    #[arg(long, value_name = "FILE", requires = "more")]
     readme: Option<PathBuf>,
 }
 
@@ -34,8 +35,8 @@ pub struct Args {
 /// to print; with `--readme`, writes the benchmark block of the README and its charts and
 /// returns the block.
 pub fn run(args: &Args) -> Result<String, String> {
-    match (&args.readme, &args.whole) {
-        (Some(file), Some(whole)) => readme(file, &args.dir, whole),
+    match (&args.readme, args.more.split_last()) {
+        (Some(file), Some((whole, more))) => readme(file, &args.dir, more, whole),
         _ => write(&args.dir, &load(&args.dir)?),
     }
 }
@@ -49,30 +50,45 @@ pub fn write(dir: &Path, values: &Values) -> Result<String, String> {
     Ok(report)
 }
 
-/// Replaces the benchmark block of the README `file` with the one made from the runs in
-/// `subset` and `whole`, writes the charts it shows below the directory of `file`, and returns
-/// the block with a final newline. The block names the command: the file name of the README and
-/// both directories as given, so it reads the same wherever the README is when it is checked.
-fn readme(file: &Path, subset: &Path, whole: &Path) -> Result<String, String> {
-    let subset_values = load(subset)?;
+/// Replaces the benchmark block of the README `file` with the one made from the runs on the
+/// subset in `first` and `more`, merged, and the run in `whole`, writes the charts it shows below
+/// the directory of `file`, and returns the block with a final newline. The block names the
+/// command: the file name of the README and the directories as given, so it reads the same
+/// wherever the README is when it is checked.
+fn readme(file: &Path, first: &Path, more: &[PathBuf], whole: &Path) -> Result<String, String> {
+    let first_values = load(first)?;
+    let more_values = more
+        .iter()
+        .map(|dir| load(dir))
+        .collect::<Result<Vec<_>, _>>()?;
     let whole_values = load(whole)?;
-    let (subset, whole) = (subset.display().to_string(), whole.display().to_string());
+    let first = first.display().to_string();
+    let more: Vec<String> = more.iter().map(|dir| dir.display().to_string()).collect();
+    let whole = whole.display().to_string();
+    let mut dirs = vec![first.as_str()];
+    dirs.extend(more.iter().map(String::as_str));
+    dirs.push(&whole);
     let name = file
         .file_name()
         .unwrap_or(file.as_os_str())
         .to_string_lossy();
-    let command = format!("bench report --readme {name} {subset} {whole}");
-    let (block, images) = readme::block(
-        &command,
-        &readme::Source {
-            values: &subset_values,
-            dir: &subset,
-        },
-        &readme::Source {
-            values: &whole_values,
-            dir: &whole,
-        },
-    );
+    let command = format!("bench report --readme {name} {}", dirs.join(" "));
+    let more: Vec<readme::Source> = more_values
+        .iter()
+        .zip(&more)
+        .map(|(values, dir)| readme::Source { values, dir })
+        .collect();
+    let first = readme::Source {
+        values: &first_values,
+        dir: &first,
+    };
+    let subset = readme::Merged::of(&first, &more)?;
+    let whole = readme::Source {
+        values: &whole_values,
+        dir: &whole,
+    };
+    let whole = readme::Merged::of(&whole, &[])?;
+    let (block, images) = readme::block(&command, &subset, &whole);
     let text = at(file, fs::read_to_string(file))?;
     let spliced = at(file, readme::splice(&text, &block))?;
     let root = file.parent().unwrap_or(Path::new(""));
