@@ -34,10 +34,11 @@ fallback lines, the tar frame and the index, each with its framing, so they add 
 packed bytes (the dictionary not included); their share of it in parentheses.\n\
 - **matches**: counted by the search of each tool, which counts different things; compare \
 search times within a mode, and counts only between runs of the same tool.\n\
-- **image share**: the bytes of base64 images (`\"data\":\"...\"` strings of 1000 or more base64 \
-characters) over all bytes of the files. **images in the output**: (total bytes - total bytes \
-without images) / total bytes of the baseline. **without images**: the same tool on the files \
-with every image emptied to `\"data\":\"\"`, compared with the baseline on those files.\n";
+- **image share**: the bytes of base64 images (runs of 1000 or more base64 characters, under any \
+key, that decode to the start of a PNG, JPEG, GIF or WebP file) over all bytes of the files. \
+**images in the output**: (total bytes - total bytes without images) / total bytes of the \
+baseline. **without images**: the same tool on the files with every image emptied (its base64 \
+characters left out), compared with the baseline on those files.\n";
 
 /// The section on images of a `values.json` written before they were counted.
 const NOT_COUNTED: &str = "\n## Base64 images\n\nNot counted: this `values.json` is older than \
@@ -237,8 +238,8 @@ fn images(values: &Values, images: Images, baselines: &[(Files, &str)]) -> Strin
     } else {
         (
             &values.runs_without_images,
-            "Every tool was measured again on the files with every image emptied to \
-             `\"data\":\"\"`.",
+            "Every tool was measured again on the files with every image emptied: its base64 \
+             characters left out, so `\"data\":\"...\"` became `\"data\":\"\"`.",
         )
     };
     let mut out = format!(

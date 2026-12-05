@@ -47,8 +47,9 @@ entry for those logs.
 
 The last rows count the **base64 images** of each source apart from the classes: their number,
 their bytes and their share of all bytes (`base64_images` with `strings` and `bytes` in the
-JSON). An image is a `"data":"…"` string of 1000 or more base64 characters, in any line, JSON or
-not; the rule is in [measuring.md](measuring.md#base64-images). Its bytes are also in a class,
+JSON). An image is a run of 1000 or more base64 characters, under any key, whose start decodes to
+a PNG, JPEG, GIF or WebP file, in any line, JSON or not; the rule is in
+[measuring.md](measuring.md#base64-images). Its bytes are also in a class,
 usually base64 or, when the same image came before, a long string seen before.
 
 ## Tool output fields per format

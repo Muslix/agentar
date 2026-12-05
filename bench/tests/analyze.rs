@@ -239,7 +239,7 @@ fn empty_directory_has_no_shares() {
 #[test]
 fn base64_images_per_source() {
     let scratch = Scratch::new("images");
-    let chars: String = "iVBORw0KGgo+/=".chars().cycle().take(1200).collect();
+    let chars: String = "iVBORw0KGgoAAAAN+/=".chars().cycle().take(1200).collect();
     let image = format!(r#"{{"type":"image","source":{{"type":"base64","data":"{chars}"}}}}"#);
     scratch.file("shots/s.jsonl", format!("{image}\n").as_bytes());
     scratch.file("text/t.jsonl", b"{\"text\":\"no image\"}\n");

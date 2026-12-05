@@ -150,7 +150,12 @@ fn base64_needs_length_mixed_case_digits_and_padding_at_the_end() {
 /// the same again in the next file is a long string seen before, the third is in a line cut off.
 #[test]
 fn images_count_apart_from_the_classes() {
-    let chars: String = "Ab0+/".chars().cycle().take(1200).collect();
+    // A PNG file, then invented characters.
+    let chars: String = "iVBORw0KGgoAAAAN"
+        .chars()
+        .chain("Ab0+/".chars().cycle())
+        .take(1200)
+        .collect();
     let image = format!(r#"{{"k":0,"source":{{"type":"base64","data":"{chars}"}}}}"#);
     let cut = format!(r#"{{"k":0,"data":"{chars}","#);
     let counts = counts(&[&format!("{image}\n"), &format!("{image}\n{cut}\n")]);
