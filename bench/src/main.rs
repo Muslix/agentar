@@ -186,7 +186,12 @@ mod tests {
     fn names_match_the_command_line() {
         for sub in Cli::command().get_subcommands() {
             let mut args = vec!["bench", sub.get_name()];
-            args.extend(sub.get_positionals().map(|_| "value"));
+            // Only the required ones: an optional one may need an option too (report WHOLE).
+            args.extend(
+                sub.get_positionals()
+                    .filter(|arg| arg.is_required_set())
+                    .map(|_| "value"),
+            );
             let parsed = Cli::try_parse_from(args).map(|cli| cli.command);
             assert_eq!(
                 parsed.as_ref().map(Command::name).ok(),
