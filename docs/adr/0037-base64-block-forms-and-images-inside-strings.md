@@ -31,13 +31,14 @@ counts images; it does not turn them into bytes.
   characters, `\/` and line breaks (breaks at either end stay text): it starts with the first
   line of the run whose first 16 characters decode to the start of a PNG, JPEG, GIF or WebP
   file (the signatures of ADR 0036), and it ends with its lines: lines as wide as its first
-  line, then a shorter last line or one ending in `=`. Lines of other text before or after it
-  stay text (`shot.png\n<base64>`, `<base64>\nDone`); a shorter line right after the first line
-  counts as such text, so an image of only two lines keeps its second line as text. It needs
-  at least 64 bytes. Inside a longer string the signature is needed, so that words, paths and
-  identifiers stay text. An image cut off in the middle of a group of four (tool outputs
-  truncate long output) keeps its whole groups as bytes, also with `\/` and in lines, and its
-  last one to three characters as text.
+  line, then a shorter last line, or a line ending in `=` once the characters so far make whole
+  groups of four (padding split over two lines takes the next line too). Lines of other text
+  before or after it stay text (`shot.png\n<base64>`, `<base64>\nDone`); a shorter line right
+  after the first line counts as such text, unless it goes on with the padding, so an image of
+  only two lines keeps its second line as text. It needs at least 64 bytes. Inside a longer
+  string the signature is needed, so that words, paths and identifiers stay text. An image cut
+  off in the middle of a group of four (tool outputs truncate long output) keeps its whole
+  groups as bytes, also with `\/` and in lines, and its last one to three characters as text.
 - **Stream layout.** An entry of the store with base64 is the marker byte, then the entry
   without its base64 in the text stream; the binary stream holds per entry the number of pieces
   and per piece the bytes of text before it, its form (one byte of flags, then the width of a
@@ -69,10 +70,13 @@ Rejected:
   prototype but `fields-cm-orders`, and every file of `public-agents` with `fields-zstd` and
   `fields-delta`, and with `fields-lz` and `fields-cm` except the largest file (237 MB), which
   takes more than ten minutes per run. `fields-cm-small` and `fields-cm-orders` came back on the
-  984 Claude Code files of `public-agents`. The remaining runs are LP-66. `fields-zstd` packs
-  `public-agents-screens` file by file into 249 527 622 bytes instead of 249 990 103: the base64
-  text of an image is close to its bytes after zstd, so the gain is small there; it is the
-  stores of a prototype that see the bytes.
+  984 Claude Code files of `public-agents`. `fields-zstd` packs `public-agents-screens` file by
+  file into 249 527 622 bytes instead of 249 990 103: the base64 text of an image is close to
+  its bytes after zstd, so the gain is small there; it is the stores of a prototype that see the
+  bytes.
+- The remaining runs are the follow-up item LP-66; this change does not wait for them. The
+  numbers above were measured before the fix for padding split over two lines, which only
+  changes images in lines whose `==` breaks between two lines; LP-66 runs the sets again.
 - Base64 joined to other base64-like text without a break, or an image whose last line is
   followed by a short line that is base64 too, can come out as one piece: it still comes back
   bit for bit, only its bytes are not the image file alone.
