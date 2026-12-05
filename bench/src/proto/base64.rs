@@ -7,9 +7,10 @@
 //! - **an image inside the text**: a run of base64 that decodes to the start of a PNG, JPEG,
 //!   GIF or WebP file ([`images::format`]), wherever it sits, for example in JSON escaped
 //!   inside a tool output or in a data URL inside Markdown. Other text on lines of its own
-//!   before or after it (`shot.png\n<base64>`, `<base64>\nDone`) stays text; an image cut off
-//!   in the middle of a group of four keeps its whole groups as bytes and its last characters
-//!   as text.
+//!   before or after it (`shot.png\n<base64>`, `<base64>\nDone`) stays text. An image cut off
+//!   in the middle of a group of four keeps as bytes the first of these that comes back as
+//!   written: all of it, its whole lines, its whole groups. In lines its cut-off last line
+//!   thus stays text, on one line its last one to three characters.
 //!
 //! Base64 counts in each of its [`Form`]s: the standard or the URL alphabet, with or without
 //! padding, `/` escaped as `\/` or not, in lines of a fixed width broken by the JSON escape
@@ -289,9 +290,9 @@ fn trimmed(run: &[u8]) -> (usize, usize) {
 /// The first image in `text`, part of a candidate: the bytes of text before it (whole lines),
 /// the bytes it takes, its form and its bytes. It starts with the first line whose first
 /// [`HEAD`] characters decode to the start of an image file and ends with its lines
-/// ([`image_end`]), else one line earlier; cut off in the middle of a group of four, it takes
-/// its whole groups. `None` when no line starts an image of at least [`MIN_CHARS`] bytes that
-/// comes back as written.
+/// ([`image_end`]), else one line earlier, else after its last whole group of four (cut off in
+/// the middle of one): the first of these that comes back as written. `None` when no line
+/// starts an image of at least [`MIN_CHARS`] bytes that comes back as written.
 fn image(text: &[u8]) -> Option<(usize, usize, Form, Vec<u8>)> {
     let start = lines(text)
         .into_iter()
