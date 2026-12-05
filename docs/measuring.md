@@ -39,6 +39,11 @@ When the whole test set takes too long, measure its fixed subset `public-agents-
 measured on a fixed sample of about 3.5 MB from the measure split of the subset with a list of
 its own ([testset.md](testset.md#fixed-sample)).
 
+Prototypes are tuned on the subset and the fixtures only. `public-agents-rest` (the files of
+`public-agents` outside the subset) and `public-agents-holdout` (a second public set,
+[testset.md](testset.md#hold-out-set)) are measured the same way, but only by the comparison
+report of all prototypes ([ADR 0026](adr/0026-hold-out-test-sets-pinned-as-lists.md)).
+
 The output holds numbers, tool names, versions and commands only, never a file name or line
 content, so it can run on private logs and be posted.
 
