@@ -13,6 +13,8 @@
 //! cargo run -q -p bench -- proto bench/fixtures/ --json > bench/tests/golden/proto-json.stdout
 //! cargo run -q -p bench -- analyze bench/fixtures/ > bench/tests/golden/analyze-table.stdout
 //! cargo run -q -p bench -- analyze bench/fixtures/ --json > bench/tests/golden/analyze-json.stdout
+//! cargo run -q -p bench -- analyze bench/fixtures/ --near-duplicates > bench/tests/golden/analyze-near-table.stdout
+//! cargo run -q -p bench -- analyze bench/fixtures/ --near-duplicates --json > bench/tests/golden/analyze-near-json.stdout
 //! ```
 //!
 //! `run-values.md` and `run-values.json` are not command output: they are what `bench run`
@@ -100,6 +102,22 @@ fn analyze_json() {
     assert_golden(
         "analyze-json.stdout",
         &["analyze", "bench/fixtures/", "--json"],
+    );
+}
+
+#[test]
+fn analyze_near_table() {
+    assert_golden(
+        "analyze-near-table.stdout",
+        &["analyze", "bench/fixtures/", "--near-duplicates"],
+    );
+}
+
+#[test]
+fn analyze_near_json() {
+    assert_golden(
+        "analyze-near-json.stdout",
+        &["analyze", "bench/fixtures/", "--near-duplicates", "--json"],
     );
 }
 

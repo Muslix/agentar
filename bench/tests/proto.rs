@@ -241,8 +241,13 @@ fn missing_directory_is_an_error() {
 
 /// Runs `bench proto <step> --prototype fields-zstd <args>`.
 fn step(step: &str, args: &[&Path]) -> Output {
+    step_of("fields-zstd", step, args)
+}
+
+/// Runs `bench proto <step> --prototype <prototype> <args>`.
+fn step_of(prototype: &str, step: &str, args: &[&Path]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_bench"))
-        .args(["proto", step, "--prototype", "fields-zstd"])
+        .args(["proto", step, "--prototype", prototype])
         .args(args)
         .output()
         .expect("the bench binary starts")
@@ -253,7 +258,14 @@ fn step(step: &str, args: &[&Path]) -> Output {
 /// packed bytes per kind of stream, which add up to the packed size.
 #[test]
 fn pack_unpack_and_train_give_every_fixture_back() {
-    let scratch = Scratch::new("pack");
+    for prototype in ["fields-zstd", "fields-delta"] {
+        give_every_fixture_back(prototype);
+    }
+}
+
+fn give_every_fixture_back(prototype: &str) {
+    let step = |name: &str, args: &[&Path]| step_of(prototype, name, args);
+    let scratch = Scratch::new(&format!("pack-{prototype}"));
     let mut fixtures = Vec::new();
     let mut dirs = vec![PathBuf::from(FIXTURES)];
     while let Some(dir) = dirs.pop() {

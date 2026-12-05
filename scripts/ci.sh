@@ -103,7 +103,7 @@ HOLDOUT_MAX_BYTES=600000000
 
 # Runs of the built-in list of bench run (bench/tools.json), checked by the acceptance: two per
 # tool, one for clp-s, which runs file by file only.
-RUNS=29
+RUNS=41
 
 usage() {
   echo "usage: scripts/ci.sh [all|docs|static|tests|acceptance|changes [<base>]|gate <result>...]" >&2
@@ -808,6 +808,8 @@ check_acceptance() {
   expect_output "${GOLDEN}/proto-json.stdout" proto bench/fixtures/ --json
   expect_output "${GOLDEN}/analyze-table.stdout" analyze bench/fixtures/
   expect_output "${GOLDEN}/analyze-json.stdout" analyze bench/fixtures/ --json
+  expect_output "${GOLDEN}/analyze-near-table.stdout" analyze bench/fixtures/ --near-duplicates
+  expect_output "${GOLDEN}/analyze-near-json.stdout" analyze bench/fixtures/ --near-duplicates --json
 
   check_fetch_acceptance
   check_run_acceptance

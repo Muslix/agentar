@@ -51,7 +51,7 @@ content, so it can run on private logs and be posted.
 
 The built-in list is [`bench/tools.json`](../bench/tools.json); `--tools <FILE>` reads another
 file with the same layout. The commands are those of [competitors](competitors.md); the last
-three entries are the field-stream prototype of this repository (`bench proto`, see
+six entries are the field-stream prototypes of this repository (`bench proto`, see
 [Prototype](#prototype)). brotli, bsc, PPMd and zpaq are strong text compressors that know
 nothing about JSON: reference points for the size
 ([ADR 0023](adr/0023-stronger-text-compressors-in-the-bar.md)). zpaq unpacks as slowly as it
@@ -75,6 +75,9 @@ measure the subset, or the whole set with a shorter list.
 | `bench proto, zstd -19 per stream` | all | the prototype: field streams, long strings stored once, codes, base64 as binary, each stream zstd -19 on its own |
 | `bench proto, zstd -19 per stream (measure split)` | measure | the same, on the files the dictionary is measured on |
 | `bench proto, zstd -19 per stream -D 110 KiB` | measure | the same, every stream with one dictionary of at most 110 KiB trained on the streams of the samples |
+| `bench proto deltas, zstd -19 per stream` | all | prototype A: as the prototype, and a long string close to an earlier one as a delta against it |
+| `bench proto deltas, zstd -19 per stream (measure split)` | measure | the same, on the files the dictionary is measured on |
+| `bench proto deltas, zstd -19 per stream -D 110 KiB` | measure | the same, with one dictionary of at most 110 KiB trained on its streams |
 
 OpenZL's trained compressor (`$DICT.zli`) is only needed to pack, so the `lz` entry writes an
 empty `$DICT` and its dictionary counts 0 bytes. Its training runs on one thread for at most
@@ -250,6 +253,26 @@ counts the file or the run as failed.
 `bench proto train` trains one zstd dictionary on the streams of the samples; it
 writes an empty one when zstd finds the samples too few, so `dictionary_bytes` shows it. Pack,
 unpack and train run in one thread, like the other entries.
+
+Prototype A, `fields-delta`, packs as prototype 1, but keeps a long string close to an earlier
+one as a delta against it ([ADR 0029](adr/0029-near-duplicate-long-strings-as-deltas.md)): the
+most similar earlier long string of the store is found with MinHash as in
+`bench analyze --near-duplicates`, and the string becomes copies of at least 128 bytes from it
+and the bytes between them, if the copies hold at least half of it. The bytes between go to the
+text of the store, the copies to a third stream of the store; both count as `store`. A
+reference always points back, so new strings could be appended. Strings with base64 stay as
+in prototype 1.
+
+Prototype A, `fields-lz`, packs as `fields-delta`, with two changes
+([ADR 0030](adr/0030-best-lz-method-per-stream-and-an-ordered-store.md)). Each frame (every
+stream, the store and the tar headers) is compressed with zstd -19 as above, with LZMA2 (the
+method of `xz`, preset 9 with the match search of `xz -9e`, a dictionary of up to 64 MiB) and
+with brotli (quality 11, a window of up to 1 GiB as `--large_window=30`), and the smallest is
+kept; the dictionary of `bench proto train` serves only zstd. The store keeps its long strings
+by field path instead of in the order first seen: the strings each path refers to first, path
+by path, and inside a path each string after the most similar earlier one (MinHash, as for the
+deltas); the value streams name them by their new numbers. The kind byte of each frame says
+which method packed it, so unpacking needs no choice of its own.
 
 ## `values.json`
 

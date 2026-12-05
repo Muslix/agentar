@@ -41,6 +41,31 @@
       "train": "bench proto train --prototype fields-zstd \"$SAMPLES\" \"$DICT\"",
       "pack": "bench proto pack --prototype fields-zstd --dict \"$DICT\" --streams \"$STREAMS\" \"$IN\" \"$OUT\"",
       "unpack": "bench proto unpack --prototype fields-zstd --dict \"$DICT\" \"$IN\" \"$OUT\""
+    },
+    {
+      "name": "bench proto deltas, zstd -19 per stream",
+      "version": "bench --version",
+      "threads": 1,
+      "files": "all",
+      "pack": "bench proto pack --prototype fields-delta --streams \"$STREAMS\" \"$IN\" \"$OUT\"",
+      "unpack": "bench proto unpack --prototype fields-delta \"$IN\" \"$OUT\""
+    },
+    {
+      "name": "bench proto deltas, zstd -19 per stream (measure split)",
+      "version": "bench --version",
+      "threads": 1,
+      "files": "measure",
+      "pack": "bench proto pack --prototype fields-delta --streams \"$STREAMS\" \"$IN\" \"$OUT\"",
+      "unpack": "bench proto unpack --prototype fields-delta \"$IN\" \"$OUT\""
+    },
+    {
+      "name": "bench proto deltas, zstd -19 per stream -D 110 KiB",
+      "version": "bench --version",
+      "threads": 1,
+      "files": "measure",
+      "train": "bench proto train --prototype fields-delta \"$SAMPLES\" \"$DICT\"",
+      "pack": "bench proto pack --prototype fields-delta --dict \"$DICT\" --streams \"$STREAMS\" \"$IN\" \"$OUT\"",
+      "unpack": "bench proto unpack --prototype fields-delta --dict \"$DICT\" \"$IN\" \"$OUT\""
     }
   ]
 }

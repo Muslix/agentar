@@ -1,12 +1,16 @@
 //! The store of long strings: every string value with at least [`MIN_LEN`] bytes between its
 //! quotes is kept once, found again by its BLAKE3, and its value stream holds only a reference
 //! to it. One store serves every file of a source, so a string shared by lines or by files is
-//! stored once. Pure: knows no files.
+//! stored once. Prototype A keeps an entry close to an earlier one as a delta against it
+//! ([`delta`], ADR 0029), and can keep the entries by field path with similar ones next to each
+//! other ([`Store::order`], ADR 0030). Pure: knows no files.
 
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
 
+use super::delta::{self, Earlier};
 use super::{base64, bytes};
+use crate::minhash::{self, Index};
 
 /// A string value is long when the bytes between its quotes, as written, are at least this
 /// many.
@@ -18,6 +22,9 @@ const REFERENCE: u8 = 0x00;
 
 /// Marks an entry with base64 in the stream of the store; an entry as written starts with `"`.
 const BASE64: u8 = 0x01;
+
+/// Marks an entry kept as a delta in the stream of the store; its inserted bytes follow.
+const DELTA: u8 = 0x02;
 
 /// Every long string once, as written with its quotes and escapes, in the order first seen.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -100,24 +107,41 @@ impl Store {
     /// base64 as [`BASE64`] and the part before the base64; `binary` holds the bytes of each
     /// such base64, its length first ([`bytes::put_len`]).
     pub fn encode(&self) -> (Vec<u8>, Vec<u8>) {
-        let (mut text, mut binary) = (Vec::new(), Vec::new());
+        let mut streams = Encoded::default();
         for entry in &self.entries {
-            match base64::split(entry) {
-                Some((before, bytes)) => {
-                    text.push(BASE64);
-                    text.extend_from_slice(entry.get(..before).unwrap_or_default());
-                    bytes::put_len(&mut binary, bytes.len());
-                    binary.extend_from_slice(&bytes);
-                }
-                None => text.extend_from_slice(entry),
+            if !streams.push_base64(entry) {
+                streams.push_text(entry, None);
             }
-            text.push(b'\n');
         }
-        (text, binary)
+        (streams.text, streams.binary)
+    }
+
+    /// The store as three streams to keep, as [`Self::encode`], but an entry without base64
+    /// that is close to an earlier one is [`DELTA`] and the bytes its delta inserts in `text`;
+    /// `copies` holds per delta how many entries back its earlier entry is, then its copies
+    /// ([`delta`]).
+    pub fn encode_deltas(&self) -> (Vec<u8>, Vec<u8>, Vec<u8>) {
+        let mut streams = Encoded::default();
+        let mut earlier = Earlier::default();
+        for (number, entry) in self.entries.iter().enumerate() {
+            if !streams.push_base64(entry) {
+                let found = earlier.delta(number, entry, &self.entries);
+                let back =
+                    found.map(|(reference, delta)| (number.saturating_sub(reference), delta));
+                streams.push_text(entry, back);
+            }
+        }
+        (streams.text, streams.binary, streams.copies)
     }
 
     /// The store that [`Self::encode`] wrote, `None` when a stream is broken.
-    pub fn decode(text: &[u8], mut binary: &[u8]) -> Option<Self> {
+    pub fn decode(text: &[u8], binary: &[u8]) -> Option<Self> {
+        Self::decode_deltas(text, binary, &[])
+    }
+
+    /// The store that [`Self::encode_deltas`] wrote, `None` when a stream is broken or a delta
+    /// refers to no earlier entry.
+    pub fn decode_deltas(text: &[u8], mut binary: &[u8], mut copies: &[u8]) -> Option<Self> {
         let mut store = Self::default();
         for record in text.split_inclusive(|&byte| byte == b'\n') {
             let entry = record.strip_suffix(b"\n")?;
@@ -126,6 +150,12 @@ impl Store {
                     let len = bytes::take_len(&mut binary)?;
                     base64::join(before, bytes::take(&mut binary, len)?)
                 }
+                Some((&DELTA, inserted)) => {
+                    let back = bytes::take_len(&mut copies)?;
+                    let earlier = store.entries.len().checked_sub(back)?;
+                    let reference = store.entries.get(earlier)?;
+                    delta::apply(reference, &mut copies, inserted)?
+                }
                 _ => entry.to_vec(),
             };
             store
@@ -133,7 +163,45 @@ impl Store {
                 .insert(blake3::hash(&entry), store.entries.len());
             store.entries.push(entry);
         }
-        binary.is_empty().then_some(store)
+        (binary.is_empty() && copies.is_empty()).then_some(store)
+    }
+}
+
+/// The streams of a store being encoded.
+#[derive(Debug, Default)]
+struct Encoded {
+    text: Vec<u8>,
+    binary: Vec<u8>,
+    copies: Vec<u8>,
+}
+
+impl Encoded {
+    /// Adds `entry` with its base64 as binary; `false`, adding nothing, when it holds none.
+    fn push_base64(&mut self, entry: &[u8]) -> bool {
+        let Some((before, bytes)) = base64::split(entry) else {
+            return false;
+        };
+        self.text.push(BASE64);
+        self.text
+            .extend_from_slice(entry.get(..before).unwrap_or_default());
+        self.text.push(b'\n');
+        bytes::put_len(&mut self.binary, bytes.len());
+        self.binary.extend_from_slice(&bytes);
+        true
+    }
+
+    /// Adds `entry`, which holds no base64, as the delta `found` names (how many entries back
+    /// its earlier entry is, and the delta), else as it is.
+    fn push_text(&mut self, entry: &[u8], found: Option<(usize, delta::Delta)>) {
+        if let Some((back, delta)) = found {
+            self.text.push(DELTA);
+            self.text.extend_from_slice(&delta.inserted);
+            bytes::put_len(&mut self.copies, back);
+            self.copies.extend_from_slice(&delta.copies);
+        } else {
+            self.text.extend_from_slice(entry);
+        }
+        self.text.push(b'\n');
     }
 }
 
@@ -145,6 +213,110 @@ fn len_u64(len: usize) -> u64 {
 /// Whether `value` is a string with at least [`MIN_LEN`] bytes between its quotes.
 fn is_long(value: &[u8]) -> bool {
     value.first() == Some(&b'"') && value.len().saturating_sub(2) >= MIN_LEN
+}
+
+impl Store {
+    /// Every entry number once, in the order prototype A keeps the store in: group by group, an
+    /// entry in the first of `groups` that names it, then the entries no group names as one
+    /// group more. Inside a group an entry follows the most similar earlier entry of the group ([`Index::closest`])
+    /// and the entries that follow that one already, so similar strings sit together; an entry
+    /// with base64 or without a similar one starts a family of its own. Every entry comes after
+    /// the one it follows, so a delta against it still points back.
+    pub fn order(&self, groups: &[Vec<usize>]) -> Vec<usize> {
+        let mut placed = vec![false; self.entries.len()];
+        let mut order = Vec::with_capacity(self.entries.len());
+        let rest: Vec<usize> = (0..self.entries.len()).collect();
+        for group in groups.iter().chain([&rest]) {
+            let fresh: Vec<usize> = group
+                .iter()
+                .copied()
+                .filter(|&number| {
+                    placed
+                        .get_mut(number)
+                        .is_some_and(|seen| !std::mem::replace(seen, true))
+                })
+                .collect();
+            order.extend(self.families(&fresh));
+        }
+        order
+    }
+
+    /// The entries `group` names, each family together in the order of its first entry, and
+    /// inside a family each entry after the one it is most similar to.
+    fn families(&self, group: &[usize]) -> Vec<usize> {
+        let mut index = Index::default();
+        let mut indexed = Vec::new();
+        let mut roots = Vec::new();
+        let mut children: HashMap<usize, Vec<usize>> = HashMap::new();
+        for (at, entry) in group
+            .iter()
+            .map(|&number| self.entries.get(number))
+            .enumerate()
+        {
+            let Some(entry) = entry.filter(|entry| base64::split(entry).is_none()) else {
+                roots.push(at);
+                continue;
+            };
+            let signature = index.signature(&minhash::shingles(entry));
+            match index.closest(&signature).and_then(|id| indexed.get(id)) {
+                Some(&parent) => children.entry(parent).or_default().push(at),
+                None => roots.push(at),
+            }
+            index.insert(&signature);
+            indexed.push(at);
+        }
+        let mut order = Vec::with_capacity(group.len());
+        let mut next: Vec<usize> = roots.into_iter().rev().collect();
+        while let Some(at) = next.pop() {
+            order.extend(group.get(at));
+            next.extend(children.remove(&at).into_iter().flatten().rev());
+        }
+        order
+    }
+
+    /// The store with its entries in `order`, entry numbers as [`Self::order`] gives them, and
+    /// for each old entry number its new one.
+    pub fn reordered(&self, order: &[usize]) -> (Self, Vec<usize>) {
+        let mut store = Self::default();
+        let mut new = vec![0; self.entries.len()];
+        let mut unused = 0;
+        for (position, (number, entry)) in order
+            .iter()
+            .filter_map(|&number| Some((number, self.entries.get(number)?)))
+            .enumerate()
+        {
+            *new.get_mut(number).unwrap_or(&mut unused) = position;
+            store.numbers.insert(blake3::hash(entry), position);
+            store.entries.push(entry.clone());
+        }
+        (store, new)
+    }
+}
+
+/// The entry number a record of a value stream refers to, `None` when it is no reference.
+pub fn referenced(record: &[u8]) -> Option<usize> {
+    match record.split_first() {
+        Some((&REFERENCE, digits)) => number(digits),
+        _ => None,
+    }
+}
+
+/// `text`, the records of a value stream each followed by a newline, with every reference
+/// naming the entry number that `new` gives for its old one.
+pub fn renumbered(text: &[u8], new: &[usize]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(text.len());
+    for record in text.split_inclusive(|&byte| byte == b'\n') {
+        let bare = record.strip_suffix(b"\n").unwrap_or(record);
+        match referenced(bare).and_then(|number| new.get(number)) {
+            Some(number) => {
+                out.push(REFERENCE);
+                out.extend_from_slice(number.to_string().as_bytes());
+                out.push(b'\n');
+            }
+            None => out.extend_from_slice(record),
+        }
+    }
+    out
 }
 
 /// The entry number in the digits of a reference.
@@ -163,6 +335,57 @@ mod tests {
     /// A string value as written with `len` bytes between its quotes.
     fn string(fill: char, len: usize) -> Vec<u8> {
         format!("\"{}\"", fill.to_string().repeat(len)).into_bytes()
+    }
+
+    /// Prototype A keeps the entries group by group, an entry after the most similar earlier
+    /// one of its group; base64 starts a family of its own, and the entries no group names come
+    /// last, in their order.
+    #[test]
+    fn entries_are_ordered_by_group_and_then_by_similarity() {
+        let (a, b) = (quoted(&letters(600, 1)), quoted(&letters(600, 2)));
+        let (mut a_edited, mut b_edited) = (a.clone(), b.clone());
+        a_edited.splice(300..305, *b"EDIT");
+        b_edited.splice(100..101, *b"X");
+        let image = format!("\"data:image/png;base64,{}\"", "aGk1".repeat(40)).into_bytes();
+        let mut store = Store::default();
+        for entry in [
+            &a,
+            &b,
+            &a_edited,
+            &image,
+            &b_edited,
+            &quoted(&letters(600, 3)),
+        ] {
+            store.reference(entry).unwrap();
+        }
+        let groups = [vec![1, 0, 2, 99, 4, 1], vec![3, 4, 0]];
+        let order = store.order(&groups);
+        assert_eq!(order, [1, 4, 0, 2, 3, 5]);
+        let (reordered, new) = store.reordered(&order);
+        assert_eq!(new, [2, 0, 3, 4, 1, 5]);
+        for (position, &number) in order.iter().enumerate() {
+            assert_eq!(reordered.entries[position], store.entries[number]);
+            let reference = format!("\0{position}");
+            assert_eq!(
+                reordered.value(reference.as_bytes()),
+                Some(store.entries[number].as_slice())
+            );
+        }
+        // Found again by its hash under its new number.
+        let mut found = reordered.clone();
+        assert_eq!(found.reference(&a_edited), Some(b"\x003".to_vec()));
+        assert_eq!(found, reordered);
+        // The entries no group names are one group more.
+        assert_eq!(store.order(&[]), [0, 2, 1, 4, 3, 5]);
+    }
+
+    #[test]
+    fn references_in_a_value_stream_are_renumbered() {
+        assert_eq!(referenced(b"\x0012"), Some(12));
+        assert_eq!(referenced(b"\"x\""), None);
+        let text = b"\x001\n\"plain\"\n\x005\n\x0042\n";
+        let new = [3, 0, 1, 2, 4, 5];
+        assert_eq!(renumbered(text, &new), b"\x000\n\"plain\"\n\x005\n\x0042\n");
     }
 
     #[test]
@@ -234,7 +457,107 @@ mod tests {
         }
     }
 
+    /// A long string as written: `body` between quotes.
+    fn quoted(body: &[u8]) -> Vec<u8> {
+        [&b"\""[..], body, b"\""].concat()
+    }
+
+    /// `len` invented lowercase letters and spaces from a simple generator seeded with `seed`:
+    /// no run of 16 of them repeats by chance.
+    fn letters(len: usize, seed: u64) -> Vec<u8> {
+        let mut state = seed;
+        (0..len)
+            .map(|_| {
+                state = state
+                    .wrapping_mul(6_364_136_223_846_793_005)
+                    .wrapping_add(1_442_695_040_888_963_407);
+                match u8::try_from(state.wrapping_shr(59)).unwrap() {
+                    26.. => b' ',
+                    letter => b'a'.wrapping_add(letter),
+                }
+            })
+            .collect()
+    }
+
+    /// The store with the long strings `values`, as written, added in order.
+    fn store_of(values: &[Vec<u8>]) -> Store {
+        let mut store = Store::default();
+        for value in values {
+            store.reference(value).unwrap();
+        }
+        store
+    }
+
+    /// The records of the text stream of a store that hold a delta.
+    fn deltas(text: &[u8]) -> usize {
+        text.split_inclusive(|&byte| byte == b'\n')
+            .filter(|record| record.first() == Some(&DELTA))
+            .count()
+    }
+
+    /// An entry edited from an earlier one and an entry edited from that one are deltas; the
+    /// entry with base64 between them is no reference and stays binary.
+    #[test]
+    fn a_delta_of_a_delta_comes_back() {
+        let first = letters(600, 1);
+        let mut second = first.clone();
+        second.splice(100..110, *b"FIRST EDIT");
+        let mut third = second.clone();
+        third.splice(400..400, *b"SECOND EDIT");
+        let image = format!("\"data:image/png;base64,{}\"", "aGk1".repeat(100)).into_bytes();
+        let store = store_of(&[quoted(&first), image, quoted(&second), quoted(&third)]);
+        let (text, binary, copies) = store.encode_deltas();
+        assert_eq!(deltas(&text), 2);
+        assert_ne!(binary, Vec::<u8>::new());
+        // The second entry refers to the first, two entries back, past the image.
+        assert_eq!(copies.first(), Some(&2));
+        assert_eq!(Store::decode_deltas(&text, &binary, &copies), Some(store));
+        // Prototype 1 knows no deltas.
+        assert_eq!(Store::decode(&text, &binary), None);
+    }
+
+    /// A delta that refers to itself or to an entry before the first, a delta without copies
+    /// and copies left over are refused.
+    #[test]
+    fn deltas_that_refer_to_no_earlier_entry_are_refused() {
+        let first = quoted(&letters(200, 2));
+        let text = [&first[..], b"\n", &[DELTA], b"x\n"].concat();
+        let back = Store::decode_deltas(&text, b"", &[1, 0]).unwrap();
+        assert_eq!(back.entries, [first, b"x".to_vec()]);
+        for copies in [&[0, 0][..], &[2, 0], b"", &[1, 0, 7]] {
+            assert_eq!(Store::decode_deltas(&text, b"", copies), None, "{copies:?}");
+        }
+    }
+
     proptest! {
+        #[test]
+        fn entries_edited_from_earlier_ones_come_back(
+            seed in any::<u64>(),
+            edits in prop::collection::vec(
+                (
+                    any::<prop::sample::Index>(),
+                    prop::collection::vec((any::<prop::sample::Index>(), 0_usize..20, "[A-Z]{0,12}"), 0..4),
+                ),
+                1..6,
+            ),
+        ) {
+            // Long enough for copies; the edits can shorten it by 380 bytes at most.
+            let mut bodies = vec![letters(2 * delta::MIN_COPY + 200, seed)];
+            for (from, changes) in edits {
+                let mut body = from.get(&bodies).clone();
+                for (at, cut, insert) in changes {
+                    let at = at.index(body.len());
+                    let end = at.saturating_add(cut).min(body.len());
+                    body.splice(at..end, insert.into_bytes());
+                }
+                bodies.push(body);
+            }
+            let values: Vec<Vec<u8>> = bodies.iter().map(|body| quoted(body)).collect();
+            let store = store_of(&values);
+            let (text, binary, copies) = store.encode_deltas();
+            prop_assert_eq!(Store::decode_deltas(&text, &binary, &copies), Some(store));
+        }
+
         #[test]
         fn every_long_string_is_stored_once_and_every_value_comes_back(
             values in prop::collection::vec(prop_oneof![

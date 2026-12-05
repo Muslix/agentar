@@ -9,6 +9,7 @@ mod analyze;
 mod fetch;
 mod images;
 mod inventory;
+mod minhash;
 mod proto;
 mod report;
 mod run;
@@ -65,6 +66,13 @@ enum Command {
     /// line that is not JSON (or nested deeper than 128 levels) counts as lines not JSON.
     /// Base64 images (`"data":"..."` with 1000 or more base64 characters) are counted apart from
     /// the classes, with their bytes and share.
+    ///
+    /// With --near-duplicates it sorts the long strings of each source instead, each source on
+    /// its own: exact duplicates of an earlier long string, near duplicates by the difference to
+    /// the most similar earlier one (one minus the Jaccard similarity of their 8-byte shingles,
+    /// found with MinHash): under 10 % or 10 to 30 %, and new ones. Every long string that is
+    /// not an exact duplicate is compressed with zstd -19 alone, a near one also with the
+    /// earlier string as prefix (its delta, if that is smaller).
     ///
     /// Prints numbers and source names only, never file names or line content.
     Analyze(analyze::Args),
@@ -132,9 +140,10 @@ enum Command {
     /// Prints numbers and source names only, never file names or line content. Fails when a
     /// file does not come back byte for byte.
     ///
-    /// `bench proto pack`, `unpack` and `train` are the prototype as a packer, which
+    /// `bench proto pack`, `unpack` and `train` are the prototypes as packers, which
     /// `bench run` measures (bench/tools.json): every stream compressed with zstd -19 on its
-    /// own, with or without a dictionary.
+    /// own, with or without a dictionary; prototype A keeps a long string close to an earlier
+    /// one as a delta against it.
     Proto(proto::Args),
 }
 

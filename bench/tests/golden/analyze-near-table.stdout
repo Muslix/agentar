@@ -1,0 +1,47 @@
+## agent-a
+
+2 files, 4471 bytes, long strings 13.0 % of them.
+
+| long strings          | strings | bytes |   share | zstd alone | zstd with deltas | saved |
+| :-------------------- | ------: | ----: | ------: | ---------: | ---------------: | ----: |
+| exact duplicates      |       2 |   163 |  28.0 % |          - |                - |     - |
+| difference under 10 % |       0 |     0 |   0.0 % |          0 |                0 |     - |
+| difference 10 to 30 % |       0 |     0 |   0.0 % |          0 |                0 |     - |
+| new                   |       5 |   420 |  72.0 % |        414 |              414 | 0.0 % |
+| all                   |       7 |   583 | 100.0 % |        414 |              414 | 0.0 % |
+
+## agent-b
+
+1 files, 1892 bytes, long strings 8.0 % of them.
+
+| long strings          | strings | bytes |   share | zstd alone | zstd with deltas | saved |
+| :-------------------- | ------: | ----: | ------: | ---------: | ---------------: | ----: |
+| exact duplicates      |       0 |     0 |   0.0 % |          - |                - |     - |
+| difference under 10 % |       0 |     0 |   0.0 % |          0 |                0 |     - |
+| difference 10 to 30 % |       0 |     0 |   0.0 % |          0 |                0 |     - |
+| new                   |       2 |   151 | 100.0 % |        143 |              143 | 0.0 % |
+| all                   |       2 |   151 | 100.0 % |        143 |              143 | 0.0 % |
+
+## agent-c
+
+2 files, 2459 bytes, long strings 6.2 % of them.
+
+| long strings          | strings | bytes |   share | zstd alone | zstd with deltas | saved |
+| :-------------------- | ------: | ----: | ------: | ---------: | ---------------: | ----: |
+| exact duplicates      |       0 |     0 |   0.0 % |          - |                - |     - |
+| difference under 10 % |       0 |     0 |   0.0 % |          0 |                0 |     - |
+| difference 10 to 30 % |       0 |     0 |   0.0 % |          0 |                0 |     - |
+| new                   |       2 |   152 | 100.0 % |        153 |              153 | 0.0 % |
+| all                   |       2 |   152 | 100.0 % |        153 |              153 | 0.0 % |
+
+## total
+
+5 files, 8822 bytes, long strings 10.0 % of them.
+
+| long strings          | strings | bytes |   share | zstd alone | zstd with deltas | saved |
+| :-------------------- | ------: | ----: | ------: | ---------: | ---------------: | ----: |
+| exact duplicates      |       2 |   163 |  18.4 % |          - |                - |     - |
+| difference under 10 % |       0 |     0 |   0.0 % |          0 |                0 |     - |
+| difference 10 to 30 % |       0 |     0 |   0.0 % |          0 |                0 |     - |
+| new                   |       9 |   723 |  81.6 % |        710 |              710 | 0.0 % |
+| all                   |      11 |   886 | 100.0 % |        710 |              710 | 0.0 % |

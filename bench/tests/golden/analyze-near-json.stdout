@@ -1,0 +1,143 @@
+{
+  "sources": [
+    {
+      "source": "agent-a",
+      "files": 2,
+      "bytes": 4471,
+      "long_strings": {
+        "strings": 7,
+        "bytes": 583,
+        "zstd_alone": 414,
+        "zstd_delta": 414
+      },
+      "exact_duplicates": {
+        "strings": 2,
+        "bytes": 163,
+        "zstd_alone": 0,
+        "zstd_delta": 0
+      },
+      "difference_under_10": {
+        "strings": 0,
+        "bytes": 0,
+        "zstd_alone": 0,
+        "zstd_delta": 0
+      },
+      "difference_10_to_30": {
+        "strings": 0,
+        "bytes": 0,
+        "zstd_alone": 0,
+        "zstd_delta": 0
+      },
+      "new": {
+        "strings": 5,
+        "bytes": 420,
+        "zstd_alone": 414,
+        "zstd_delta": 414
+      }
+    },
+    {
+      "source": "agent-b",
+      "files": 1,
+      "bytes": 1892,
+      "long_strings": {
+        "strings": 2,
+        "bytes": 151,
+        "zstd_alone": 143,
+        "zstd_delta": 143
+      },
+      "exact_duplicates": {
+        "strings": 0,
+        "bytes": 0,
+        "zstd_alone": 0,
+        "zstd_delta": 0
+      },
+      "difference_under_10": {
+        "strings": 0,
+        "bytes": 0,
+        "zstd_alone": 0,
+        "zstd_delta": 0
+      },
+      "difference_10_to_30": {
+        "strings": 0,
+        "bytes": 0,
+        "zstd_alone": 0,
+        "zstd_delta": 0
+      },
+      "new": {
+        "strings": 2,
+        "bytes": 151,
+        "zstd_alone": 143,
+        "zstd_delta": 143
+      }
+    },
+    {
+      "source": "agent-c",
+      "files": 2,
+      "bytes": 2459,
+      "long_strings": {
+        "strings": 2,
+        "bytes": 152,
+        "zstd_alone": 153,
+        "zstd_delta": 153
+      },
+      "exact_duplicates": {
+        "strings": 0,
+        "bytes": 0,
+        "zstd_alone": 0,
+        "zstd_delta": 0
+      },
+      "difference_under_10": {
+        "strings": 0,
+        "bytes": 0,
+        "zstd_alone": 0,
+        "zstd_delta": 0
+      },
+      "difference_10_to_30": {
+        "strings": 0,
+        "bytes": 0,
+        "zstd_alone": 0,
+        "zstd_delta": 0
+      },
+      "new": {
+        "strings": 2,
+        "bytes": 152,
+        "zstd_alone": 153,
+        "zstd_delta": 153
+      }
+    }
+  ],
+  "total": {
+    "files": 5,
+    "bytes": 8822,
+    "long_strings": {
+      "strings": 11,
+      "bytes": 886,
+      "zstd_alone": 710,
+      "zstd_delta": 710
+    },
+    "exact_duplicates": {
+      "strings": 2,
+      "bytes": 163,
+      "zstd_alone": 0,
+      "zstd_delta": 0
+    },
+    "difference_under_10": {
+      "strings": 0,
+      "bytes": 0,
+      "zstd_alone": 0,
+      "zstd_delta": 0
+    },
+    "difference_10_to_30": {
+      "strings": 0,
+      "bytes": 0,
+      "zstd_alone": 0,
+      "zstd_delta": 0
+    },
+    "new": {
+      "strings": 9,
+      "bytes": 723,
+      "zstd_alone": 710,
+      "zstd_delta": 710
+    }
+  }
+}

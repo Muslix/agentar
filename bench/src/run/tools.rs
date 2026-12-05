@@ -179,6 +179,12 @@ mod tests {
                 "bench proto, zstd -19 per stream",
                 "bench proto, zstd -19 per stream (measure split)",
                 "bench proto, zstd -19 per stream -D 110 KiB",
+                "bench proto deltas, zstd -19 per stream",
+                "bench proto deltas, zstd -19 per stream (measure split)",
+                "bench proto deltas, zstd -19 per stream -D 110 KiB",
+                "bench proto lz, best of zstd, LZMA2, brotli per stream",
+                "bench proto lz, best of zstd, LZMA2, brotli per stream (measure split)",
+                "bench proto lz, best of zstd, LZMA2, brotli per stream -D 110 KiB",
             ]
         );
         assert!(tools.iter().all(|tool| tool.threads == 1));
