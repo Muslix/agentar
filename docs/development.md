@@ -151,7 +151,12 @@ a trained dictionary, and `values.json` gets its counts on the test set
 [ADR 0029](adr/0029-near-duplicate-long-strings-as-deltas.md)), and `fields-lz` keeps the
 store ordered by field path and similarity and packs each stream with the smallest of zstd,
 LZMA2 and brotli (`bench/src/proto/lz.rs`,
-[ADR 0030](adr/0030-best-lz-method-per-stream-and-an-ordered-store.md)). A new prototype is a
+[ADR 0030](adr/0030-best-lz-method-per-stream-and-an-ordered-store.md)). Prototype B starts
+with its core (`bench/src/proto/cm.rs`): a binary arithmetic coder on 32-bit integers and a
+model that predicts every bit from contexts of order 1 to 4 and mixes them with fixed weights,
+integers only; `bench proto bits <file>` codes every stream of `fields-zstd` with it and with
+zstd -19 and prints bits per byte per kind of stream
+([ADR 0031](adr/0031-context-mixing-core-for-prototype-b.md)). A new prototype is a
 type that implements the trait, a name in `Name`, and entries in `bench/tools.json`; a test
 fails until it has entries that pack, unpack and train through it.
 

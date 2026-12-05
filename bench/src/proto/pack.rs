@@ -218,37 +218,13 @@ pub fn train(samples: &[Vec<u8>], variant: Variant) -> Vec<u8> {
 
 /// The packed bytes of `split`, counted by kind of stream.
 fn encode(split: &Split, dict: &[u8], variant: Variant) -> io::Result<Packed> {
-    let parts = split.streams.parts();
-    let mut index = vec![split.shape];
-    put_len(&mut index, split.members.len());
-    for &(lines, unterminated) in &split.members {
-        put_len(&mut index, lines);
-        index.push(u8::from(unterminated));
-    }
-    put_len(&mut index, parts.len());
-    for (name, _) in &parts {
-        put_len(&mut index, name.len());
-        index.extend_from_slice(name);
-    }
+    let index = index(split);
     let store = variant.encode(&split.store);
-    let mut compressor = zstd::bulk::Compressor::with_dictionary(LEVEL, dict)?;
-    for parameter in [
-        CParameter::EnableLongDistanceMatching(true),
-        CParameter::WindowLog(WINDOW_LOG),
-        CParameter::ContentSizeFlag(false),
-        CParameter::DictIdFlag(false),
-    ] {
-        compressor.set_parameter(parameter)?;
-    }
+    let mut compressor = compressor(dict)?;
     let mut out = variant.magic().to_vec();
     let mut streams = StreamBytes::default();
     streams.add(Kind::Index, out.len());
-    let fixed = [(Kind::Index, index.as_slice()), (Kind::Tar, &split.frame)];
-    for (stream, bytes) in fixed
-        .into_iter()
-        .chain(store.iter().map(|bytes| (Kind::Store, bytes.as_slice())))
-        .chain(parts.iter().map(|(name, bytes)| (kind_of(name), *bytes)))
-    {
+    for (stream, bytes) in frames(split, &index, &store) {
         let start = out.len();
         let mut best = (STORED, bytes.to_vec());
         let mut candidates = vec![(ZSTD, compressor.compress(bytes)?)];
@@ -272,6 +248,71 @@ fn encode(split: &Split, dict: &[u8], variant: Variant) -> io::Result<Packed> {
         bytes: out,
         streams,
     })
+}
+
+/// Calls `visit` with every stream of `input` as prototype 1 splits it, with the kind of stream
+/// it holds, in the order of its packed file: the bytes [`pack`] compresses frame by frame.
+pub fn each_stream(
+    input: &[u8],
+    mut visit: impl FnMut(Kind, &[u8]) -> io::Result<()>,
+) -> io::Result<()> {
+    let split = Split::new(input, Variant::Whole);
+    let index = index(&split);
+    let store = Variant::Whole.encode(&split.store);
+    for (kind, bytes) in frames(&split, &index, &store) {
+        visit(kind, bytes)?;
+    }
+    Ok(())
+}
+
+/// The zstd compressor of every frame: [`LEVEL`], long-distance matching and a window of up to
+/// 2 GiB, `dict` (none when empty), no content size and no dictionary ID in the frame.
+pub fn compressor(dict: &[u8]) -> io::Result<zstd::bulk::Compressor<'static>> {
+    let mut compressor = zstd::bulk::Compressor::with_dictionary(LEVEL, dict)?;
+    for parameter in [
+        CParameter::EnableLongDistanceMatching(true),
+        CParameter::WindowLog(WINDOW_LOG),
+        CParameter::ContentSizeFlag(false),
+        CParameter::DictIdFlag(false),
+    ] {
+        compressor.set_parameter(parameter)?;
+    }
+    Ok(compressor)
+}
+
+/// The index of `split`: its shape, per member its lines and whether its last line has no
+/// newline, then the names of the streams.
+fn index(split: &Split) -> Vec<u8> {
+    let mut index = vec![split.shape];
+    put_len(&mut index, split.members.len());
+    for &(lines, unterminated) in &split.members {
+        put_len(&mut index, lines);
+        index.push(u8::from(unterminated));
+    }
+    let parts = split.streams.parts();
+    put_len(&mut index, parts.len());
+    for (name, _) in &parts {
+        put_len(&mut index, name.len());
+        index.extend_from_slice(name);
+    }
+    index
+}
+
+/// The frames of `split` before compression, each with the kind of stream it holds, in the
+/// order of the packed file: the index, the tar headers, the store, then every stream.
+fn frames<'a>(split: &'a Split, index: &'a [u8], store: &'a [Vec<u8>]) -> Vec<(Kind, &'a [u8])> {
+    let fixed = [(Kind::Index, index), (Kind::Tar, split.frame.as_slice())];
+    fixed
+        .into_iter()
+        .chain(store.iter().map(|bytes| (Kind::Store, bytes.as_slice())))
+        .chain(
+            split
+                .streams
+                .parts()
+                .into_iter()
+                .map(|(name, bytes)| (kind_of(&name), bytes)),
+        )
+        .collect()
 }
 
 /// The kind of the stream of a part named by [`Streams::parts`].

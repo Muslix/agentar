@@ -11,6 +11,7 @@
 //! cargo run -q -p bench -- inventory bench/fixtures/ --json > bench/tests/golden/inventory-json.stdout
 //! cargo run -q -p bench -- proto bench/fixtures/ > bench/tests/golden/proto-table.stdout
 //! cargo run -q -p bench -- proto bench/fixtures/ --json > bench/tests/golden/proto-json.stdout
+//! cargo run -q -p bench -- proto bits bench/fixtures/agent-a/session-1.jsonl > bench/tests/golden/proto-bits.stdout
 //! cargo run -q -p bench -- analyze bench/fixtures/ > bench/tests/golden/analyze-table.stdout
 //! cargo run -q -p bench -- analyze bench/fixtures/ --json > bench/tests/golden/analyze-json.stdout
 //! cargo run -q -p bench -- analyze bench/fixtures/ --near-duplicates > bench/tests/golden/analyze-near-table.stdout
@@ -129,4 +130,13 @@ fn proto_table() {
 #[test]
 fn proto_json() {
     assert_golden("proto-json.stdout", &["proto", "bench/fixtures/", "--json"]);
+}
+
+/// The sizes of the context-mixing coder are its format: the same on every machine.
+#[test]
+fn proto_bits() {
+    assert_golden(
+        "proto-bits.stdout",
+        &["proto", "bits", "bench/fixtures/agent-a/session-1.jsonl"],
+    );
 }
