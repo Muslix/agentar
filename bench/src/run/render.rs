@@ -686,36 +686,72 @@ mod tests {
         );
     }
 
+    /// `values()` with `name` as every name and error, the given size, count and failure, and
+    /// train, pack and unpack times of `nanos` as `bench run` takes them (a `Duration` in
+    /// seconds): written as `values.json`, and the same read back and written again.
+    fn written_and_rewritten(
+        name: String,
+        bytes: u64,
+        nanos: [u64; 3],
+        count: Option<u64>,
+        failure: Option<String>,
+    ) -> (String, String) {
+        let [train, pack, unpack] = nanos.map(|nanos| Duration::from_nanos(nanos).as_secs_f64());
+        let mut values = values();
+        values.testset.clone_from(&name);
+        values.tools[0].version = Some(name.clone());
+        values.runs[1].outcome = Outcome::Failed {
+            error: name.clone(),
+            lost: false,
+        };
+        values.runs[0].tool = name;
+        values.runs[0].outcome = Outcome::Measured(Measured {
+            total_bytes: bytes,
+            train_seconds: Some(train),
+            pack_seconds: pack,
+            unpack_seconds: unpack,
+            search_count: count,
+            failure,
+            ..measured()
+        });
+        let text = json(&values).expect("serializable");
+        let read: Values = serde_json::from_str(&text).expect("reads back");
+        (text, json(&read).expect("serializable"))
+    }
+
     proptest! {
         /// Round trip for `bench report`: names of any characters, any sizes and counts, and
-        /// times as `bench run` takes them (a `Duration` in seconds) read back as written.
+        /// times as `bench run` takes them read back as written. Half of the times are below a
+        /// minute: without `float_roundtrip`, about one in 80 of those came back as another
+        /// float, but only one in 200 000 of times up to 11 days (LP-61).
         #[test]
         fn json_reads_back_any_values(
             name in any::<String>(),
             bytes in any::<u64>(),
-            nanos in prop::collection::vec(0_u64..1_000_000_000_000_000, 3),
+            nanos in prop::array::uniform3(prop_oneof![
+                0_u64..60_000_000_000,
+                0_u64..1_000_000_000_000_000,
+            ]),
             count in prop::option::of(any::<u64>()),
             failure in prop::option::of(any::<String>()),
         ) {
-            let seconds = |index: usize| Duration::from_nanos(nanos[index]).as_secs_f64();
-            let mut values = values();
-            values.testset.clone_from(&name);
-            values.tools[0].version = Some(name.clone());
-            values.runs[1].outcome = Outcome::Failed { error: name.clone(), lost: false };
-            values.runs[0].tool = name;
-            values.runs[0].outcome = Outcome::Measured(Measured {
-                total_bytes: bytes,
-                train_seconds: Some(seconds(0)),
-                pack_seconds: seconds(1),
-                unpack_seconds: seconds(2),
-                search_count: count,
-                failure,
-                ..measured()
-            });
-            let text = json(&values).expect("serializable");
-            let read: Values = serde_json::from_str(&text).expect("reads back");
-            prop_assert_eq!(json(&read).expect("serializable"), text);
+            let (text, again) = written_and_rewritten(name, bytes, nanos, count, failure);
+            prop_assert_eq!(again, text);
         }
+    }
+
+    /// Times read back bit for bit (LP-61, found by the property test above): 12 894 093 078 ns
+    /// are the float written as 12.894093078000001, which `serde_json` without the feature
+    /// `float_roundtrip` read back as another float, written again as 12.894093078.
+    #[test]
+    fn json_reads_back_times_bit_for_bit() {
+        let nanos = [0, 12_894_093_078, 0];
+        let (text, again) = written_and_rewritten(String::new(), 0, nanos, None, None);
+        assert!(
+            text.contains("\"pack_seconds\": 12.894093078000001,"),
+            "{text}"
+        );
+        assert_eq!(again, text);
     }
 
     #[test]
