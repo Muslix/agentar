@@ -1,0 +1,19 @@
+[package]
+name = "lm-spike"
+description = "Feasibility spike for prototype C: a small language model run with integer arithmetic only"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+clap.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+
+[lints]
+workspace = true

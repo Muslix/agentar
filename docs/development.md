@@ -169,6 +169,14 @@ type that implements the trait, a name in `Name`, and entries in `bench/tools.js
 fails until it has entries that pack, unpack and train through it (prototype B, which takes no
 dictionary, needs no train entry).
 
+### Prototype C spike (`lm-spike`)
+
+The crate `lm-spike` is the feasibility spike of prototype C: a small language model run in
+integer arithmetic only, measured on the text strings of the sample
+([ADR 0034](adr/0034-prototype-c-feasibility-of-a-small-language-model.md)). It is not part of
+`bench` and `bench` does not depend on it; its model weights stay in `testdata/`. How to fetch
+the model and measure is in [lm-spike/README.md](../lm-spike/README.md).
+
 ## Checks of the repository (`xtask`)
 
 Checks of the repository itself are subcommands of the crate `xtask`, run by
