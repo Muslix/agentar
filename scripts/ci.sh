@@ -806,6 +806,7 @@ check_acceptance() {
   expect_output "${GOLDEN}/inventory-json.stdout" inventory bench/fixtures/ --json
   expect_output "${GOLDEN}/proto-table.stdout" proto bench/fixtures/
   expect_output "${GOLDEN}/proto-json.stdout" proto bench/fixtures/ --json
+  expect_output "${GOLDEN}/proto-bits.stdout" proto bits bench/fixtures/agent-a/session-1.jsonl
   expect_output "${GOLDEN}/analyze-table.stdout" analyze bench/fixtures/
   expect_output "${GOLDEN}/analyze-json.stdout" analyze bench/fixtures/ --json
   expect_output "${GOLDEN}/analyze-near-table.stdout" analyze bench/fixtures/ --near-duplicates
