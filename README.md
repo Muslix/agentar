@@ -86,8 +86,8 @@ everything, so phase 0 now compares different ways of packing them:
 | Measuring tools | `bench`: fetch, analyze, run, report; pinned image with zstd, xz, brotli, bsc, 7-Zip, zpaq, paq8px, OpenZL, clp-s | ✅ done |
 | Prototype 1 | field streams, long strings stored once, zstd per stream | ✅ measured |
 | Wider baseline | brotli, bsc, PPMd, zpaq on the subset; paq8px as an upper bound on a sample | ✅ measured |
-| Prototype A | structure + LZ, with deltas for near-duplicate strings | planned |
-| Prototype B | structure + context mixing: bitwise prediction, arithmetic coding | planned |
+| Prototype A | structure + LZ, with deltas for near-duplicate strings | ✅ measured on the subset |
+| Prototype B | structure + context mixing: bitwise prediction, arithmetic coding | ✅ measured on the subset |
 | Prototype C | a small language model as predictor, as a limit test | planned |
 | Screenshots | a public test set with images; base64 stored as binary | planned |
 | Go/no-go | the best prototype per class of logs against the thresholds | open |
@@ -97,7 +97,7 @@ against `zstd -19 --long=31`: `zpaq -m5` (context mixing) 1.38 at 0.287 bits per
 285 s to pack and 253 s to unpack (zstd: 43 s and 0.16 s); `bsc -b1024 -e2` (block sorting) 1.08;
 `brotli -q 11 --large_window=30` 1.07; `7z -m0=PPMd -mx=9` 0.99
 ([report](results/2026-12-04-public-agents-subset-text-compressors/report.md),
-`scripts/bench-image.sh --run public-agents-subset`,
+`scripts/bench-image.sh --run public-agents-subset --tools results/tools-built-in-bar.json`,
 [ADR 0023](docs/adr/0023-stronger-text-compressors-in-the-bar.md)).
 
 How far context mixing gets, the upper bound for the prototypes: on a fixed sample of 99
@@ -107,6 +107,16 @@ tar, `paq8px -8` needs 0.415 bits per byte, 1.95 times smaller than `zstd -19 --
 0.02 s); `zpaq -m5` gets 1.34 there, `bsc` 1.08, `brotli` 1.07, `7z` PPMd 1.05, `xz -9e` 1.04
 ([report](results/2026-12-04-public-agents-subset-sample/report.md), sample and command in
 [docs/testset.md](docs/testset.md#fixed-sample)).
+
+Prototype B (field streams, each kind of stream coded by context mixing) packs the 100 MB
+subset as one tar 1.33 times smaller than `zstd -19 --long=31` at 0.297 bits per byte, and
+1.18 times file by file, but is slow: as one tar of the measure split (85 MB) it takes 198 s to
+pack and 96 s to unpack (zstd: 33 s and 0.14 s); prototype A (field streams and the best LZ
+method per stream) gets 1.17 and 1.01
+([report](results/2026-12-05-public-agents-subset-cm/report.md),
+`scripts/bench-image.sh --run public-agents-subset --tools results/tools-public-agents-subset-cm.json`,
+[ADR 0033](docs/adr/0033-prototype-b-in-bench-run.md)). On the sample above
+it needs 0.605 bits per byte, as small as `zpaq -m5` and 46 % above paq8px.
 
 The rules of the comparison, so that the winner is not just tuned to the test data: every
 prototype is measured the same way, tuned only on one subset and judged on data it never saw
@@ -123,7 +133,8 @@ Needs Rust stable (see `rust-toolchain.toml`), a C linker, and Docker for measur
 scripts/ci.sh                                       # every check that CI runs
 cargo run -p bench -- --help                        # the benchmark tool
 scripts/bench-image.sh --fetch public-agents        # download the public test set
-scripts/bench-image.sh --run public-agents-subset   # measure 100 MB with every tool
+scripts/bench-image.sh --run public-agents-subset \
+  --tools results/tools-built-in-bar.json           # measure 100 MB with the tools of the bar
 ```
 
 Checks, lint rules, coverage, the benchmark image and every `bench` command:

@@ -164,9 +164,8 @@ the repository root:
 
 ```sh
 scripts/bench-image.sh --fetch public-agents-subset-sample
-docker run --rm --network none --user "$(id -u):$(id -g)" --volume "$PWD:/work" \
-  --volume "$PWD/testdata:/work/testdata:ro" agentar-bench \
-  bench run public-agents-subset-sample --tools results/tools-public-agents-subset-sample.json
+scripts/bench-image.sh --run public-agents-subset-sample \
+  --tools results/tools-public-agents-subset-sample.json
 ```
 
 ## Rest of the set

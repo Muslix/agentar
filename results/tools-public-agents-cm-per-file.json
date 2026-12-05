@@ -1,0 +1,15 @@
+{
+  "tools": [
+    {
+      "name": "bench proto cm, context mixing per kind of stream",
+      "version": "bench --version",
+      "threads": 1,
+      "files": "all",
+      "pack": "bench proto pack --prototype fields-cm --streams \"$STREAMS\" \"$IN\" \"$OUT\"",
+      "unpack": "bench proto unpack --prototype fields-cm \"$IN\" \"$OUT\"",
+      "modes": [
+        "per-file"
+      ]
+    }
+  ]
+}

@@ -7,14 +7,18 @@
 //! path, each only when its code gives it back as written.
 //!
 //! `bench proto pack`, `unpack` and `train` run one prototype through the interface of
-//! [`prototype`], for `bench run`.
+//! [`prototype`], for `bench run`. `bench proto bits` measures the coder of prototype B on the
+//! streams of prototype 1 ([`bits`]).
 
 mod base64;
+mod bits;
 mod bytes;
+mod cm;
 mod codes;
 mod delta;
 mod json;
 mod lz;
+mod mixing;
 mod pack;
 mod prototype;
 mod render;
@@ -66,6 +70,14 @@ enum Step {
     /// Every file in SAMPLES is split as `bench proto pack` splits its input. Writes an empty
     /// dictionary when the samples are too few or too small for one.
     Train(Train),
+    /// Bits per byte of every kind of stream: the context-mixing coder against zstd -19
+    ///
+    /// Splits one file or a tar archive as `bench proto pack --prototype fields-zstd` does and
+    /// codes its streams twice, without framing: with the coder of prototype B, the streams of
+    /// a kind one after the other through one model, and with zstd -19, each stream on its own
+    /// as fields-zstd compresses it. Prints a Markdown table, numbers only. Fails when the
+    /// coder does not give a stream back byte for byte.
+    Bits(Bits),
 }
 
 /// The arguments of `pack`.
@@ -93,6 +105,13 @@ struct Files {
     output: PathBuf,
 }
 
+/// The input of `bits`.
+#[derive(Debug, Clone, PartialEq, Eq, clap::Args)]
+struct Bits {
+    /// File to read
+    input: PathBuf,
+}
+
 /// The prototype and paths of `train`.
 #[derive(Debug, Clone, PartialEq, Eq, clap::Args)]
 struct Train {
@@ -110,7 +129,7 @@ struct Train {
 /// for byte.
 pub fn run(args: &Args) -> io::Result<String> {
     if let Some(step) = &args.step {
-        return run_step(step).map(|()| String::new());
+        return run_step(step);
     }
     let dir = args.dir.clone().unwrap_or_default();
     let sources = count(&dir)
@@ -138,33 +157,46 @@ fn sum(sources: &[(String, Counts)]) -> Counts {
     total
 }
 
-/// Packs, unpacks or trains, reading and writing the files the step names.
-fn run_step(step: &Step) -> io::Result<()> {
+/// Packs, unpacks or trains, reading and writing the files the step names, or measures the
+/// file it names and returns the table to print.
+fn run_step(step: &Step) -> io::Result<String> {
     match step {
-        Step::Pack(Pack { files, streams }) => {
-            let prototype = files.prototype.prototype();
-            let packed = prototype.pack(&fs::read(&files.input)?, &dict(files)?)?;
-            let counted = serde_json::to_string(&packed.streams)?;
-            streams
-                .as_ref()
-                .map_or(Ok(()), |path| fs::write(path, counted))?;
-            fs::write(&files.output, packed.bytes)
-        }
-        Step::Unpack(files) => {
-            let prototype = files.prototype.prototype();
-            let unpacked = prototype.unpack(&fs::read(&files.input)?, &dict(files)?)?;
-            fs::write(&files.output, unpacked)
-        }
-        Step::Train(train) => {
-            let entries: io::Result<Vec<PathBuf>> = fs::read_dir(&train.samples)?
-                .map(|entry| entry.map(|entry| entry.path()))
-                .collect();
-            let mut paths = entries?;
-            paths.sort();
-            let samples: Vec<Vec<u8>> = paths.iter().map(fs::read).collect::<io::Result<_>>()?;
-            fs::write(&train.dict, train.prototype.prototype().train(&samples))
-        }
-    }
+        Step::Bits(Bits { input }) => return Ok(bits::table(&bits::bits(&fs::read(input)?)?)),
+        Step::Pack(pack) => pack_file(pack),
+        Step::Unpack(files) => unpack_file(files),
+        Step::Train(train) => train_dict(train),
+    }?;
+    Ok(String::new())
+}
+
+/// Packs the input of `pack` into its output, and writes the packed bytes per kind of stream
+/// where it says.
+fn pack_file(Pack { files, streams }: &Pack) -> io::Result<()> {
+    let prototype = files.prototype.prototype();
+    let packed = prototype.pack(&fs::read(&files.input)?, &dict(files)?)?;
+    let counted = serde_json::to_string(&packed.streams)?;
+    streams
+        .as_ref()
+        .map_or(Ok(()), |path| fs::write(path, counted))?;
+    fs::write(&files.output, packed.bytes)
+}
+
+/// Unpacks the input of `files` into its output.
+fn unpack_file(files: &Files) -> io::Result<()> {
+    let prototype = files.prototype.prototype();
+    let unpacked = prototype.unpack(&fs::read(&files.input)?, &dict(files)?)?;
+    fs::write(&files.output, unpacked)
+}
+
+/// Trains a dictionary on the sample files of `train`, in the order of their paths.
+fn train_dict(train: &Train) -> io::Result<()> {
+    let entries: io::Result<Vec<PathBuf>> = fs::read_dir(&train.samples)?
+        .map(|entry| entry.map(|entry| entry.path()))
+        .collect();
+    let mut paths = entries?;
+    paths.sort();
+    let samples: Vec<Vec<u8>> = paths.iter().map(fs::read).collect::<io::Result<_>>()?;
+    fs::write(&train.dict, train.prototype.prototype().train(&samples))
 }
 
 /// The dictionary `files` names, empty when it names none.

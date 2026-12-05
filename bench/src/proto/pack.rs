@@ -218,37 +218,13 @@ pub fn train(samples: &[Vec<u8>], variant: Variant) -> Vec<u8> {
 
 /// The packed bytes of `split`, counted by kind of stream.
 fn encode(split: &Split, dict: &[u8], variant: Variant) -> io::Result<Packed> {
-    let parts = split.streams.parts();
-    let mut index = vec![split.shape];
-    put_len(&mut index, split.members.len());
-    for &(lines, unterminated) in &split.members {
-        put_len(&mut index, lines);
-        index.push(u8::from(unterminated));
-    }
-    put_len(&mut index, parts.len());
-    for (name, _) in &parts {
-        put_len(&mut index, name.len());
-        index.extend_from_slice(name);
-    }
+    let index = index(split);
     let store = variant.encode(&split.store);
-    let mut compressor = zstd::bulk::Compressor::with_dictionary(LEVEL, dict)?;
-    for parameter in [
-        CParameter::EnableLongDistanceMatching(true),
-        CParameter::WindowLog(WINDOW_LOG),
-        CParameter::ContentSizeFlag(false),
-        CParameter::DictIdFlag(false),
-    ] {
-        compressor.set_parameter(parameter)?;
-    }
+    let mut compressor = compressor(dict)?;
     let mut out = variant.magic().to_vec();
     let mut streams = StreamBytes::default();
     streams.add(Kind::Index, out.len());
-    let fixed = [(Kind::Index, index.as_slice()), (Kind::Tar, &split.frame)];
-    for (stream, bytes) in fixed
-        .into_iter()
-        .chain(store.iter().map(|bytes| (Kind::Store, bytes.as_slice())))
-        .chain(parts.iter().map(|(name, bytes)| (kind_of(name), *bytes)))
-    {
+    for (stream, _, bytes) in frames(split, &index, &store) {
         let start = out.len();
         let mut best = (STORED, bytes.to_vec());
         let mut candidates = vec![(ZSTD, compressor.compress(bytes)?)];
@@ -272,6 +248,78 @@ fn encode(split: &Split, dict: &[u8], variant: Variant) -> io::Result<Packed> {
         bytes: out,
         streams,
     })
+}
+
+/// Calls `visit` with every stream of `input` as prototype 1 splits it, with the kind of stream
+/// it holds and its name in the index (empty for the index, the tar headers and the store), in
+/// the order of its packed file: the bytes [`pack`] compresses frame by frame.
+pub fn each_stream(
+    input: &[u8],
+    mut visit: impl FnMut(Kind, &[u8], &[u8]) -> io::Result<()>,
+) -> io::Result<()> {
+    let split = Split::new(input, Variant::Whole);
+    let index = index(&split);
+    let store = Variant::Whole.encode(&split.store);
+    for (kind, name, bytes) in frames(&split, &index, &store) {
+        visit(kind, &name, bytes)?;
+    }
+    Ok(())
+}
+
+/// The zstd compressor of every frame: [`LEVEL`], long-distance matching and a window of up to
+/// 2 GiB, `dict` (none when empty), no content size and no dictionary ID in the frame.
+pub fn compressor(dict: &[u8]) -> io::Result<zstd::bulk::Compressor<'static>> {
+    let mut compressor = zstd::bulk::Compressor::with_dictionary(LEVEL, dict)?;
+    for parameter in [
+        CParameter::EnableLongDistanceMatching(true),
+        CParameter::WindowLog(WINDOW_LOG),
+        CParameter::ContentSizeFlag(false),
+        CParameter::DictIdFlag(false),
+    ] {
+        compressor.set_parameter(parameter)?;
+    }
+    Ok(compressor)
+}
+
+/// The index of `split`: its shape, per member its lines and whether its last line has no
+/// newline, then the names of the streams.
+fn index(split: &Split) -> Vec<u8> {
+    let mut index = vec![split.shape];
+    put_len(&mut index, split.members.len());
+    for &(lines, unterminated) in &split.members {
+        put_len(&mut index, lines);
+        index.push(u8::from(unterminated));
+    }
+    let parts = split.streams.parts();
+    put_len(&mut index, parts.len());
+    for (name, _) in &parts {
+        put_len(&mut index, name.len());
+        index.extend_from_slice(name);
+    }
+    index
+}
+
+/// The frames of `split` before compression, each with the kind of stream it holds and its
+/// name in the index (empty for the frames before the streams), in the order of the packed
+/// file: the index, the tar headers, the store, then every stream.
+fn frames<'a>(
+    split: &'a Split,
+    index: &'a [u8],
+    store: &'a [Vec<u8>],
+) -> Vec<(Kind, Vec<u8>, &'a [u8])> {
+    let fixed = [(Kind::Index, index), (Kind::Tar, split.frame.as_slice())];
+    fixed
+        .into_iter()
+        .chain(store.iter().map(|bytes| (Kind::Store, bytes.as_slice())))
+        .map(|(kind, bytes)| (kind, Vec::new(), bytes))
+        .chain(
+            split
+                .streams
+                .parts()
+                .into_iter()
+                .map(|(name, bytes)| (kind_of(&name), name, bytes)),
+        )
+        .collect()
 }
 
 /// The kind of the stream of a part named by [`Streams::parts`].
@@ -323,21 +371,12 @@ fn join(frames: Vec<Vec<u8>>, variant: Variant) -> Option<Vec<u8>> {
     let index = frames.next()?;
     let tar_frame = frames.next()?;
     let store = variant.decode(&mut frames)?;
-    let mut rest = index.as_slice();
-    let shape = take(&mut rest, 1)?.first().copied()?;
-    let mut members = Vec::new();
-    for _ in 0..take_len(&mut rest)? {
-        let lines = take_len(&mut rest)?;
-        let unterminated = take(&mut rest, 1)? == [1];
-        members.push((lines, unterminated));
-    }
-    let mut parts = Vec::new();
-    for _ in 0..take_len(&mut rest)? {
-        let len = take_len(&mut rest)?;
-        let name = take(&mut rest, len)?.to_vec();
+    let (shape, members, names) = read_index(&index)?;
+    let mut parts = Vec::with_capacity(names.len());
+    for name in names {
         parts.push((name, frames.next()?));
     }
-    (rest.is_empty() && frames.next().is_none()).then_some(())?;
+    frames.next().is_none().then_some(())?;
     let text = Streams::from_parts(parts)?.rebuild(&store)?;
     let files = cut(&text, &members)?;
     match shape {
@@ -345,6 +384,61 @@ fn join(frames: Vec<Vec<u8>>, variant: Variant) -> Option<Vec<u8>> {
         TAR => tar_join(&tar_frame, files),
         _ => None,
     }
+}
+
+/// The members of a split.
+type Members = Vec<(usize, bool)>;
+
+/// What `index` says: the shape, per member its lines and whether its last line has no
+/// newline, and the names of the streams; `None` when it is broken or has bytes left.
+fn read_index(index: &[u8]) -> Option<(u8, Members, Vec<Vec<u8>>)> {
+    let mut rest = index;
+    let shape = take(&mut rest, 1)?.first().copied()?;
+    let mut members = Vec::new();
+    for _ in 0..take_len(&mut rest)? {
+        let lines = take_len(&mut rest)?;
+        let unterminated = take(&mut rest, 1)? == [1];
+        members.push((lines, unterminated));
+    }
+    let mut names = Vec::new();
+    for _ in 0..take_len(&mut rest)? {
+        let len = take_len(&mut rest)?;
+        names.push(take(&mut rest, len)?.to_vec());
+    }
+    rest.is_empty().then_some((shape, members, names))
+}
+
+/// Frames with their kind and their name in the index.
+pub type Named = Vec<(Kind, Vec<u8>, Vec<u8>)>;
+
+/// The frames of `input` before compression as prototype 1 splits it, for prototype B
+/// ([`super::mixing`]): the index, and every frame after it with its kind and its name in the
+/// index, in the order of [`frames`].
+pub fn split(input: &[u8]) -> (Vec<u8>, Named) {
+    let split = Split::new(input, Variant::Whole);
+    let index = index(&split);
+    let store = Variant::Whole.encode(&split.store);
+    let frames = frames(&split, &index, &store)
+        .into_iter()
+        .skip(1)
+        .map(|(kind, name, bytes)| (kind, name, bytes.to_vec()))
+        .collect();
+    (index, frames)
+}
+
+/// The kind and name of every frame after `index` that [`split`] gave with it, in order;
+/// `None` when the index is broken.
+pub fn frames_after(index: &[u8]) -> Option<Vec<(Kind, Vec<u8>)>> {
+    let (_, _, names) = read_index(index)?;
+    let fixed = [Kind::Tar, Kind::Store, Kind::Store].map(|kind| (kind, Vec::new()));
+    let parts = names.into_iter().map(|name| (kind_of(&name), name));
+    Some(fixed.into_iter().chain(parts).collect())
+}
+
+/// The input from the frames that [`split`] gave, the index first; `None` when they do not
+/// fit together.
+pub fn rebuild(frames: Vec<Vec<u8>>) -> Option<Vec<u8>> {
+    join(frames, Variant::Whole)
 }
 
 /// The files of `text` by their lines, without the newline added to an unterminated one.
