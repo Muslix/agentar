@@ -89,9 +89,9 @@ fn coded(kind: Kind, streams: &Named) -> io::Result<usize> {
         .iter()
         .map(|&(name, bytes)| (name, bytes.len()))
         .collect();
-    let packed = cm::compress(kind, &named);
+    let packed = cm::compress(kind, &named, cm::FULL);
     let originals: Vec<&[u8]> = named.iter().map(|&(_, bytes)| bytes).collect();
-    same(&originals, &cm::decompress(kind, &packed, &lens))?;
+    same(&originals, &cm::decompress(kind, &packed, &lens, cm::FULL))?;
     Ok(packed.len())
 }
 

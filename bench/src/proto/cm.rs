@@ -20,11 +20,37 @@ use model::Model;
 
 use super::prototype::Kind;
 
+/// The knobs of the model of prototype B (ADR 0033): unpacking must use the same as packing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Settings {
+    /// The largest table of a context, log 2 of its slots: 22 is 16 MiB per context.
+    pub max_bits: u32,
+    /// Whether the model uses the contexts of its kind of stream (words, the record before,
+    /// the field path; ADR 0032) or only the last 0 to 6 bytes.
+    pub structure: bool,
+}
+
+/// Every context of ADR 0032, tables of up to 2^22 slots.
+pub const FULL: Settings = Settings {
+    max_bits: 22,
+    structure: true,
+};
+/// As [`FULL`], tables of up to 2^18 slots: a sixteenth of the memory.
+pub const SMALL: Settings = Settings {
+    max_bits: 18,
+    structure: true,
+};
+/// Only the last 0 to 6 bytes and the match model, tables as [`FULL`]: fewer models to mix.
+pub const ORDERS: Settings = Settings {
+    max_bits: 22,
+    structure: false,
+};
+
 /// The streams of one `kind`, each a field path (or nothing) and its bytes, coded one after
-/// the other with one model, the highest bit of each byte first.
-pub fn compress(kind: Kind, streams: &[(&[u8], &[u8])]) -> Vec<u8> {
+/// the other with one model of `settings`, the highest bit of each byte first.
+pub fn compress(kind: Kind, streams: &[(&[u8], &[u8])], settings: Settings) -> Vec<u8> {
     let len = streams.iter().map(|(_, bytes)| bytes.len()).sum();
-    let mut model = Model::new(kind, len);
+    let mut model = Model::new(kind, len, settings);
     let mut encoder = Encoder::default();
     for &(name, bytes) in streams {
         model.start(name);
@@ -39,12 +65,17 @@ pub fn compress(kind: Kind, streams: &[(&[u8], &[u8])]) -> Vec<u8> {
     encoder.finish()
 }
 
-/// The streams that [`compress`] coded into `packed`, given their kind, names and lengths.
-/// Bytes that [`compress`] did not write give some streams of these lengths; reading past the
-/// end of `packed` reads `0xff`.
-pub fn decompress(kind: Kind, packed: &[u8], streams: &[(&[u8], usize)]) -> Vec<Vec<u8>> {
+/// The streams that [`compress`] coded into `packed`, given their kind, names, lengths and the
+/// same `settings`. Bytes that [`compress`] did not write give some streams of these lengths;
+/// reading past the end of `packed` reads `0xff`.
+pub fn decompress(
+    kind: Kind,
+    packed: &[u8],
+    streams: &[(&[u8], usize)],
+    settings: Settings,
+) -> Vec<Vec<u8>> {
     let len = streams.iter().map(|&(_, len)| len).sum();
-    let mut model = Model::new(kind, len);
+    let mut model = Model::new(kind, len, settings);
     let mut decoder = Decoder::new(packed);
     let mut out = Vec::with_capacity(streams.len());
     for &(name, len) in streams {
@@ -81,14 +112,19 @@ mod tests {
         Kind::Index,
     ];
 
-    /// `streams` of `kind` coded and decoded again.
+    /// `streams` of `kind` coded and decoded again with [`FULL`].
     fn round_trip(kind: Kind, streams: &[(&[u8], &[u8])]) -> Vec<u8> {
-        let packed = compress(kind, streams);
+        coded_with(kind, streams, FULL)
+    }
+
+    /// `streams` of `kind` coded and decoded again with `settings`.
+    fn coded_with(kind: Kind, streams: &[(&[u8], &[u8])], settings: Settings) -> Vec<u8> {
+        let packed = compress(kind, streams, settings);
         let lens: Vec<(&[u8], usize)> = streams
             .iter()
             .map(|&(name, bytes)| (name, bytes.len()))
             .collect();
-        let back = decompress(kind, &packed, &lens);
+        let back = decompress(kind, &packed, &lens, settings);
         let expected: Vec<&[u8]> = streams.iter().map(|&(_, bytes)| bytes).collect();
         assert_eq!(back, expected);
         packed
@@ -156,9 +192,21 @@ mod tests {
 
     #[test]
     fn other_bytes_give_some_streams_of_those_lengths() {
-        let back = decompress(Kind::Values, b"", &[(b"va", 3), (b"vb", 0)]);
+        let back = decompress(Kind::Values, b"", &[(b"va", 3), (b"vb", 0)], FULL);
         assert_eq!(back.iter().map(Vec::len).collect::<Vec<_>>(), [3, 0]);
-        assert_eq!(decompress(Kind::Store, &[0x55; 9], &[(b"", 5)])[0].len(), 5);
+        let other = decompress(Kind::Store, &[0x55; 9], &[(b"", 5)], SMALL);
+        assert_eq!(other[0].len(), 5);
+    }
+
+    #[test]
+    fn every_variant_comes_back_and_the_structure_pays() {
+        let fixture = include_bytes!("../../fixtures/agent-a/session-1.jsonl");
+        let full = coded_with(Kind::Values, &[(b"va", fixture)], FULL);
+        let small = coded_with(Kind::Values, &[(b"va", fixture)], SMALL);
+        let orders = coded_with(Kind::Values, &[(b"va", fixture)], ORDERS);
+        // A small input fits tables of either size.
+        assert_eq!(small, full);
+        assert!(full.len() < orders.len(), "{} {}", full.len(), orders.len());
     }
 
     proptest! {

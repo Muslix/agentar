@@ -185,6 +185,10 @@ mod tests {
                 "bench proto lz, best of zstd, LZMA2, brotli per stream",
                 "bench proto lz, best of zstd, LZMA2, brotli per stream (measure split)",
                 "bench proto lz, best of zstd, LZMA2, brotli per stream -D 110 KiB",
+                "bench proto cm, context mixing per kind of stream",
+                "bench proto cm, context mixing per kind of stream (measure split)",
+                "bench proto cm, tables of up to 2^18 slots",
+                "bench proto cm, orders and match model only",
             ]
         );
         assert!(tools.iter().all(|tool| tool.threads == 1));

@@ -19,6 +19,7 @@
 
 use std::sync::LazyLock;
 
+use super::Settings;
 use super::coder::{MAX, PRECISION};
 use super::matcher::{self, Matcher};
 use super::mixer::{Apm, Mixer};
@@ -93,10 +94,9 @@ const CODES: [Context; 7] = [
 /// The contexts of every other stream.
 const PLAIN: [Context; 6] = [Order(0), Order(1), Order(2), Order(3), Order(4), Order(6)];
 
-/// The smallest table, log 2 of its slots: a table grows with the input.
+/// The smallest table, log 2 of its slots: a table grows with the input up to the largest
+/// one [`Settings`] allow.
 const MIN_BITS: u32 = 12;
-/// The largest table, log 2 of its slots.
-const MAX_BITS: u32 = 22;
 /// The largest table of the contexts of order 0 and 1, which have at most 255 × 256 slots.
 const SMALL_BITS: u32 = 16;
 /// The highest use count of a counter: from there it moves by `1 / (LIMIT + 1.5)`. Low, so a
@@ -193,8 +193,11 @@ fn hash(value: u64) -> u32 {
     u32::try_from(mixed.wrapping_shr(32)).unwrap_or_default()
 }
 
-/// The contexts of a kind of stream.
-fn contexts(kind: Kind) -> &'static [Context] {
+/// The contexts of a kind of stream; only the orders when `structure` is off.
+fn contexts(kind: Kind, structure: bool) -> &'static [Context] {
+    if !structure {
+        return &PLAIN;
+    }
     match kind {
         Kind::Skeleton => &SKELETON,
         Kind::Values => &VALUES,
@@ -295,13 +298,13 @@ pub struct Model {
 
 impl Model {
     /// A model for `len` bytes of streams of `kind`: its tables have about four slots per
-    /// byte.
-    pub fn new(kind: Kind, len: usize) -> Self {
+    /// byte, at most as many as `settings` allow.
+    pub fn new(kind: Kind, len: usize, settings: Settings) -> Self {
         let bits = len
             .checked_next_power_of_two()
             .map_or(u32::MAX, |slots| slots.trailing_zeros().wrapping_add(2))
-            .clamp(MIN_BITS, MAX_BITS);
-        let tables: Vec<Table> = contexts(kind)
+            .clamp(MIN_BITS, settings.max_bits.max(MIN_BITS));
+        let tables: Vec<Table> = contexts(kind, settings.structure)
             .iter()
             .map(|&context| {
                 let small = matches!(context, Order(0 | 1));
@@ -437,7 +440,7 @@ mod tests {
     #[test]
     fn tables_grow_with_the_input() {
         let slots = |kind, len| -> Vec<usize> {
-            Model::new(kind, len)
+            Model::new(kind, len, super::super::FULL)
                 .tables
                 .iter()
                 .map(|table| table.counters.len())
@@ -449,6 +452,11 @@ mod tests {
             [1 << 16, 1 << 16, 1 << 19, 1 << 19, 1 << 19, 1 << 19]
         );
         assert_eq!(slots(Kind::Codes, usize::MAX).last(), Some(&(1 << 22)));
+        let small = Model::new(Kind::Codes, usize::MAX, super::super::SMALL);
+        assert_eq!(
+            small.tables.last().map(|table| table.counters.len()),
+            Some(1 << 18)
+        );
     }
 
     #[test]
@@ -462,8 +470,10 @@ mod tests {
             Kind::Tar,
             Kind::Index,
         ];
-        let counts = kinds.map(|kind| contexts(kind).len());
+        let counts = kinds.map(|kind| contexts(kind, true).len());
         assert_eq!(counts, [8, 10, 8, 7, 6, 6, 6]);
+        let orders = kinds.map(|kind| contexts(kind, false).len());
+        assert_eq!(orders, [6; 7]);
     }
 
     #[test]
@@ -509,7 +519,7 @@ mod tests {
 
     #[test]
     fn a_repeated_byte_becomes_certain() {
-        let mut model = Model::new(Kind::Values, 1000);
+        let mut model = Model::new(Kind::Values, 1000, super::super::FULL);
         model.start(b"vpath");
         let mut last = 0;
         for _ in 0..200 {

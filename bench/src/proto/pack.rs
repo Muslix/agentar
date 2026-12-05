@@ -371,21 +371,12 @@ fn join(frames: Vec<Vec<u8>>, variant: Variant) -> Option<Vec<u8>> {
     let index = frames.next()?;
     let tar_frame = frames.next()?;
     let store = variant.decode(&mut frames)?;
-    let mut rest = index.as_slice();
-    let shape = take(&mut rest, 1)?.first().copied()?;
-    let mut members = Vec::new();
-    for _ in 0..take_len(&mut rest)? {
-        let lines = take_len(&mut rest)?;
-        let unterminated = take(&mut rest, 1)? == [1];
-        members.push((lines, unterminated));
-    }
-    let mut parts = Vec::new();
-    for _ in 0..take_len(&mut rest)? {
-        let len = take_len(&mut rest)?;
-        let name = take(&mut rest, len)?.to_vec();
+    let (shape, members, names) = read_index(&index)?;
+    let mut parts = Vec::with_capacity(names.len());
+    for name in names {
         parts.push((name, frames.next()?));
     }
-    (rest.is_empty() && frames.next().is_none()).then_some(())?;
+    frames.next().is_none().then_some(())?;
     let text = Streams::from_parts(parts)?.rebuild(&store)?;
     let files = cut(&text, &members)?;
     match shape {
@@ -393,6 +384,61 @@ fn join(frames: Vec<Vec<u8>>, variant: Variant) -> Option<Vec<u8>> {
         TAR => tar_join(&tar_frame, files),
         _ => None,
     }
+}
+
+/// The members of a split.
+type Members = Vec<(usize, bool)>;
+
+/// What `index` says: the shape, per member its lines and whether its last line has no
+/// newline, and the names of the streams; `None` when it is broken or has bytes left.
+fn read_index(index: &[u8]) -> Option<(u8, Members, Vec<Vec<u8>>)> {
+    let mut rest = index;
+    let shape = take(&mut rest, 1)?.first().copied()?;
+    let mut members = Vec::new();
+    for _ in 0..take_len(&mut rest)? {
+        let lines = take_len(&mut rest)?;
+        let unterminated = take(&mut rest, 1)? == [1];
+        members.push((lines, unterminated));
+    }
+    let mut names = Vec::new();
+    for _ in 0..take_len(&mut rest)? {
+        let len = take_len(&mut rest)?;
+        names.push(take(&mut rest, len)?.to_vec());
+    }
+    rest.is_empty().then_some((shape, members, names))
+}
+
+/// Frames with their kind and their name in the index.
+pub type Named = Vec<(Kind, Vec<u8>, Vec<u8>)>;
+
+/// The frames of `input` before compression as prototype 1 splits it, for prototype B
+/// ([`super::mixing`]): the index, and every frame after it with its kind and its name in the
+/// index, in the order of [`frames`].
+pub fn split(input: &[u8]) -> (Vec<u8>, Named) {
+    let split = Split::new(input, Variant::Whole);
+    let index = index(&split);
+    let store = Variant::Whole.encode(&split.store);
+    let frames = frames(&split, &index, &store)
+        .into_iter()
+        .skip(1)
+        .map(|(kind, name, bytes)| (kind, name, bytes.to_vec()))
+        .collect();
+    (index, frames)
+}
+
+/// The kind and name of every frame after `index` that [`split`] gave with it, in order;
+/// `None` when the index is broken.
+pub fn frames_after(index: &[u8]) -> Option<Vec<(Kind, Vec<u8>)>> {
+    let (_, _, names) = read_index(index)?;
+    let fixed = [Kind::Tar, Kind::Store, Kind::Store].map(|kind| (kind, Vec::new()));
+    let parts = names.into_iter().map(|name| (kind_of(&name), name));
+    Some(fixed.into_iter().chain(parts).collect())
+}
+
+/// The input from the frames that [`split`] gave, the index first; `None` when they do not
+/// fit together.
+pub fn rebuild(frames: Vec<Vec<u8>>) -> Option<Vec<u8>> {
+    join(frames, Variant::Whole)
 }
 
 /// The files of `text` by their lines, without the newline added to an unterminated one.
