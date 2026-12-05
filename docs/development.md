@@ -160,9 +160,13 @@ zstd -19 and prints bits per byte per kind of stream
 kind go through one model, with contexts chosen by the kind (field path, record before,
 words, orders up to 6), a match model for long repeats, a mixer that learns its weights and
 two APM stages ([ADR 0032](adr/0032-models-per-kind-of-stream-and-a-learning-mixer.md)).
+`fields-cm` packs with it as a prototype of its own (`bench/src/proto/mixing.rs`), and
+`fields-cm-small` and `fields-cm-orders` turn its two knobs, the table size and the contexts
+(`cm::Settings`, [ADR 0033](adr/0033-prototype-b-in-bench-run.md)).
 A new prototype is a
 type that implements the trait, a name in `Name`, and entries in `bench/tools.json`; a test
-fails until it has entries that pack, unpack and train through it.
+fails until it has entries that pack, unpack and train through it (prototype B, which takes no
+dictionary, needs no train entry).
 
 ## Checks of the repository (`xtask`)
 

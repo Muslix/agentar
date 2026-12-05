@@ -87,7 +87,7 @@ everything, so phase 0 now compares different ways of packing them:
 | Prototype 1 | field streams, long strings stored once, zstd per stream | ✅ measured |
 | Wider baseline | brotli, bsc, PPMd, zpaq on the subset; paq8px as an upper bound on a sample | ✅ measured |
 | Prototype A | structure + LZ, with deltas for near-duplicate strings | planned |
-| Prototype B | structure + context mixing: bitwise prediction, arithmetic coding | planned |
+| Prototype B | structure + context mixing: bitwise prediction, arithmetic coding | ✅ measured on the subset |
 | Prototype C | a small language model as predictor, as a limit test | planned |
 | Screenshots | a public test set with images; base64 stored as binary | planned |
 | Go/no-go | the best prototype per class of logs against the thresholds | open |
@@ -107,6 +107,15 @@ tar, `paq8px -8` needs 0.415 bits per byte, 1.95 times smaller than `zstd -19 --
 0.02 s); `zpaq -m5` gets 1.34 there, `bsc` 1.08, `brotli` 1.07, `7z` PPMd 1.05, `xz -9e` 1.04
 ([report](results/2026-12-04-public-agents-subset-sample/report.md), sample and command in
 [docs/testset.md](docs/testset.md#fixed-sample)).
+
+Prototype B (field streams, each kind of stream coded by context mixing) packs the 100 MB
+subset as one tar 1.33 times smaller than `zstd -19 --long=31` at 0.297 bits per byte, and
+1.18 times file by file, but takes 216 s to pack and 91 s to unpack; prototype A (field streams
+and the best LZ method per stream) gets 1.17 and 1.01
+([report](results/2026-12-05-public-agents-subset-cm/report.md),
+`bench run public-agents-subset --tools results/tools-public-agents-subset-cm.json` in the
+benchmark image, [ADR 0033](docs/adr/0033-prototype-b-in-bench-run.md)). On the sample above
+it needs 0.605 bits per byte, as small as `zpaq -m5` and 46 % above paq8px.
 
 The rules of the comparison, so that the winner is not just tuned to the test data: every
 prototype is measured the same way, tuned only on one subset and judged on data it never saw

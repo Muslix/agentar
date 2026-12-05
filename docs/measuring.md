@@ -51,7 +51,7 @@ content, so it can run on private logs and be posted.
 
 The built-in list is [`bench/tools.json`](../bench/tools.json); `--tools <FILE>` reads another
 file with the same layout. The commands are those of [competitors](competitors.md); the last
-six entries are the field-stream prototypes of this repository (`bench proto`, see
+thirteen entries are the field-stream prototypes of this repository (`bench proto`, see
 [Prototype](#prototype)). brotli, bsc, PPMd and zpaq are strong text compressors that know
 nothing about JSON: reference points for the size
 ([ADR 0023](adr/0023-stronger-text-compressors-in-the-bar.md)). zpaq unpacks as slowly as it
@@ -78,6 +78,13 @@ measure the subset, or the whole set with a shorter list.
 | `bench proto deltas, zstd -19 per stream` | all | prototype A: as the prototype, and a long string close to an earlier one as a delta against it |
 | `bench proto deltas, zstd -19 per stream (measure split)` | measure | the same, on the files the dictionary is measured on |
 | `bench proto deltas, zstd -19 per stream -D 110 KiB` | measure | the same, with one dictionary of at most 110 KiB trained on its streams |
+| `bench proto lz, best of zstd, LZMA2, brotli per stream` | all | prototype A: as deltas, the store by field path and similarity, each stream the smallest of zstd, LZMA2 and brotli |
+| `bench proto lz, best of zstd, LZMA2, brotli per stream (measure split)` | measure | the same, on the files the dictionary is measured on |
+| `bench proto lz, best of zstd, LZMA2, brotli per stream -D 110 KiB` | measure | the same, zstd with one dictionary of at most 110 KiB trained on its streams |
+| `bench proto cm, context mixing per kind of stream` | all | prototype B: the streams of the prototype, those of a kind coded together by context mixing; no dictionary |
+| `bench proto cm, context mixing per kind of stream (measure split)` | measure | the same, on the files the dictionaries are measured on |
+| `bench proto cm, tables of up to 2^18 slots` | all | prototype B with a sixteenth of the table memory; tar only |
+| `bench proto cm, orders and match model only` | all | prototype B without the contexts of the structure (words, record before, field path); tar only |
 
 OpenZL's trained compressor (`$DICT.zli`) is only needed to pack, so the `lz` entry writes an
 empty `$DICT` and its dictionary counts 0 bytes. Its training runs on one thread for at most
@@ -273,6 +280,18 @@ by field path instead of in the order first seen: the strings each path refers t
 by path, and inside a path each string after the most similar earlier one (MinHash, as for the
 deltas); the value streams name them by their new numbers. The kind byte of each frame says
 which method packed it, so unpacking needs no choice of its own.
+
+Prototype B, `fields-cm`, splits as prototype 1 and codes the frames of each kind of stream
+(skeletons, values, store, codes, fallback, tar headers) one after the other through one
+context-mixing model of that kind, the index on its own
+([ADR 0031](adr/0031-context-mixing-core-for-prototype-b.md),
+[ADR 0032](adr/0032-models-per-kind-of-stream-and-a-learning-mixer.md),
+[ADR 0033](adr/0033-prototype-b-in-bench-run.md)). The model learns while it codes, so B takes
+no dictionary: it has no `-D` entry, `bench proto train` writes an empty one and pack and unpack
+refuse a non-empty one. `fields-cm-small` allows tables of up to 2^18 instead of 2^22 slots per
+context, `fields-cm-orders` predicts only from the last 0 to 6 bytes and the match model; their
+packed files start with their own magic. Packing codes, then decodes again to compare, so it
+takes about twice as long as unpacking.
 
 ## `values.json`
 
