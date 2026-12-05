@@ -73,9 +73,10 @@ enum Step {
     /// Bits per byte of every kind of stream: the context-mixing coder against zstd -19
     ///
     /// Splits one file or a tar archive as `bench proto pack --prototype fields-zstd` does and
-    /// codes every stream on its own, without framing, with the coder of prototype B and with
-    /// zstd -19 as fields-zstd compresses it. Prints a Markdown table, numbers only. Fails when
-    /// the coder does not give a stream back byte for byte.
+    /// codes its streams twice, without framing: with the coder of prototype B, the streams of
+    /// a kind one after the other through one model, and with zstd -19, each stream on its own
+    /// as fields-zstd compresses it. Prints a Markdown table, numbers only. Fails when the
+    /// coder does not give a stream back byte for byte.
     Bits(Bits),
 }
 

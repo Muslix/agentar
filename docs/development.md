@@ -151,15 +151,15 @@ a trained dictionary, and `values.json` gets its counts on the test set
 [ADR 0029](adr/0029-near-duplicate-long-strings-as-deltas.md)), and `fields-lz` keeps the
 store ordered by field path and similarity and packs each stream with the smallest of zstd,
 LZMA2 and brotli (`bench/src/proto/lz.rs`,
-[ADR 0030](adr/0030-best-lz-method-per-stream-and-an-ordered-store.md)). Prototype B starts
-with its core (`bench/src/proto/cm.rs`): a binary arithmetic coder on 32-bit integers and a
-model that predicts every bit from contexts of order 1 to 4 and mixes them with fixed weights,
-integers only; `bench proto bits <file>` codes every stream of `fields-zstd` with it and with
-zstd -19 and prints bits per byte per kind of stream
-([ADR 0031](adr/0031-context-mixing-core-for-prototype-b.md)). Since then the streams of a
-kind go through one model, with contexts chosen by the kind (field path, record before,
-words, orders up to 6), a match model for long repeats, a mixer that learns its weights and
-two APM stages ([ADR 0032](adr/0032-models-per-kind-of-stream-and-a-learning-mixer.md)).
+[ADR 0030](adr/0030-best-lz-method-per-stream-and-an-ordered-store.md)). Prototype B codes
+the streams of a kind one after the other through one model of that kind
+(`bench/src/proto/cm.rs`, `bench/src/proto/cm/`): a binary arithmetic coder on 32-bit
+integers, contexts chosen by the kind (field path, record before, words, orders up to 6), a
+match model for long repeats, a mixer that learns its weights and two APM stages, integers
+only ([ADR 0031](adr/0031-context-mixing-core-for-prototype-b.md),
+[ADR 0032](adr/0032-models-per-kind-of-stream-and-a-learning-mixer.md)).
+`bench proto bits <file>` splits as `fields-zstd`, codes the streams of each kind with that
+model and each stream with zstd -19, and prints bits per byte per kind of stream.
 `fields-cm` packs with it as a prototype of its own (`bench/src/proto/mixing.rs`), and
 `fields-cm-small` and `fields-cm-orders` turn its two knobs, the table size and the contexts
 (`cm::Settings`, [ADR 0033](adr/0033-prototype-b-in-bench-run.md)); the two variants are listed
