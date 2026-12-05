@@ -2,7 +2,10 @@
 
 A public set of real agent trajectories that anybody can download and measure. The repo
 holds only the list `bench/testsets/public-agents.csv`; the files go to
-`testdata/public-agents/` (git-ignored) with `bench fetch public-agents` (LP-9).
+`testdata/public-agents/` (git-ignored) with `bench fetch public-agents` (LP-9). Prototypes are
+tuned on its [fixed subset](#fixed-subset) only and judged on the [rest of the
+set](#rest-of-the-set) and a second public set, the [hold-out set](#hold-out-set)
+([ADR 0026](adr/0026-hold-out-test-sets-pinned-as-lists.md)).
 
 Retrieved 2026-12-03 through the Hugging Face API (`/api/datasets?search=…`,
 `/api/datasets/<id>`, `/api/datasets/<id>/tree/main?recursive=true`) and the dataset cards.
@@ -116,7 +119,8 @@ of the seed `agentar-subset-1`, a newline and the path
 100 000 000 bytes (a file that would cross it is skipped), listed in path order. It holds 498
 files of the Claude Code sessions and one OpenHands run, 99 997 961 bytes, so two of the three
 formats. `scripts/ci.sh docs` checks that the list is exactly this selection; a change to
-`public-agents.csv` needs a new subset and new lock files in the same change.
+`public-agents.csv` needs a new subset, a new [rest](#rest-of-the-set) and new lock files in the
+same change.
 
 ```sh
 scripts/bench-image.sh --fetch public-agents-subset   # into testdata/public-agents-subset/
@@ -165,13 +169,115 @@ docker run --rm --network none --user "$(id -u):$(id -g)" --volume "$PWD:/work" 
   bench run public-agents-subset-sample --tools results/tools-public-agents-subset-sample.json
 ```
 
+## Rest of the set
+
+`bench/testsets/public-agents-rest.csv` holds the files of `public-agents` outside the fixed
+subset: the rows of `public-agents.csv` that are not in `public-agents-subset.csv`, in path
+order. No prototype is tuned on them ([ADR 0022](adr/0022-competing-prototypes-the-best-result-wins.md),
+rule 4). `scripts/ci.sh docs` checks that the list is exactly this selection; its lock file
+holds the lines of `public-agents.lock` that are not in `public-agents-subset.lock`.
+
+| | Files | Bytes |
+| --- | --- | --- |
+| `claude-code-mimo` | 486 | 22 103 228 |
+| `openhands-swe-bench-lite` | 2 | 250 257 844 |
+| `deepswe-kimi-k2` | 1 | 237 391 034 |
+| **rest** | **489** | **509 752 106** |
+
+`scripts/bench-image.sh --fetch public-agents-rest` downloads it into
+`testdata/public-agents-rest/`. When `testdata/public-agents/` is there already, hard links save
+the download, and the fetch then only checks:
+
+```sh
+tail -n +2 bench/testsets/public-agents-rest.csv | cut -d, -f1 | while read -r path; do
+  mkdir -p "testdata/public-agents-rest/${path%/*}"
+  ln "testdata/public-agents/${path}" "testdata/public-agents-rest/${path}"
+done
+scripts/bench-image.sh --fetch public-agents-rest
+```
+
+`scripts/bench-image.sh --run public-agents-rest` measures it like any other test set, but only
+for the comparison report of all prototypes ([ADR 0026](adr/0026-hold-out-test-sets-pinned-as-lists.md)).
+
+## Hold-out set
+
+`bench/testsets/public-agents-holdout.csv` is a second public test set that no prototype is
+developed or tuned on ([ADR 0022](adr/0022-competing-prototypes-the-best-result-wins.md),
+rule 4). It was chosen on 2026-12-05, before the first prototype was tuned, and is measured only
+by the comparison report of all prototypes
+([ADR 0026](adr/0026-hold-out-test-sets-pinned-as-lists.md)). Found like `public-agents`,
+through the Hugging Face API and the dataset cards; every URL is pinned to a commit.
+
+| Short name | Dataset (revision) | License | Format | Files | Agent and model |
+| --- | --- | --- | --- | --- | --- |
+| `cooperbench-claude-code` | [CooperBench/qwen9b-solo-claude-code][4] (`7394d24`) | MIT | `claude-code-session-jsonl` | 345 | Claude Code itself, model Qwen3.5-9B, coding tasks in 26 open-source repositories |
+| `kernelbench-hard` | [Infatoshi/kernelbench-hard-traces][5] (`c2c764c`) | MIT | `claude-code-session-jsonl` | 244 | 16 harness and model routes (Claude Code with Claude, GLM, DeepSeek, MiniMax, Kimi and other models; Codex, Gemini, Grok, Cursor) writing GPU kernels |
+| `pi-mono-sessions` | [thomasmustier/pi-mono-sessions][6] (`c69a50c`) | MIT | `pi-session-jsonl` | 150 | Pi coding agent with models of Anthropic, OpenAI, Google and Moonshot |
+
+The files are taken by rule, not one by one:
+
+- `cooperbench-claude-code`: every `solo/<repo>/<task>/<features>/solo_session.jsonl` that is not
+  empty (23 are). Not the `solo_stream.jsonl` next to them: the same runs again, as streamed
+  output.
+- `kernelbench-hard`: every `.jsonl` in the folders `h100/`, `b200/` and `rtx3090/`. The 496 runs
+  at the top level (386 MB) would cross 600 MB.
+- `pi-mono-sessions`: every session file, not `manifest.jsonl` (the index of the upload tool).
+
+Why these sources:
+
+- **`cooperbench-claude-code`** are the session files as Claude Code writes them, not converted:
+  the event types and fields of the real tool (`queue-operation`, `last-prompt`,
+  `toolUseResult`, …), which the converted `claude-code-mimo` traces only imitate. Another model
+  (Qwen3.5-9B) and other tasks.
+- **`kernelbench-hard`** has many models and harnesses in one format, with long sessions in
+  another domain (CUDA and Triton kernels, compiler and benchmark output). The card says the
+  runs of harnesses other than Claude Code were converted to the Claude Code session format and
+  secrets redacted.
+- **`pi-mono-sessions`** is another harness with its own format: entries linked as a tree
+  through `id` and `parentId`, with model changes and compaction summaries. Real sessions on one
+  open-source project, redacted and reviewed by the uploader, images removed from the shared
+  copy.
+
+No dataset is in both sets, and `scripts/ci.sh docs` checks that no file of the hold-out list is
+in `public-agents.csv` (same URL or SHA-256) and that it holds 200 to 600 MB. Every file ends
+with a newline, none contains a CR and every line is valid JSON (checked once after the
+download). Files, lines and bytes per source
+(`cargo run --release -p bench -- inventory testdata/public-agents-holdout`):
+
+| source | files | lines | bytes |
+| :--- | ---: | ---: | ---: |
+| `cooperbench-claude-code` | 345 | 70 441 | 189 961 636 |
+| `kernelbench-hard` | 244 | 127 504 | 229 641 924 |
+| `pi-mono-sessions` | 150 | 12 680 | 60 568 262 |
+| **total** | **739** | **210 625** | **480 171 822** |
+
+```sh
+scripts/bench-image.sh --fetch public-agents-holdout   # into testdata/public-agents-holdout/
+```
+
+Not selected for the hold-out set:
+
+- the `solo_stream.jsonl` files of the same CooperBench runs (361 MB), see above;
+- `jedisct1/security-audits` (Swival agent, MIT): 35 000 files and 1.7 GB, no folder that fits;
+- `Inferact/codex_swebenchpro_traces` (Codex, MIT): one JSON file, not JSONL;
+- `thomasmustier/codex-computer-use-mcp-sessions`: Pi sessions as well, 3.6 MB;
+- Parquet only: `Kwai-Klear/SWE-smith-mini_swe_agent_plus-trajectories-66k`,
+  `lambda/hermes-agent-reasoning-traces`, `JetBrains-Research/agent-trajectories-*`;
+- no license, `other` or gated: `armand0e/kimi-k2.6-claude-code-traces`,
+  `ChrisDing1105/unified-agent-trajectories`, `LANA-research/LANA-Code-Agent-Trajectories`;
+- archives: `agent-evals/hal_traces` (zip files, 113 GB).
+
 ## Using the data
 
-The datasets are MIT-licensed, which allows downloading, copying and measuring. The
-trajectories contain text from public GitHub repositories (SWE-bench tasks) and model
-outputs. Nothing from these files goes into the repo, reports or logs: `bench` prints
-numbers only.
+The datasets of both sets are MIT-licensed, which allows downloading, copying and measuring.
+The trajectories contain text from public GitHub repositories (SWE-bench tasks and other
+open-source projects) and model outputs; some sessions of the hold-out set also hold paths and
+host names of the machines they ran on, as their cards say. Nothing from these files goes into
+the repo, reports or logs: `bench` prints numbers only.
 
 [1]: https://huggingface.co/datasets/choucsan/mimo-claude-code-traces-1k
 [2]: https://huggingface.co/datasets/OpenHands/openhands-evaluation-outputs
 [3]: https://huggingface.co/datasets/SWE-Factory/DeepSWE-Agent-Kimi-K2-Trajectories-2.8K
+[4]: https://huggingface.co/datasets/CooperBench/qwen9b-solo-claude-code
+[5]: https://huggingface.co/datasets/Infatoshi/kernelbench-hard-traces
+[6]: https://huggingface.co/datasets/thomasmustier/pi-mono-sessions

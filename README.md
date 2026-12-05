@@ -109,7 +109,8 @@ tar, `paq8px -8` needs 0.415 bits per byte, 1.95 times smaller than `zstd -19 --
 [docs/testset.md](docs/testset.md#fixed-sample)).
 
 The rules of the comparison, so that the winner is not just tuned to the test data: every
-prototype is measured the same way, tuned only on one subset and judged on data it never saw,
+prototype is measured the same way, tuned only on one subset and judged on data it never saw
+(the [rest of the set and a second public set](docs/testset.md#hold-out-set)),
 gets a fixed budget, and losing methods stay on record
 ([ADR 0022](docs/adr/0022-competing-prototypes-the-best-result-wins.md)). No code for the
 packer itself is written before the go/no-go decision.
