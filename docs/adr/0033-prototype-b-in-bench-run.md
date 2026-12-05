@@ -81,13 +81,18 @@ Rejected:
   threshold ([ADR 0001](0001-measure-before-building.md)) in tar mode; the comparison report
   decides on data no prototype has seen.
 - Slow: about 0.46 MB/s to pack (which decodes once more to check) and 1.1 MB/s to unpack,
-  single-threaded, far from the aim of some MB/s; A unpacks a hundred times faster. Memory
-  stays below 530 MiB, as the tables are sized by the bytes of a kind and freed kind by kind;
+  single-threaded, far from the aim of some MB/s; A unpacks a hundred times faster. On the
+  subset memory stays below 530 MiB, as the tables are sized by the bytes of a kind and freed kind by kind;
   the smaller tables save almost nothing at the peak, which the input and its frames set.
-- Times vary: the tar run of `fields-cm` on all files overlapped with a second B process on
-  the same machine for part of its time; the measure split, 85 % of the bytes, ran alone.
-- The round trip on the whole set `public-agents` was not checked: running it next to the
-  subset slowed both, and one tar run alone takes most of an hour. It is follow-up work, with
-  a list of only `fields-cm` and nothing else running.
+- Times vary: the tar run of `fields-cm` on all files of the subset overlapped with a second B
+  process on the same machine for part of its time; the measure split, 85 % of the bytes, ran
+  alone.
+- On the whole set `public-agents` only the round trip was checked (ADR 0022):
+  `bench run public-agents --tools results/tools-public-agents-cm.json` in the benchmark image
+  (`fields-cm`, tar mode only) gave all 988 files back byte for byte; packing took about 21
+  minutes, unpacking 9, with a peak of 2.3 GiB. Its sizes are not published; the comparison
+  report measures them. File by file the whole set was not run: it would take as long again.
+- Two B measurements on one machine slow each other to less than half their speed, as both
+  work through large tables: run them one after the other.
 - Every kind is coded even when empty, two bytes each: in file by file mode 2 KB of 5.4 MB.
 - The built-in list grows by six runs of B, each a few minutes on the subset.
