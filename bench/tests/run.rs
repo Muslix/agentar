@@ -38,7 +38,7 @@ const TOOLS: &[&str] = &[
     "dpkg-query",
 ];
 /// The runs of the built-in list: two per tool, one for clp-s, which runs file by file only.
-const BUILT_IN_RUNS: usize = 29;
+const BUILT_IN_RUNS: usize = 35;
 
 /// A scratch repository root, removed when the test ends.
 struct Root(PathBuf);

@@ -12,6 +12,7 @@
 mod base64;
 mod bytes;
 mod codes;
+mod delta;
 mod json;
 mod pack;
 mod prototype;

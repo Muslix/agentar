@@ -9,6 +9,7 @@ mod analyze;
 mod fetch;
 mod images;
 mod inventory;
+mod minhash;
 mod proto;
 mod report;
 mod run;
@@ -139,9 +140,10 @@ enum Command {
     /// Prints numbers and source names only, never file names or line content. Fails when a
     /// file does not come back byte for byte.
     ///
-    /// `bench proto pack`, `unpack` and `train` are the prototype as a packer, which
+    /// `bench proto pack`, `unpack` and `train` are the prototypes as packers, which
     /// `bench run` measures (bench/tools.json): every stream compressed with zstd -19 on its
-    /// own, with or without a dictionary.
+    /// own, with or without a dictionary; prototype A keeps a long string close to an earlier
+    /// one as a delta against it.
     Proto(proto::Args),
 }
 

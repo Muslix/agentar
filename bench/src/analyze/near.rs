@@ -10,7 +10,6 @@
 //! compressed alone with zstd at [`LEVEL`]; a near one also with the earlier string as prefix,
 //! and the smaller of the two is its delta. Counters saturate instead of overflowing.
 
-mod minhash;
 pub mod render;
 
 use std::collections::HashSet;
@@ -18,7 +17,7 @@ use std::io::{self, BufRead};
 
 use super::classify::LONG;
 use super::json::{self, Value};
-use minhash::Index;
+use crate::minhash::{self, Index};
 
 /// The zstd level, as for the streams of the prototype.
 pub const LEVEL: i32 = 19;
@@ -119,6 +118,8 @@ pub struct Finder {
     pub counts: Counts,
     /// BLAKE3 of every distinct long string.
     digests: HashSet<[u8; 32]>,
+    /// Every distinct long string that is not an exact duplicate, by its number in `index`.
+    strings: Vec<Box<[u8]>>,
     index: Index,
 }
 
@@ -157,7 +158,10 @@ impl Finder {
         let shingles = minhash::shingles(text);
         let signature = self.index.signature(&shingles);
         let zstd_alone = compressed(text, &[])?;
-        let earlier = self.index.closest(&signature).unwrap_or_default();
+        let closest = self.index.closest(&signature);
+        let earlier = closest
+            .and_then(|id| self.strings.get(id))
+            .map_or(&[][..], AsRef::as_ref);
         let (shared, union) = minhash::overlap(&shingles, &minhash::shingles(earlier));
         let tier = Tier::near(shared, union);
         let zstd_delta = match tier {
@@ -171,7 +175,8 @@ impl Finder {
             zstd_delta,
         };
         self.counts.add(tier, &sizes);
-        self.index.insert(text, &signature);
+        self.index.insert(&signature);
+        self.strings.push(text.into());
         Ok(())
     }
 }

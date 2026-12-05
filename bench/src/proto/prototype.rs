@@ -8,7 +8,7 @@ use std::io;
 
 use serde::{Deserialize, Serialize};
 
-use super::pack;
+use super::pack::{self, Longs};
 
 /// A packing method of phase 0.
 pub trait Prototype {
@@ -27,6 +27,9 @@ pub enum Name {
     /// Prototype 1: field streams, long strings stored once, codes, each stream zstd -19 on
     /// its own (ADR 0020)
     FieldsZstd,
+    /// Prototype A: as prototype 1, and a long string close to an earlier one as a delta
+    /// against it (ADR 0029)
+    FieldsDelta,
 }
 
 impl Name {
@@ -34,6 +37,7 @@ impl Name {
     pub fn prototype(self) -> &'static dyn Prototype {
         match self {
             Self::FieldsZstd => &FieldsZstd,
+            Self::FieldsDelta => &FieldsDelta,
         }
     }
 }
@@ -143,15 +147,32 @@ struct FieldsZstd;
 
 impl Prototype for FieldsZstd {
     fn pack(&self, input: &[u8], dict: &[u8]) -> io::Result<Packed> {
-        pack::pack(input, dict)
+        pack::pack(input, dict, Longs::Whole)
     }
 
     fn unpack(&self, packed: &[u8], dict: &[u8]) -> io::Result<Vec<u8>> {
-        pack::unpack(packed, dict)
+        pack::unpack(packed, dict, Longs::Whole)
     }
 
     fn train(&self, samples: &[Vec<u8>]) -> Vec<u8> {
-        pack::train(samples)
+        pack::train(samples, Longs::Whole)
+    }
+}
+
+/// Prototype A (ADR 0029).
+struct FieldsDelta;
+
+impl Prototype for FieldsDelta {
+    fn pack(&self, input: &[u8], dict: &[u8]) -> io::Result<Packed> {
+        pack::pack(input, dict, Longs::Deltas)
+    }
+
+    fn unpack(&self, packed: &[u8], dict: &[u8]) -> io::Result<Vec<u8>> {
+        pack::unpack(packed, dict, Longs::Deltas)
+    }
+
+    fn train(&self, samples: &[Vec<u8>]) -> Vec<u8> {
+        pack::train(samples, Longs::Deltas)
     }
 }
 
