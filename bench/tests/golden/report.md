@@ -21,6 +21,7 @@ Made by `bench report`, which `bench run` also runs at its end, from the `values
 | zli --profile serial -l 9          |      zli invented-1 |       1 |     all | tar, per-file | json-equal |
 | zli --profile lz (trained)         |      zli invented-1 |       1 | measure | tar, per-file |            |
 | clp-s --compression-level 19       |             0.4.0-1 |       1 |     all |      per-file |         no |
+| bench proto, zstd -19 per stream   |         bench 0.0.0 |       1 |     all | tar, per-file |        yes |
 
 ## Test set
 
@@ -46,6 +47,7 @@ Baseline of `vs baseline`: `zstd -19 --long=31` (files: all), `zstd -19 --long=3
 | zstd -19 --long=31 -D 110 KiB      | measure |         200000 |       20000 | 10.00 |     0.800 |        1.25 |  0.750 |    0.047 |          30.0 |             3.0 |                                      yes |
 | zli --profile serial -l 9          |     all |        1000000 |       90000 | 11.11 |     0.720 |        1.11 |  4.000 |    0.500 |          80.0 |            16.0 |                                      yes |
 | zli --profile lz (trained)         | measure |         200000 |             |       |           |             |        |          |               |                 | failed: train: ended with exit status: 1 |
+| bench proto, zstd -19 per stream   |     all |        1000000 |       90000 | 11.11 |     0.720 |        1.11 |  1.250 |    0.125 |         100.0 |             8.0 |                                      yes |
 
 ### per-file
 
@@ -58,6 +60,7 @@ Baseline of `vs baseline`: `zstd -19 --long=31` (files: all), `zstd -19 --long=3
 | zli --profile serial -l 9          |     all |        1000000 |      110000 |  9.09 |     0.880 |        1.09 |  4.500 |    0.625 |          40.0 |             8.0 |                               json-equal |
 | zli --profile lz (trained)         | measure |         200000 |             |       |           |             |        |          |               |                 | failed: train: ended with exit status: 1 |
 | clp-s --compression-level 19       |     all |        1000000 |       60000 | 15.83 |     0.505 |        1.90 |  6.000 |    3.000 |         200.0 |           150.0 |                            no (1 failed) |
+| bench proto, zstd -19 per stream   |     all |        1000000 |      107000 |  9.35 |     0.856 |        1.12 |  1.500 |    0.250 |          50.0 |             4.0 |                                      yes |
 
 ## Base64 images
 
@@ -85,6 +88,7 @@ Every tool was measured again on the files with every image emptied to `"data":"
 | zstd -19 --long=31 -D 110 KiB      | measure |       20000 |           9000 | 10.00 |                13.33 |        1.25 |                       1.44 |                                      yes |
 | zli --profile serial -l 9          |     all |       90000 |          45000 | 11.11 |                15.56 |        1.11 |                       1.16 |                                      yes |
 | zli --profile lz (trained)         | measure |             |                |       |                      |             |                            | failed: train: ended with exit status: 1 |
+| bench proto, zstd -19 per stream   |     all |       90000 |          70000 | 11.11 |                10.00 |        1.11 |                       0.74 |                                      yes |
 
 ### per-file with and without images
 
@@ -97,6 +101,14 @@ Every tool was measured again on the files with every image emptied to `"data":"
 | zli --profile serial -l 9          |     all |      110000 |          56000 |  9.09 |                12.50 |        1.09 |                       1.14 |                               json-equal |
 | zli --profile lz (trained)         | measure |             |                |       |                      |             |                            | failed: train: ended with exit status: 1 |
 | clp-s --compression-level 19       |     all |       60000 |          30000 | 15.83 |                22.17 |        1.90 |                       2.03 |                            no (1 failed) |
+| bench proto, zstd -19 per stream   |     all |      107000 |          85000 |  9.35 |                 8.24 |        1.12 |                       0.75 |                                      yes |
+
+## Packed bytes per kind of stream
+
+| tool                             |     mode | files |     skeleton |         values |          store |        codes |     fallback |         tar |       index | packed bytes |
+| :------------------------------- | -------: | ----: | -----------: | -------------: | -------------: | -----------: | -----------: | ----------: | ----------: | -----------: |
+| bench proto, zstd -19 per stream |      tar |   all | 4000 (4.4 %) | 21000 (23.3 %) | 60000 (66.7 %) | 3000 (3.3 %) | 1500 (1.7 %) | 400 (0.4 %) | 100 (0.1 %) |        90000 |
+| bench proto, zstd -19 per stream | per-file |   all | 6000 (5.6 %) | 25000 (23.4 %) | 70000 (65.4 %) | 3500 (3.3 %) | 1500 (1.4 %) |  30 (0.0 %) | 970 (0.9 %) |       107000 |
 
 ## Training
 
@@ -120,5 +132,6 @@ Every tool was measured again on the files with every image emptied to `"data":"
 - **vs baseline**: the ratio over the ratio of the baseline in the same mode on the same files; 2.00 is half the size of the baseline.
 - **s**: wall-clock seconds. **peak MiB**: the largest resident set (GNU time).
 - **bit-exact**: per run, `yes` when every file came back byte-identical, `json-equal` when every other file came back with the same JSON records, else `no`. `(N failed)`: N files failed to pack or unpack and are left out of the sizes and times. `failed: ...`: the step that failed; the run has no numbers.
+- **packed bytes per kind of stream**: what a prototype reports about its packed output: the skeletons of the lines, the value streams, the store of long strings, the code streams, the fallback lines, the tar frame and the index, each with its framing, so they add up to the packed bytes (the dictionary not included); their share of it in parentheses.
 - **matches**: counted by the search of each tool, which counts different things; compare search times within a mode, and counts only between runs of the same tool.
 - **image share**: the bytes of base64 images (`"data":"..."` strings of 1000 or more base64 characters) over all bytes of the files. **images in the output**: (total bytes - total bytes without images) / total bytes of the baseline. **without images**: the same tool on the files with every image emptied to `"data":""`, compared with the baseline on those files.

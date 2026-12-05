@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="264" viewBox="0 0 720 264" font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" role="img" aria-labelledby="t d">
+  <title id="t">Packed size against zstd, 1.0 MB as one tar (higher is better)</title>
+  <desc id="d">xz -9e 1.25×; zli --profile serial -l 9 1.11×; bench proto, zstd -19 per stream 1.11× (agentar prototype); zstd -19 --long=31 1.00× (baseline); minimum 1.3×, goal 2×</desc>
+  <text x="0" y="22" font-size="16" font-weight="600" fill="#efefef">Packed size against zstd, 1.0 MB as one tar</text>
+  <text x="0" y="44" font-size="13" fill="#9c9c9c"><tspan font-weight="600" fill="#efefef">↑ Higher is better</tspan>  ·  times smaller than zstd -19 --long=31 on the same files</text>
+  <line x1="230.0" y1="82" x2="230.0" y2="214" stroke="#474747" stroke-width="1"/>
+  <text x="230.0" y="232" font-size="12" fill="#9c9c9c" text-anchor="middle">0×</text>
+  <line x1="340.1" y1="82" x2="340.1" y2="214" stroke="#303030" stroke-width="1"/>
+  <text x="340.1" y="232" font-size="12" fill="#9c9c9c" text-anchor="middle">0.5×</text>
+  <line x1="450.1" y1="82" x2="450.1" y2="214" stroke="#303030" stroke-width="1"/>
+  <text x="450.1" y="232" font-size="12" fill="#9c9c9c" text-anchor="middle">1×</text>
+  <line x1="560.2" y1="82" x2="560.2" y2="214" stroke="#303030" stroke-width="1"/>
+  <text x="560.2" y="232" font-size="12" fill="#9c9c9c" text-anchor="middle">1.5×</text>
+  <line x1="516.2" y1="70" x2="516.2" y2="214" stroke="#9c9c9c" stroke-width="1"/>
+  <text x="516.2" y="65" font-size="12" fill="#9c9c9c" text-anchor="middle">minimum 1.3×</text>
+  <line x1="670.3" y1="70" x2="670.3" y2="214" stroke="#9c9c9c" stroke-width="1"/>
+  <text x="670.3" y="65" font-size="12" fill="#9c9c9c" text-anchor="middle">goal 2×</text>
+  <text x="218" y="104" font-size="13" fill="#efefef" text-anchor="end">xz -9e</text>
+  <path d="M230.0,90.0H501.2A4.0,4.0 0 0 1 505.2,94.0V106.0A4.0,4.0 0 0 1 501.2,110.0H230.0Z" fill="#6e7681"/>
+  <text x="511.2" y="104" font-size="13" fill="#efefef" stroke="#0d1117" stroke-width="4" stroke-linejoin="round" paint-order="stroke">1.25×</text>
+  <text x="218" y="136" font-size="13" fill="#efefef" text-anchor="end">zli --profile serial -l 9</text>
+  <path d="M230.0,122.0H470.6A4.0,4.0 0 0 1 474.6,126.0V138.0A4.0,4.0 0 0 1 470.6,142.0H230.0Z" fill="#6e7681"/>
+  <text x="480.6" y="136" font-size="13" fill="#efefef" stroke="#0d1117" stroke-width="4" stroke-linejoin="round" paint-order="stroke">1.11×</text>
+  <text x="218" y="168" font-size="13" font-weight="600" fill="#efefef" text-anchor="end">bench proto, zstd -19 per stream</text>
+  <text x="218" y="181" font-size="11" fill="#9c9c9c" text-anchor="end">agentar prototype</text>
+  <path d="M230.0,154.0H470.6A4.0,4.0 0 0 1 474.6,158.0V170.0A4.0,4.0 0 0 1 470.6,174.0H230.0Z" fill="#338ced"/>
+  <text x="480.6" y="168" font-size="13" font-weight="600" fill="#efefef" stroke="#0d1117" stroke-width="4" stroke-linejoin="round" paint-order="stroke">1.11×</text>
+  <text x="218" y="200" font-size="13" fill="#efefef" text-anchor="end">zstd -19 --long=31</text>
+  <text x="218" y="213" font-size="11" fill="#9c9c9c" text-anchor="end">baseline</text>
+  <path d="M230.0,186.0H446.1A4.0,4.0 0 0 1 450.1,190.0V202.0A4.0,4.0 0 0 1 446.1,206.0H230.0Z" fill="#6e7681"/>
+  <text x="456.1" y="200" font-size="13" fill="#efefef" stroke="#0d1117" stroke-width="4" stroke-linejoin="round" paint-order="stroke">1.00×</text>
+</svg>

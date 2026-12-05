@@ -506,7 +506,7 @@ fn a_documentation_only_change_skips_the_heavy_checks() {
     let dir = topic(
         "changes-docs",
         &[
-            "README.md",
+            "LICENSE-APACHE",
             "LICENSE-MIT",
             "docs/notes.md",
             "docs/adr/0001-a.md",
@@ -525,6 +525,17 @@ fn a_code_change_runs_every_check() {
     assert_eq!(
         changes(&dir, &["base"], true),
         "xtask changes: 2 file(s) changed since base, src/main.rs is not documentation: \
+         every check runs\n"
+    );
+}
+
+#[test]
+fn a_change_to_the_readme_runs_every_check() {
+    // The acceptance checks the benchmark block of the README (ADR 0027).
+    let dir = topic("changes-readme", &["docs/notes.md", "README.md"]);
+    assert_eq!(
+        changes(&dir, &["base"], true),
+        "xtask changes: 2 file(s) changed since base, README.md is not documentation: \
          every check runs\n"
     );
 }

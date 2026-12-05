@@ -3,7 +3,9 @@
 #
 # Usage: scripts/ci.sh [all|docs|static|tests|acceptance|changes [<base>]|gate <result>...]
 #   all         (default) docs, static, tests, acceptance in this order
-#   docs        light checks: no local-only agent files tracked, test set lists, every
+#   docs        light checks: no local-only agent files tracked, test set lists (the subset
+#               and the sample are exactly their seeded selection, the rest is the set without
+#               its subset, a hold-out set shares no file with its set), every
 #               coverage exclusion has a reason, no ADR number used twice (xtask
 #               check-adr-numbers), every file git tracks keeps to .editorconfig and
 #               .gitattributes (xtask check-editorconfig), every relative link in a tracked
@@ -26,10 +28,14 @@
 #               (ADR 0011); runs bench run on the fixtures with stand-ins for the tools and
 #               checks values.json, values.md and the analysis next to them (ADR 0013,
 #               ADR 0016); runs bench report on invented values, compared with its golden
-#               file, and on the results of that run (ADR 0015)
+#               file, and on the results of that run (ADR 0015); checks that the benchmark
+#               block of README.md and its charts in docs/img/ are what bench report --readme
+#               writes from the results it names, and that a changed number or chart is red
+#               (ADR 0027, ADR 0028)
 #   changes     path filter for the `changes` job (xtask changes, ADR 0008): prints only the
-#               line code=false when nothing but documentation changed since <base> (README.md,
-#               LICENSE-*, Markdown below docs/), else code=true; always code=true without
+#               line code=false when nothing but documentation changed since <base> (LICENSE-*,
+#               Markdown below docs/ except docs/img/bench-*; README.md and results/ are code,
+#               ADR 0027), else code=true; always code=true without
 #               <base>. The workflow appends it to $GITHUB_OUTPUT; the build and the reason go
 #               to standard error
 #   gate        gate job: green if every result is success or skipped
@@ -76,9 +82,28 @@ IMAGE_PROBES="scripts/bench-image-probes"
 SUBSET_SEED="agentar-subset-1"
 SUBSET_MAX_BYTES=100000000
 
+# The fixed sample of a subset (ADR 0023, LP-57): bench/testsets/<set>-subset-sample.csv holds
+# whole files of the measure split of <set>-subset.csv (as bench run splits it: the seed and the
+# share of bench/src/run/split.rs), taken in the order of the SHA-256 of the seed, a newline and
+# the path, each kept while the total stays at most the limit, listed in path order; in total at
+# least SAMPLE_MIN_BYTES. See sample_of.
+SAMPLE_SEED="agentar-sample-1"
+SAMPLE_MAX_BYTES=4000000
+SAMPLE_MIN_BYTES=2000000
+SPLIT_SOURCE="bench/src/run/split.rs"
+
+# The rest of a test set (ADR 0022, ADR 0026): bench/testsets/<set>-rest.csv holds the rows of
+# <set>.csv that are not in <set>-subset.csv, in path order. See rest_of.
+
+# The hold-out set of a test set (ADR 0022, ADR 0026): bench/testsets/<set>-holdout.csv holds
+# between HOLDOUT_MIN_BYTES and HOLDOUT_MAX_BYTES of files that <set>.csv does not list, by
+# neither URL nor SHA-256. See check_disjoint.
+HOLDOUT_MIN_BYTES=200000000
+HOLDOUT_MAX_BYTES=600000000
+
 # Runs of the built-in list of bench run (bench/tools.json), checked by the acceptance: two per
 # tool, one for clp-s, which runs file by file only.
-RUNS=29
+RUNS=35
 
 usage() {
   echo "usage: scripts/ci.sh [all|docs|static|tests|acceptance|changes [<base>]|gate <result>...]" >&2
@@ -114,9 +139,35 @@ check_docs() {
         fi
         echo "docs: ${list} is the subset of ${full}"
         ;;
+      *-subset-sample.csv)
+        full="${list%-sample.csv}.csv"
+        check_testset "$list" "$SAMPLE_MIN_BYTES"
+        if ! sample_of "$full" | diff -u - "$list" >&2; then
+          echo "docs: ${list} is not the sample of the measure split of ${full} (seed" \
+            "${SAMPLE_SEED}, at most ${SAMPLE_MAX_BYTES} bytes), see above (-expected +actual)" >&2
+          exit 1
+        fi
+        echo "docs: ${list} is the sample of the measure split of ${full}"
+        ;;
+      *-rest.csv)
+        full="${list%-rest.csv}.csv"
+        check_testset "$list" 1
+        if ! rest_of "$full" "${list%-rest.csv}-subset.csv" | diff -u - "$list" >&2; then
+          echo "docs: ${list} is not the rows of ${full} outside its subset, see above" \
+            "(-expected +actual)" >&2
+          exit 1
+        fi
+        echo "docs: ${list} is the rest of ${full}"
+        ;;
+      *-holdout.csv)
+        full="${list%-holdout.csv}.csv"
+        check_testset "$list" "$HOLDOUT_MIN_BYTES" "$HOLDOUT_MAX_BYTES"
+        check_disjoint "$full" "$list" || exit 1
+        ;;
       *) check_testset "$list" 300000000 ;;
     esac
   done
+  check_testset_probes
 
   step "docs: coverage exclusions have a reason"
   # Code may only leave the coverage build (cfg(coverage), cfg!(coverage), coverage(off))
@@ -762,6 +813,7 @@ check_acceptance() {
 
   check_fetch_acceptance
   check_run_acceptance
+  check_readme_acceptance
 
   step "acceptance: a wrong output is red"
   # Checks the check: a golden file with one byte more than bench prints must fail.
@@ -861,6 +913,118 @@ check_report_acceptance() {
   echo "acceptance: bench report wrote the report of bench run fixtures"
 }
 
+# The benchmark block of README.md and its charts (ADR 0027, ADR 0028): bench report --readme
+# with the release binary $bin, run on a copy of README.md with the directories the block names,
+# must give README.md and docs/img/bench-* byte for byte. Then the check is checked: a README
+# with one number changed in the block, one whose block names no command, a chart with one
+# value changed and a chart missing must each be red. Scratch files go to $out.
+check_readme_acceptance() {
+  step "acceptance: the benchmark block of README.md and its charts are what bench report --readme writes"
+  check_readme README.md || exit 1
+
+  step "acceptance: a changed number in the benchmark block or its charts is red"
+  mkdir -p "$out/probe/docs/img"
+  cp docs/img/bench-* "$out/probe/docs/img/"
+  awk '/^<!-- bench:start -->$/ { inside = 1 }
+    inside && !done && / 1\.00 \|/ { sub(/ 1\.00 \|/, " 1.01 |"); done = 1 }
+    /^<!-- bench:end -->$/ { inside = 0 }
+    { print }' README.md >"$out/probe/README.md"
+  if cmp -s README.md "$out/probe/README.md"; then
+    echo "acceptance: the probe found no 1.00 in the benchmark block of README.md to change" >&2
+    exit 1
+  fi
+  expect_readme_red "differs from what bench report --readme writes"
+  sed 's/`bench report --readme README\.md [^`]*`/`bench report`/' README.md >"$out/probe/README.md"
+  expect_readme_red "the benchmark block must name its command once"
+
+  cp README.md "$out/probe/README.md"
+  local chart="$out/probe/docs/img/bench-size-tar-light.svg"
+  # The value at the end of the first bar gets a digit more: 1.09× becomes 11.09×.
+  sed -E '0,/paint-order="stroke">[0-9]/s/(paint-order="stroke">)([0-9])/\11\2/' \
+    docs/img/bench-size-tar-light.svg >"$chart"
+  if cmp -s docs/img/bench-size-tar-light.svg "$chart"; then
+    echo "acceptance: the probe found no value in docs/img/bench-size-tar-light.svg to change" >&2
+    exit 1
+  fi
+  expect_readme_red "docs/img/bench-size-tar-light.svg differs from what bench report --readme writes"
+  rm "$chart"
+  expect_readme_red "are not the ones bench report --readme writes"
+}
+
+# expect_readme_red <message>: check_readme on $out/probe/README.md must be red and print
+# <message>.
+expect_readme_red() {
+  local output
+  if output="$(check_readme "$out/probe/README.md" 2>&1)"; then
+    echo "acceptance: the probe went unnoticed, expected: $1" >&2
+    exit 1
+  fi
+  if ! grep -q -F -- "$1" <<<"$output"; then
+    echo "acceptance: expected '$1', got:" >&2
+    echo "$output" >&2
+    exit 1
+  fi
+  echo "acceptance: red as expected: $1"
+}
+
+# check_readme <file>: the benchmark block of <file> names the command that writes it,
+# `bench report --readme README.md <subset> <whole set>`; that command, run with $bin on a copy
+# named README.md in an empty directory, must succeed without a word on standard error and leave
+# the copy equal to <file>, and the charts it writes there, docs/img/bench-*, equal to those
+# next to <file>, no more and no fewer. Prints the result, what differs to standard error;
+# returns 1 when it differs. Scratch files go to $out.
+check_readme() {
+  local readme="$1" runs status=0 dir chart
+  dir="$(dirname "$readme")"
+  runs="$(sed -n 's/.*`bench report --readme README\.md \([^`]*\)`.*/\1/p' "$readme")"
+  if [ -z "$runs" ] || [ "$(wc -l <<<"$runs")" -ne 1 ]; then
+    echo "acceptance: ${readme}: the benchmark block must name its command once:" \
+      "\`bench report --readme README.md <subset> <whole set>\`" >&2
+    return 1
+  fi
+  rm -rf "$out/readme"
+  mkdir -p "$out/readme"
+  cp "$readme" "$out/readme/README.md"
+  # Word splitting on purpose: the two directories the block names.
+  # shellcheck disable=SC2086
+  "$bin" report --readme "$out/readme/README.md" $runs >/dev/null 2>"$out/stderr" || status=$?
+  if [ "$status" -ne 0 ] || [ -s "$out/stderr" ]; then
+    echo "acceptance: bench report --readme README.md ${runs} exited with status ${status}:" >&2
+    cat "$out/stderr" >&2
+    return 1
+  fi
+  if ! diff -u "$readme" "$out/readme/README.md" >&2; then
+    echo "acceptance: the benchmark block of ${readme} differs from what bench report --readme" \
+      "writes (-${readme} +bench); write it again with:" \
+      "cargo run -p bench -- report --readme README.md ${runs}" >&2
+    return 1
+  fi
+  if ! diff -u <(charts "$dir") <(charts "$out/readme") >&2; then
+    echo "acceptance: the charts next to ${readme} are not the ones bench report --readme" \
+      "writes (-kept +bench); write them again with:" \
+      "cargo run -p bench -- report --readme README.md ${runs}" >&2
+    return 1
+  fi
+  for chart in $(charts "$out/readme"); do
+    if ! diff -u "${dir}/${chart}" "${out}/readme/${chart}" >&2; then
+      echo "acceptance: ${chart} differs from what bench report --readme writes" \
+        "(-${dir}/${chart} +bench); write it again with:" \
+        "cargo run -p bench -- report --readme README.md ${runs}" >&2
+      return 1
+    fi
+  done
+  echo "acceptance: the benchmark block of ${readme} and its charts are what" \
+    "bench report --readme writes from ${runs}"
+}
+
+# charts <dir>: the charts of the benchmark block below <dir>, docs/img/bench-*, one path
+# relative to <dir> per line, sorted; nothing when there are none.
+charts() {
+  (cd "$1" && for chart in docs/img/bench-*; do
+    if [ -e "$chart" ]; then echo "$chart"; fi
+  done)
+}
+
 # run_fixtures <root> [<VAR=value>...]: runs `bench run fixtures` from <root> with the
 # stand-ins in <root>/bin first on PATH and the variables set; it must succeed and write
 # nothing to standard error. Output goes to $out/stdout and $out/stderr.
@@ -949,19 +1113,113 @@ expect_fetch() {
 # subset_of <list>: the subset of the test set list <list> with $SUBSET_SEED and
 # $SUBSET_MAX_BYTES, header first, as bench/testsets/<set>-subset.csv must hold it.
 subset_of() {
-  local row
   head -n 1 "$1"
-  tail -n +2 "$1" | while IFS= read -r row; do
-    printf '%s %s\n' "$(printf '%s\n%s' "$SUBSET_SEED" "${row%%,*}" | sha256sum | cut -c1-64)" "$row"
-  done | LC_ALL=C sort | cut -d' ' -f2- |
-    awk -F, -v max="$SUBSET_MAX_BYTES" 'total + $6 <= max { total += $6; print }' | LC_ALL=C sort
+  tail -n +2 "$1" | seeded_order "$SUBSET_SEED" | at_most "$SUBSET_MAX_BYTES" | LC_ALL=C sort
 }
 
-# check_testset <list> <min bytes>: a test set list (bench/testsets/*.csv): fixed header, eight
-# fields, pinned https URL, SPDX license, size, SHA-256, date, unique relative paths, total
-# between <min bytes> and 800 MB.
+# sample_of <list>: the sample of the measure split of the test set list <list> with
+# $SAMPLE_SEED and $SAMPLE_MAX_BYTES, header first, as bench/testsets/<set>-subset-sample.csv
+# must hold it. The split is bench run's: the first ⌈MEASURE_PERCENT %⌉ of the rows in the order
+# of its SEED, both read from $SPLIT_SOURCE so that they cannot drift apart.
+sample_of() {
+  local seed percent rows measured
+  seed="$(sed -n 's/^pub const SEED: &str = "\([^"]*\)";$/\1/p' "$SPLIT_SOURCE")"
+  percent="$(sed -n 's/^pub const MEASURE_PERCENT: usize = \([0-9][0-9]*\);$/\1/p' "$SPLIT_SOURCE")"
+  if [ -z "$seed" ] || [ -z "$percent" ]; then
+    echo "docs: no SEED or MEASURE_PERCENT in ${SPLIT_SOURCE}" >&2
+    return 1
+  fi
+  rows=$(($(wc -l <"$1") - 1))
+  measured=$(((rows * percent + 99) / 100))
+  head -n 1 "$1"
+  tail -n +2 "$1" | seeded_order "$seed" | awk -v n="$measured" 'NR <= n' |
+    seeded_order "$SAMPLE_SEED" | at_most "$SAMPLE_MAX_BYTES" | LC_ALL=C sort
+}
+
+# rest_of <list> <subset>: the rows of the test set list <list> that are not in its subset
+# <subset>, header first, in path order, as bench/testsets/<set>-rest.csv must hold it.
+rest_of() {
+  head -n 1 "$1"
+  LC_ALL=C comm -23 <(tail -n +2 "$1" | LC_ALL=C sort) <(tail -n +2 "$2" | LC_ALL=C sort)
+}
+
+# check_disjoint <list> <holdout>: no file of the hold-out list <holdout> is in the test set
+# list <list>, neither by URL nor by SHA-256. Prints the rows that are, and fails.
+check_disjoint() {
+  local shared
+  shared="$(awk -F, '
+    NR == FNR { if (FNR > 1) { url[$2] = 1; sha[$7] = 1 } next }
+    FNR > 1 && ($2 in url || $7 in sha) { print FILENAME ":" FNR ": " $1 }' "$1" "$2")"
+  if [ -n "$shared" ]; then
+    echo "docs: ${2} lists files of ${1} (same URL or SHA-256):" >&2
+    echo "$shared" >&2
+    return 1
+  fi
+  echo "docs: ${2} shares no file with ${1}"
+}
+
+# Checks the checks: a rest that misses a row, a rest that holds a row of the subset and a
+# hold-out list that shares a file with its set (same SHA-256 or same URL) must all be red.
+check_testset_probes() {
+  step "docs: a wrong rest and a hold-out set sharing a file are red"
+  local tmp wrong
+  tmp="$(mktemp -d)"
+  # Expanded now: $tmp is local to this function.
+  trap "rm -rf '${tmp}'" EXIT
+  { echo header; probe_row c c 3; probe_row a a 1; probe_row b b 2; } >"${tmp}/set.csv"
+  { echo header; probe_row b b 2; } >"${tmp}/subset.csv"
+  { echo header; probe_row a a 1; probe_row c c 3; } >"${tmp}/rest.csv"
+  { echo header; probe_row a a 1; } >"${tmp}/rest-missing.csv"
+  { echo header; probe_row a a 1; probe_row b b 2; probe_row c c 3; } >"${tmp}/rest-subset.csv"
+  { echo header; probe_row d d 3; } >"${tmp}/holdout-sha256.csv"
+  { echo header; probe_row d c 4; } >"${tmp}/holdout-url.csv"
+  if ! rest_of "${tmp}/set.csv" "${tmp}/subset.csv" | diff -q - "${tmp}/rest.csv" >/dev/null; then
+    echo "docs: the rest of the probe set is wrong" >&2
+    exit 1
+  fi
+  for wrong in rest-missing rest-subset; do
+    if rest_of "${tmp}/set.csv" "${tmp}/subset.csv" | diff -q - "${tmp}/${wrong}.csv" >/dev/null; then
+      echo "docs: ${wrong}.csv went green as the rest of the probe set" >&2
+      exit 1
+    fi
+  done
+  for wrong in holdout-sha256 holdout-url; do
+    if check_disjoint "${tmp}/set.csv" "${tmp}/${wrong}.csv" 2>/dev/null; then
+      echo "docs: ${wrong}.csv went green as a hold-out set of the probe set" >&2
+      exit 1
+    fi
+  done
+  echo "docs: red as expected: a wrong rest, a hold-out file with a known SHA-256 or URL"
+  rm -rf "$tmp"
+  trap - EXIT
+}
+
+# probe_row <name> <url name> <number>: a row of a probe test set list, the SHA-256 made of
+# <number>.
+probe_row() {
+  printf '%s.jsonl,https://example.org/%s,https://example.org,MIT,x,1,%064d,2026-12-05\n' "$@"
+}
+
+# seeded_order <seed>: the rows of a test set list on standard input, in the order of the
+# SHA-256 of <seed>, a newline and the path (the first field).
+seeded_order() {
+  local row
+  while IFS= read -r row; do
+    printf '%s %s\n' "$(printf '%s\n%s' "$1" "${row%%,*}" | sha256sum | cut -c1-64)" "$row"
+  done | LC_ALL=C sort | cut -d' ' -f2-
+}
+
+# at_most <bytes>: the rows on standard input in their order, each kept while the total of their
+# sizes stays at most <bytes>; a row that would cross it is skipped.
+at_most() {
+  awk -F, -v max="$1" 'total + $6 <= max { total += $6; print }'
+}
+
+# check_testset <list> <min bytes> [<max bytes>]: a test set list (bench/testsets/*.csv): fixed
+# header, eight fields, pinned https URL, SPDX license, size, SHA-256, date, unique relative
+# paths, total between <min bytes> and <max bytes> (default 800 MB).
 check_testset() {
-  awk -F, -v list="$1" -v min="$2" '
+  awk -F, -v list="$1" -v min="$2" -v max="${3:-800000000}" '
     function bad(msg) { printf "%s:%d: %s\n", list, NR, msg > "/dev/stderr"; failed = 1 }
     NR == 1 {
       if ($0 != "path,url,source,license,format,size_bytes,sha256,retrieved_at") bad("unexpected header")
@@ -978,7 +1236,7 @@ check_testset() {
     $8 !~ /^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]$/ { bad("bad date") }
     { total += $6 }
     END {
-      if (total < min || total > 800000000) bad("total size " total " bytes outside " min "-800000000")
+      if (total < min || total > max) bad("total size " total " bytes outside " min "-" max)
       if (failed) exit 1
       printf "docs: %s ok (%d files)\n", list, NR - 1
     }' "$1"

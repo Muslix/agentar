@@ -23,7 +23,7 @@ use render::SplitInfo;
 /// The layout of `values.json` and the cells `values.md` shares with the report, for
 /// `bench report`.
 pub use render::{
-    BitExact, FORMAT, Images, Measured, Outcome, Run, ToolInfo, Values, machine_table,
+    BitExact, FORMAT, Images, Machine, Measured, Outcome, Run, ToolInfo, Values, machine_table,
     packed_original, ratio, strings,
 };
 use split::Split;

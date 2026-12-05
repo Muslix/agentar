@@ -239,20 +239,33 @@ fn missing_directory_is_an_error() {
     assert!(stderr.starts_with(&expected), "{stderr}");
 }
 
-/// Runs `bench proto <args>`.
-fn step(args: &[&Path]) -> Output {
+/// Runs `bench proto <step> --prototype fields-zstd <args>`.
+fn step(step: &str, args: &[&Path]) -> Output {
+    step_of("fields-zstd", step, args)
+}
+
+/// Runs `bench proto <step> --prototype <prototype> <args>`.
+fn step_of(prototype: &str, step: &str, args: &[&Path]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_bench"))
-        .arg("proto")
+        .args(["proto", step, "--prototype", prototype])
         .args(args)
         .output()
         .expect("the bench binary starts")
 }
 
 /// `bench proto pack` and `unpack` give every fixture back, alone and with a dictionary that
-/// `bench proto train` wrote from the fixtures; they print nothing.
+/// `bench proto train` wrote from the fixtures; they print nothing. `--streams` writes the
+/// packed bytes per kind of stream, which add up to the packed size.
 #[test]
 fn pack_unpack_and_train_give_every_fixture_back() {
-    let scratch = Scratch::new("pack");
+    for prototype in ["fields-zstd", "fields-delta"] {
+        give_every_fixture_back(prototype);
+    }
+}
+
+fn give_every_fixture_back(prototype: &str) {
+    let step = |name: &str, args: &[&Path]| step_of(prototype, name, args);
+    let scratch = Scratch::new(&format!("pack-{prototype}"));
     let mut fixtures = Vec::new();
     let mut dirs = vec![PathBuf::from(FIXTURES)];
     while let Some(dir) = dirs.pop() {
@@ -273,20 +286,49 @@ fn pack_unpack_and_train_give_every_fixture_back() {
         fs::copy(fixture, samples.join(index.to_string())).unwrap();
     }
     let dict = scratch.0.join("dict");
-    let out = step(&[Path::new("train"), &samples, &dict]);
+    let out = step("train", &[&samples, &dict]);
     assert!(out.status.success() && out.stdout.is_empty(), "{out:?}");
     assert!(fs::metadata(&dict).unwrap().len() > 0);
     let (packed, back) = (scratch.0.join("packed"), scratch.0.join("back"));
+    let streams = scratch.0.join("streams");
     for fixture in &fixtures {
         for with in [&[][..], &[Path::new("--dict"), &dict][..]] {
-            let pack = [&[Path::new("pack")][..], with, &[fixture, &packed]].concat();
-            let out = step(&pack);
-            assert!(out.status.success() && out.stdout.is_empty(), "{out:?}");
-            let unpack = [&[Path::new("unpack")][..], with, &[&packed, &back]].concat();
-            let out = step(&unpack);
+            let _ = fs::remove_file(&streams);
+            let counted = [with, &[Path::new("--streams"), &streams]].concat();
+            for options in [with, &counted] {
+                let out = step("pack", &[options, &[fixture, &packed]].concat());
+                assert!(out.status.success() && out.stdout.is_empty(), "{out:?}");
+            }
+            let kinds: serde_json::Value =
+                serde_json::from_slice(&fs::read(&streams).unwrap()).unwrap();
+            let sum: u64 = kinds
+                .as_object()
+                .unwrap()
+                .values()
+                .map(|bytes| bytes.as_u64().unwrap())
+                .sum();
+            assert_eq!(sum, fs::metadata(&packed).unwrap().len());
+            let out = step("unpack", &[with, &[&packed, &back]].concat());
             assert!(out.status.success() && out.stdout.is_empty(), "{out:?}");
             assert_eq!(fs::read(&back).unwrap(), fs::read(fixture).unwrap());
         }
+    }
+}
+
+/// A step needs the name of a known prototype.
+#[test]
+fn steps_name_a_known_prototype() {
+    for args in [
+        &["proto", "pack", "in", "out"][..],
+        &["proto", "pack", "--prototype", "unknown", "in", "out"],
+    ] {
+        let out = Command::new(env!("CARGO_BIN_EXE_bench"))
+            .args(args)
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(2), "{out:?}");
+        let stderr = String::from_utf8(out.stderr).unwrap();
+        assert!(stderr.contains("--prototype"), "{stderr}");
     }
 }
 
@@ -299,27 +341,23 @@ fn pack_unpack_and_train_fail_on_missing_or_broken_files() {
     let out_file = scratch.0.join("out");
     let samples = scratch.0.join("samples");
     fs::create_dir_all(samples.join("dir")).unwrap();
-    let cases: [(&[&Path], &str); 5] = [
-        (&[Path::new("pack"), &missing, &out_file], "No such file"),
+    let cases: [(&str, &[&Path], &str); 5] = [
+        ("pack", &[&missing, &out_file], "No such file"),
         (
-            &[
-                Path::new("pack"),
-                Path::new("--dict"),
-                &missing,
-                &file,
-                &out_file,
-            ],
+            "pack",
+            &[Path::new("--dict"), &missing, &file, &out_file],
             "No such file",
         ),
         (
-            &[Path::new("unpack"), &file, &out_file],
+            "unpack",
+            &[&file, &out_file],
             "not a packed file of bench proto",
         ),
-        (&[Path::new("train"), &missing, &out_file], "No such file"),
-        (&[Path::new("train"), &samples, &out_file], "Is a directory"),
+        ("train", &[&missing, &out_file], "No such file"),
+        ("train", &[&samples, &out_file], "Is a directory"),
     ];
-    for (args, error) in cases {
-        let out = step(args);
+    for (name, args, error) in cases {
+        let out = step(name, args);
         assert_eq!(out.status.code(), Some(1), "{out:?}");
         let stderr = String::from_utf8(out.stderr).unwrap();
         assert!(

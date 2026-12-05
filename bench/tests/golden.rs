@@ -30,6 +30,20 @@
 //! dir="$(mktemp -d)" && cp bench/tests/golden/report-values.json "$dir/values.json"
 //! cargo run -q -p bench -- report "$dir" > bench/tests/golden/report.md
 //! ```
+//!
+//! `readme-block.stdout` is the benchmark block `bench report --readme` writes with the same
+//! values as the run on the subset and as the run on the whole test set, and `readme-img/` the
+//! charts it writes with them; `tests/report.rs` and the tests of `bench/src/report/readme.rs`
+//! compare with both. Write them again with:
+//!
+//! ```text
+//! dir="$(mktemp -d)" && mkdir "$dir/subset" "$dir/whole"
+//! for run in subset whole; do cp bench/tests/golden/report-values.json "$dir/$run/values.json"; done
+//! printf '<!-- bench:start -->\n<!-- bench:end -->\n' > "$dir/README.md"
+//! (cd "$dir" && cargo run -q --manifest-path "$OLDPWD/Cargo.toml" -p bench -- report \
+//!   --readme README.md subset whole) > bench/tests/golden/readme-block.stdout
+//! cp "$dir"/docs/img/bench-*.svg bench/tests/golden/readme-img/
+//! ```
 // Cargo builds this file for tests only; the attribute tells clippy, so helpers may unwrap,
 // expect, panic and index like the tests themselves (clippy.toml).
 #![cfg(test)]

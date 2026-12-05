@@ -19,7 +19,8 @@ Docker's cache. The image is for amd64.
 
 The image also holds paq8px, a context-mixing compressor, which is not in the built-in list of
 `bench run`: it packs and unpacks a few kilobytes per second on one core, so it is only for a
-measurement on a small sample ([ADR 0023](adr/0023-stronger-text-compressors-in-the-bar.md)).
+measurement on a small sample ([ADR 0023](adr/0023-stronger-text-compressors-in-the-bar.md)), with
+its own list of tools ([testset.md](testset.md#fixed-sample)).
 
 ## Versions and sources
 

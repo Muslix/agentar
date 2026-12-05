@@ -1,0 +1,237 @@
+//! The interface every prototype of phase 0 packs through (ADR 0022, ADR 0025): pack, unpack
+//! and train on bytes, and the packed bytes per kind of stream for `values.json`. Every
+//! prototype splits lines into the field streams of ADR 0019. `bench proto pack`, `unpack` and
+//! `train` run the prototype `--prototype` names, so `bench run` measures each one as an entry
+//! of its list, in a process of its own. Pure: knows no files.
+
+use std::io;
+
+use serde::{Deserialize, Serialize};
+
+use super::pack::{self, Longs};
+
+/// A packing method of phase 0.
+pub trait Prototype {
+    /// `input` packed with `dict` (none when empty), and where its bytes went. Fails when the
+    /// input would not come back byte for byte.
+    fn pack(&self, input: &[u8], dict: &[u8]) -> io::Result<Packed>;
+    /// The input that [`Self::pack`] packed with the same `dict`.
+    fn unpack(&self, packed: &[u8], dict: &[u8]) -> io::Result<Vec<u8>>;
+    /// A dictionary trained on `samples`; empty when there is none to train.
+    fn train(&self, samples: &[Vec<u8>]) -> Vec<u8>;
+}
+
+/// The prototypes, by the name `--prototype` takes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+pub enum Name {
+    /// Prototype 1: field streams, long strings stored once, codes, each stream zstd -19 on
+    /// its own (ADR 0020)
+    FieldsZstd,
+    /// Prototype A: as prototype 1, and a long string close to an earlier one as a delta
+    /// against it (ADR 0029)
+    FieldsDelta,
+}
+
+impl Name {
+    /// The prototype of this name.
+    pub fn prototype(self) -> &'static dyn Prototype {
+        match self {
+            Self::FieldsZstd => &FieldsZstd,
+            Self::FieldsDelta => &FieldsDelta,
+        }
+    }
+}
+
+/// What a prototype packed: the bytes and where they went.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Packed {
+    pub bytes: Vec<u8>,
+    pub streams: StreamBytes,
+}
+
+/// The packed bytes of a prototype by the kind of stream they hold, framing included, so that
+/// they add up to the packed size. `bench proto pack --streams` writes them as JSON and
+/// `bench run` keeps them per run in `values.json`.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+pub struct StreamBytes {
+    /// The skeletons of the lines: keys, brackets, commas and whitespace.
+    pub skeleton: u64,
+    /// The value streams, one per field path, with references in place of long strings.
+    pub values: u64,
+    /// The store of long strings, each kept once; base64 as binary.
+    pub store: u64,
+    /// The code streams: UUIDs as 16 bytes, timestamps as a difference.
+    pub codes: u64,
+    /// The lines stored unchanged.
+    pub fallback: u64,
+    /// The tar headers, padding and end of a tar input.
+    pub tar: u64,
+    /// The start of the packed file and its index: the files, their lines and the streams.
+    pub index: u64,
+}
+
+/// A kind of stream, a field of [`StreamBytes`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    Skeleton,
+    Values,
+    Store,
+    Codes,
+    Fallback,
+    Tar,
+    Index,
+}
+
+impl StreamBytes {
+    /// Counts `bytes` more for `kind`.
+    pub fn add(&mut self, kind: Kind, bytes: usize) {
+        let slot = match kind {
+            Kind::Skeleton => &mut self.skeleton,
+            Kind::Values => &mut self.values,
+            Kind::Store => &mut self.store,
+            Kind::Codes => &mut self.codes,
+            Kind::Fallback => &mut self.fallback,
+            Kind::Tar => &mut self.tar,
+            Kind::Index => &mut self.index,
+        };
+        *slot = slot.saturating_add(u64::try_from(bytes).unwrap_or(u64::MAX));
+    }
+
+    /// Both counted together, kind by kind.
+    pub fn and(self, other: Self) -> Self {
+        let mut sum = self;
+        for (slot, more) in sum.slots().into_iter().zip(other.list()) {
+            *slot = slot.saturating_add(more);
+        }
+        sum
+    }
+
+    /// Every kind, in the order of the fields.
+    pub fn list(self) -> [u64; 7] {
+        [
+            self.skeleton,
+            self.values,
+            self.store,
+            self.codes,
+            self.fallback,
+            self.tar,
+            self.index,
+        ]
+    }
+
+    /// The bytes of every kind together: the packed size.
+    pub fn total(self) -> u64 {
+        self.list().into_iter().fold(0, u64::saturating_add)
+    }
+
+    fn slots(&mut self) -> [&mut u64; 7] {
+        [
+            &mut self.skeleton,
+            &mut self.values,
+            &mut self.store,
+            &mut self.codes,
+            &mut self.fallback,
+            &mut self.tar,
+            &mut self.index,
+        ]
+    }
+}
+
+/// The names of the kinds as in `values.json`, in the order of [`StreamBytes::list`].
+pub const KINDS: [&str; 7] = [
+    "skeleton", "values", "store", "codes", "fallback", "tar", "index",
+];
+
+/// Prototype 1 (ADR 0020).
+struct FieldsZstd;
+
+impl Prototype for FieldsZstd {
+    fn pack(&self, input: &[u8], dict: &[u8]) -> io::Result<Packed> {
+        pack::pack(input, dict, Longs::Whole)
+    }
+
+    fn unpack(&self, packed: &[u8], dict: &[u8]) -> io::Result<Vec<u8>> {
+        pack::unpack(packed, dict, Longs::Whole)
+    }
+
+    fn train(&self, samples: &[Vec<u8>]) -> Vec<u8> {
+        pack::train(samples, Longs::Whole)
+    }
+}
+
+/// Prototype A (ADR 0029).
+struct FieldsDelta;
+
+impl Prototype for FieldsDelta {
+    fn pack(&self, input: &[u8], dict: &[u8]) -> io::Result<Packed> {
+        pack::pack(input, dict, Longs::Deltas)
+    }
+
+    fn unpack(&self, packed: &[u8], dict: &[u8]) -> io::Result<Vec<u8>> {
+        pack::unpack(packed, dict, Longs::Deltas)
+    }
+
+    fn train(&self, samples: &[Vec<u8>]) -> Vec<u8> {
+        pack::train(samples, Longs::Deltas)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use clap::ValueEnum;
+
+    use super::*;
+
+    #[test]
+    fn kinds_add_up_in_the_order_of_their_names() {
+        let mut one = StreamBytes::default();
+        let kinds = [
+            Kind::Skeleton,
+            Kind::Values,
+            Kind::Store,
+            Kind::Codes,
+            Kind::Fallback,
+            Kind::Tar,
+            Kind::Index,
+        ];
+        for (bytes, kind) in (1..).zip(kinds) {
+            one.add(kind, bytes);
+        }
+        assert_eq!(one.list(), [1, 2, 3, 4, 5, 6, 7]);
+        assert_eq!(one.and(one).list(), [2, 4, 6, 8, 10, 12, 14]);
+        assert_eq!(one.total(), 28);
+        let fields: Vec<String> = KINDS
+            .iter()
+            .zip(one.list())
+            .map(|(name, bytes)| format!("\"{name}\":{bytes}"))
+            .collect();
+        let json = format!("{{{}}}", fields.join(","));
+        assert_eq!(serde_json::to_string(&one).unwrap(), json);
+        assert_eq!(serde_json::from_str::<StreamBytes>(&json).unwrap(), one);
+    }
+
+    /// Every prototype has an entry in the built-in list of `bench run` that packs and unpacks
+    /// through `bench proto` with its name, and one that trains a dictionary.
+    #[test]
+    fn every_prototype_is_in_the_built_in_list() {
+        let tools: serde_json::Value =
+            serde_json::from_str(include_str!("../../tools.json")).unwrap();
+        let commands: Vec<String> = tools["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .flat_map(|tool| ["pack", "unpack", "train"].map(|step| tool[step].to_string()))
+            .collect();
+        for name in Name::value_variants() {
+            let value = name.to_possible_value().unwrap();
+            let named = format!("--prototype {}", value.get_name());
+            for step in ["pack", "unpack", "train"] {
+                let call = format!("bench proto {step} {named}");
+                assert!(
+                    commands.iter().any(|command| command.contains(&call)),
+                    "{call}"
+                );
+            }
+        }
+    }
+}
