@@ -3,7 +3,7 @@
 # OpenZL (zli), clp-s, GNU time and curl at fixed versions (ADR 0010, ADR 0023, versions and
 # sources in docs/tools.md) and bench itself (ADR 0013). Needs Docker, git and GNU tar, no root.
 #
-# Usage: scripts/bench-image.sh [--selftest | --fetch <testset> | --run <testset>]
+# Usage: scripts/bench-image.sh [--selftest | --fetch <testset> | --run <testset> [--tools <file>]]
 #   (no option)        builds the image agentar-bench
 #   --selftest         builds it, then runs bench/selftest.sh in it without network: every tool
 #                      packs and unpacks small invented JSONL files, and the Markdown it prints
@@ -17,6 +17,8 @@
 #                      the repository mounted as its working directory and testdata/ read-only:
 #                      reads testdata/<testset>/, writes results/<date>-<testset>/ with the
 #                      analysis, the values and the report (docs/measuring.md, ADR 0016)
+#   --tools <file>     with --run: measures the list in <file>, a path relative to the
+#                      repository (results/tools-*.json), instead of the built-in list
 #
 # The first build compiles OpenZL and takes about ten minutes on four cores; later builds come
 # from Docker's cache in seconds. The build context is the files git tracks (bench is built
@@ -30,14 +32,15 @@ cd "$(dirname "${BASH_SOURCE[0]}")/.."
 IMAGE="agentar-bench"
 
 usage() {
-  echo "usage: scripts/bench-image.sh [--selftest | --fetch <testset> | --run <testset>]" >&2
+  echo "usage: scripts/bench-image.sh [--selftest | --fetch <testset> | --run <testset> [--tools <file>]]" >&2
   exit 2
 }
 
-case "$#:${1:-}" in
-  0:) ;;
-  1:--selftest) ;;
-  2:--fetch | 2:--run) ;;
+case "$#:${1:-}:${3:-}" in
+  0::) ;;
+  1:--selftest:) ;;
+  2:--fetch: | 2:--run:) ;;
+  4:--run:--tools) ;;
   *) usage ;;
 esac
 
@@ -61,8 +64,10 @@ case "${1:-}" in
     # The test set is read-only inside, so a tool that deletes or rewrites its input cannot
     # spoil it; the directory must exist, or Docker would create it as root.
     mkdir -p testdata
+    tools=()
+    if [ "$#" -eq 4 ]; then tools=(--tools "$4"); fi
     docker run --rm --network none --user "$(id -u):$(id -g)" \
       --volume "${PWD}:/work" --volume "${PWD}/testdata:/work/testdata:ro" \
-      "$IMAGE" bench run "$2"
+      "$IMAGE" bench run "$2" "${tools[@]}"
     ;;
 esac

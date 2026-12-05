@@ -709,12 +709,17 @@ check_bench_image() {
   expect_fake_run "$tmp" 0 "" scripts/bench-image.sh --run public-agents
   expect_docker_calls "$tmp" "$build" \
     "docker run ${offline} --volume ${PWD}:/work --volume ${PWD}/testdata:/work/testdata:ro agentar-bench bench run public-agents"
+  expect_fake_run "$tmp" 0 "" scripts/bench-image.sh --run public-agents-subset \
+    --tools results/tools-built-in-bar.json
+  expect_docker_calls "$tmp" "$build" \
+    "docker run ${offline} --volume ${PWD}:/work --volume ${PWD}/testdata:/work/testdata:ro agentar-bench bench run public-agents-subset --tools results/tools-built-in-bar.json"
   local wrong
-  for wrong in "--selftest --other" "--fetch" "--fetch a b" "--run" "--run a b" "--other"; do
+  for wrong in "--selftest --other" "--fetch" "--fetch a b" "--fetch a --tools b" "--run" \
+    "--run a b" "--run a --tools" "--run a --other b" "--run a --tools b c" "--other"; do
     # Word splitting on purpose: each case is a list of arguments.
     # shellcheck disable=SC2086
     expect_fake_run "$tmp" 2 \
-      "usage: scripts/bench-image.sh [--selftest | --fetch <testset> | --run <testset>]" \
+      "usage: scripts/bench-image.sh [--selftest | --fetch <testset> | --run <testset> [--tools <file>]]" \
       scripts/bench-image.sh $wrong
     expect_docker_calls "$tmp"
   done

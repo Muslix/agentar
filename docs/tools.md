@@ -12,6 +12,7 @@ scripts/bench-image.sh                   # builds the image agentar-bench (Docke
 scripts/bench-image.sh --selftest        # builds it and round-trips invented JSONL with every tool
 scripts/bench-image.sh --fetch <testset> # builds it and runs bench fetch <testset> in it, with network
 scripts/bench-image.sh --run <testset>   # builds it and runs bench run <testset> in it, without network
+scripts/bench-image.sh --run <testset> --tools <file>  # the same with the list of tools in <file>
 ```
 
 The first build compiles OpenZL and xgboost and takes several minutes; later builds come from

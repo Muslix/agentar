@@ -17,7 +17,9 @@ scripts/bench-image.sh --run public-agents     # analysis, values and report in 
 network, the repository read-only and only `testdata/` and `bench/testsets/` writable
 ([testset.md](testset.md#downloading-and-checking)). `scripts/bench-image.sh --run <testset>`
 builds the image with `bench` in it and runs `bench run <testset>` without network, as the
-calling user, with the repository as working directory and `testdata/` read-only.
+calling user, with the repository as working directory and `testdata/` read-only;
+`--run <testset> --tools <file>` measures the list in `<file>` (a path in the repository, such
+as `results/tools-built-in-bar.json`) instead of the built-in list ([Tools](#tools)).
 
 `bench run` reads `testdata/<testset>/`, works in `results/raw/<date>-<testset>/`
 (git-ignored, removed at the end) and writes into `results/<date>-<testset>/`:
@@ -33,9 +35,18 @@ fails when a run failed or an input file is no longer what it was before the run
 are written then too).
 
 When the whole test set takes too long, measure its fixed subset `public-agents-subset`
-(about 100 MB, [testset.md](testset.md#fixed-subset)) the same way:
-`scripts/bench-image.sh --fetch public-agents-subset`, then
-`scripts/bench-image.sh --run public-agents-subset`. paq8px, too slow even for the subset, is
+(about 100 MB, [testset.md](testset.md#fixed-subset)), as the two lists that together are the
+built-in list ([Tools](#tools)); the second run of a day replaces the results of the first, so
+move them aside in between:
+
+```sh
+scripts/bench-image.sh --fetch public-agents-subset
+scripts/bench-image.sh --run public-agents-subset --tools results/tools-built-in-bar.json
+mv results/<date>-public-agents-subset results/<date>-public-agents-subset-bar
+scripts/bench-image.sh --run public-agents-subset --tools results/tools-built-in-prototypes.json
+```
+
+paq8px, too slow even for the subset, is
 measured on a fixed sample of about 3.5 MB from the measure split of the subset with a list of
 its own ([testset.md](testset.md#fixed-sample)).
 
