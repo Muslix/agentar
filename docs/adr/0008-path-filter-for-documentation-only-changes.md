@@ -1,6 +1,6 @@
 # 0008: Path filter for documentation-only changes
 
-- Status: accepted
+- Status: accepted; the README part of point 2 superseded by [0027](0027-readme-benchmark-block-from-checked-in-results.md)
 - Date: 2026-12-04
 
 ## Context

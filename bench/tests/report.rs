@@ -115,3 +115,116 @@ fn a_report_that_cannot_be_written_is_an_error() {
     fs::create_dir(dir.0.join("report.md")).unwrap();
     dir.fails("report.md", "Is a directory (os error 21)");
 }
+
+/// The README of the `--readme` tests, the block in the middle.
+const README: &str = "# Demo\n\n<!-- bench:start -->\nold\n<!-- bench:end -->\n\nAfter.\n";
+
+/// A scratch directory with `readme` as its `README.md` (none for `None`) and the runs `subset`
+/// and `whole` below it, each with the invented values unless left out.
+fn readme_dir(name: &str, readme: Option<&str>, runs: &[&str]) -> Dir {
+    let dir = Dir::new(name, None);
+    if let Some(readme) = readme {
+        fs::write(dir.0.join("README.md"), readme).unwrap();
+    }
+    for run in runs {
+        fs::create_dir(dir.0.join(run)).unwrap();
+        fs::write(
+            dir.0.join(run).join("values.json"),
+            golden("report-values.json"),
+        )
+        .unwrap();
+    }
+    dir
+}
+
+/// Runs `bench report` with `args` from `dir`.
+fn report_in(dir: &Dir, args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_bench"))
+        .arg("report")
+        .args(args)
+        .current_dir(&dir.0)
+        .output()
+        .expect("the bench binary starts")
+}
+
+const README_ARGS: [&str; 4] = ["--readme", "README.md", "subset", "whole"];
+
+#[test]
+fn invented_values_give_the_golden_readme_block() {
+    let dir = readme_dir("readme", Some(README), &["subset", "whole"]);
+    let out = report_in(&dir, &README_ARGS);
+    assert!(out.status.success(), "{out:?}");
+    assert!(out.stderr.is_empty(), "{out:?}");
+    let block = golden("readme-block.stdout");
+    assert_eq!(String::from_utf8(out.stdout).unwrap(), block);
+    let expected = format!("# Demo\n\n{}\n\nAfter.\n", block.trim_end_matches('\n'));
+    assert_eq!(
+        fs::read_to_string(dir.0.join("README.md")).unwrap(),
+        expected
+    );
+    // The reports of the runs stay as they are.
+    assert!(!dir.0.join("subset/report.md").exists());
+    assert!(!dir.0.join("whole/report.md").exists());
+    // Written again, the README stays the same.
+    assert!(report_in(&dir, &README_ARGS).status.success());
+    assert_eq!(
+        fs::read_to_string(dir.0.join("README.md")).unwrap(),
+        expected
+    );
+}
+
+/// Runs `bench report --readme README.md subset whole` in `dir`, which must fail with exactly
+/// `message`.
+fn readme_fails(dir: &Dir, message: &str) {
+    let out = report_in(dir, &README_ARGS);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert!(out.stdout.is_empty(), "{out:?}");
+    assert_eq!(
+        String::from_utf8(out.stderr).unwrap(),
+        format!("bench report: {message}\n")
+    );
+}
+
+#[test]
+fn a_readme_without_the_markers_is_an_error_and_stays() {
+    let dir = readme_dir("readme-markers", Some("# Demo\n"), &["subset", "whole"]);
+    readme_fails(&dir, "README.md: no line <!-- bench:start -->");
+    assert_eq!(
+        fs::read_to_string(dir.0.join("README.md")).unwrap(),
+        "# Demo\n"
+    );
+}
+
+#[test]
+fn a_missing_readme_is_an_error() {
+    let dir = readme_dir("readme-missing", None, &["subset", "whole"]);
+    readme_fails(&dir, "README.md: No such file or directory (os error 2)");
+}
+
+#[test]
+fn missing_values_of_the_whole_test_set_are_an_error() {
+    let dir = readme_dir("readme-whole", Some(README), &["subset"]);
+    readme_fails(
+        &dir,
+        "whole/values.json: No such file or directory (os error 2)",
+    );
+    assert_eq!(fs::read_to_string(dir.0.join("README.md")).unwrap(), README);
+}
+
+#[test]
+fn readme_and_the_whole_test_set_need_each_other() {
+    let dir = readme_dir("readme-args", Some(README), &["subset", "whole"]);
+    for args in [
+        &["--readme", "README.md", "subset"][..],
+        &["subset", "whole"],
+    ] {
+        let out = report_in(&dir, args);
+        assert_eq!(out.status.code(), Some(2), "{args:?}: {out:?}");
+        let stderr = String::from_utf8(out.stderr).unwrap();
+        assert!(
+            stderr.contains("the following required arguments were not provided"),
+            "{args:?}: {stderr}"
+        );
+    }
+    assert_eq!(fs::read_to_string(dir.0.join("README.md")).unwrap(), README);
+}

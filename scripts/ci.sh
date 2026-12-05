@@ -28,10 +28,13 @@
 #               (ADR 0011); runs bench run on the fixtures with stand-ins for the tools and
 #               checks values.json, values.md and the analysis next to them (ADR 0013,
 #               ADR 0016); runs bench report on invented values, compared with its golden
-#               file, and on the results of that run (ADR 0015)
+#               file, and on the results of that run (ADR 0015); checks that the benchmark
+#               block of README.md is what bench report --readme writes from the results it
+#               names, and that a changed number is red (ADR 0027)
 #   changes     path filter for the `changes` job (xtask changes, ADR 0008): prints only the
-#               line code=false when nothing but documentation changed since <base> (README.md,
-#               LICENSE-*, Markdown below docs/), else code=true; always code=true without
+#               line code=false when nothing but documentation changed since <base> (LICENSE-*,
+#               Markdown below docs/ except docs/img/bench-*; README.md and results/ are code,
+#               ADR 0027), else code=true; always code=true without
 #               <base>. The workflow appends it to $GITHUB_OUTPUT; the build and the reason go
 #               to standard error
 #   gate        gate job: green if every result is success or skipped
@@ -807,6 +810,7 @@ check_acceptance() {
 
   check_fetch_acceptance
   check_run_acceptance
+  check_readme_acceptance
 
   step "acceptance: a wrong output is red"
   # Checks the check: a golden file with one byte more than bench prints must fail.
@@ -904,6 +908,78 @@ check_report_acceptance() {
     exit 1
   fi
   echo "acceptance: bench report wrote the report of bench run fixtures"
+}
+
+# The benchmark block of README.md (ADR 0027): bench report --readme with the release binary
+# $bin, run on a copy of README.md with the directories the block names, must give README.md
+# byte for byte. Then the check is checked: a README with one number changed in the block, and
+# one whose block names no command, must be red. Scratch files go to $out.
+check_readme_acceptance() {
+  step "acceptance: the benchmark block of README.md is what bench report --readme writes"
+  check_readme README.md || exit 1
+
+  step "acceptance: a changed number in the benchmark block is red"
+  mkdir -p "$out/probe"
+  awk '/^<!-- bench:start -->$/ { inside = 1 }
+    inside && !done && / 1\.00 \|/ { sub(/ 1\.00 \|/, " 1.01 |"); done = 1 }
+    /^<!-- bench:end -->$/ { inside = 0 }
+    { print }' README.md >"$out/probe/README.md"
+  if cmp -s README.md "$out/probe/README.md"; then
+    echo "acceptance: the probe found no 1.00 in the benchmark block of README.md to change" >&2
+    exit 1
+  fi
+  expect_readme_red "differs from what bench report --readme writes"
+  sed 's/`bench report --readme README\.md [^`]*`/`bench report`/' README.md >"$out/probe/README.md"
+  expect_readme_red "the benchmark block must name its command once"
+}
+
+# expect_readme_red <message>: check_readme on $out/probe/README.md must be red and print
+# <message>.
+expect_readme_red() {
+  local output
+  if output="$(check_readme "$out/probe/README.md" 2>&1)"; then
+    echo "acceptance: the probe went unnoticed, expected: $1" >&2
+    exit 1
+  fi
+  if ! grep -q -F -- "$1" <<<"$output"; then
+    echo "acceptance: expected '$1', got:" >&2
+    echo "$output" >&2
+    exit 1
+  fi
+  echo "acceptance: red as expected: $1"
+}
+
+# check_readme <file>: the benchmark block of <file> names the command that writes it,
+# `bench report --readme README.md <subset> <whole set>`; that command, run with $bin on a copy
+# named README.md, must succeed without a word on standard error and leave the copy equal to
+# <file>. Prints the result, what differs to standard error; returns 1 when it differs. Scratch
+# files go to $out.
+check_readme() {
+  local readme="$1" runs status=0
+  runs="$(sed -n 's/.*`bench report --readme README\.md \([^`]*\)`.*/\1/p' "$readme")"
+  if [ -z "$runs" ] || [ "$(wc -l <<<"$runs")" -ne 1 ]; then
+    echo "acceptance: ${readme}: the benchmark block must name its command once:" \
+      "\`bench report --readme README.md <subset> <whole set>\`" >&2
+    return 1
+  fi
+  mkdir -p "$out/readme"
+  cp "$readme" "$out/readme/README.md"
+  # Word splitting on purpose: the two directories the block names.
+  # shellcheck disable=SC2086
+  "$bin" report --readme "$out/readme/README.md" $runs >/dev/null 2>"$out/stderr" || status=$?
+  if [ "$status" -ne 0 ] || [ -s "$out/stderr" ]; then
+    echo "acceptance: bench report --readme README.md ${runs} exited with status ${status}:" >&2
+    cat "$out/stderr" >&2
+    return 1
+  fi
+  if ! diff -u "$readme" "$out/readme/README.md" >&2; then
+    echo "acceptance: the benchmark block of ${readme} differs from what bench report --readme" \
+      "writes (-${readme} +bench); write it again with:" \
+      "cargo run -p bench -- report --readme README.md ${runs}" >&2
+    return 1
+  fi
+  echo "acceptance: the benchmark block of ${readme} is what bench report --readme writes" \
+    "from ${runs}"
 }
 
 # run_fixtures <root> [<VAR=value>...]: runs `bench run fixtures` from <root> with the

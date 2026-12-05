@@ -379,3 +379,28 @@ rounded half up; times are in seconds with three decimals, rounded as Rust's `{:
 `scripts/ci.sh tests` and `scripts/ci.sh acceptance` check that the invented values give
 exactly `report.md`, and the acceptance also checks that `bench report` on the results of its
 `bench run` on the fixtures writes the same `report.md` as `bench run` did.
+
+### The benchmark block of the README
+
+`bench report --readme README.md <dir> <whole>` writes no `report.md`. It reads the
+`values.json` of the run on the subset (`<dir>`) and of the run on the whole test set
+(`<whole>`) and replaces the lines from `<!-- bench:start -->` to `<!-- bench:end -->` of the
+README with a block made from them
+([ADR 0027](adr/0027-readme-benchmark-block-from-checked-in-results.md)):
+
+| Part | What it shows |
+| --- | --- |
+| Intro | CPU, logical cores and threads of the run on the subset, the baseline, and the command that wrote the block |
+| In short | per prototype (a tool that packs with `bench proto`) its ratio against the baseline in each mode, on the subset and on the whole test set |
+| Subset, one tar and file by file | every run on all files in that mode, best ratio first, failed runs last: packed size in MB, ratio, ratio against the baseline, pack and unpack time, peak memory while packing, and whether every file came back (✅, ❌ same JSON only, ❌, with the failed files) |
+| Trained dictionaries | the split, then per tool on the measure split its ratio and ratio against the baseline in each mode and its training time |
+| Whole test set | per tool on all files its ratio and ratio against the baseline in each mode |
+| Search | per tool with a search on all files of the subset its search time in each mode |
+
+Ratios are rounded to one decimal and the ratio against the baseline to two, sizes are in MB
+(10^6 bytes) and memory in whole MiB, times in seconds with two decimals below one second and
+one above; prototypes are in bold. The block names its command with the directories as given;
+run it from the directory of the README, so that the links to the reports work. An example
+from invented values: [`readme-block.stdout`](../bench/tests/golden/readme-block.stdout).
+`scripts/ci.sh acceptance` runs the command the block of `README.md` names on a copy and
+compares it byte for byte; a changed number is red.

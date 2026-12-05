@@ -74,7 +74,7 @@ pub fn markdown(values: &Values) -> String {
 /// The baseline of each set of files: of the tools that train nothing and pack and unpack with
 /// the commands of the first tool of the list (`zstd -19 --long=31` in the built-in list), the
 /// first one measured on that set.
-fn baselines(tools: &[ToolInfo]) -> Vec<(Files, &str)> {
+pub(super) fn baselines(tools: &[ToolInfo]) -> Vec<(Files, &str)> {
     tools.first().map_or_else(Vec::new, |first| {
         [Files::All, Files::Measure]
             .into_iter()
@@ -186,7 +186,7 @@ fn results(values: &Values, mode: Mode, baselines: &[(Files, &str)]) -> String {
 }
 
 /// The measured run of the baseline for `run`: the same mode, the same files.
-fn base<'a>(
+pub(super) fn base<'a>(
     runs: &'a [Run],
     baselines: &[(Files, &str)],
     run: &Run,
@@ -409,7 +409,7 @@ fn bits_per_byte(run: &Run, measured: &Measured) -> String {
 
 /// The ratio of a run over the ratio of its baseline run, two decimals:
 /// `(original * base total) / (total * base original)`, originals less their failed bytes.
-fn versus(run: &Run, measured: &Measured, base: &Run, numbers: &Measured) -> String {
+pub(super) fn versus(run: &Run, measured: &Measured, base: &Run, numbers: &Measured) -> String {
     let product = |a: u64, b: u64| u128::from(a).saturating_mul(u128::from(b));
     table::hundredths(
         product(packed_original(run, measured), numbers.total_bytes),
