@@ -46,8 +46,8 @@ main knobs (the size of the tables and the number of models) as variants.
    checks that together they are the built-in list, entry for entry.
 
 Measured on `public-agents-subset` only (ADR 0022), with
-`bench run public-agents-subset --tools results/tools-public-agents-subset-cm.json` in the
-benchmark image, which runs the bar (zstd, bsc, PPMd, OpenZL, clp-s), prototype A
+`scripts/bench-image.sh --run public-agents-subset --tools results/tools-public-agents-subset-cm.json`,
+which runs the bar (zstd, bsc, PPMd, OpenZL, clp-s), prototype A
 (`fields-lz`) and the four B entries
 ([report](../../results/2026-12-05-public-agents-subset-cm/report.md)):
 
@@ -91,13 +91,18 @@ Rejected:
 - Prototype B is the smallest prototype on the subset, just above the 1.3 of the no-go
   threshold ([ADR 0001](0001-measure-before-building.md)) in tar mode; the comparison report
   decides on data no prototype has seen.
-- Slow: about 0.46 MB/s to pack (which decodes once more to check) and 1.1 MB/s to unpack,
-  single-threaded, far from the aim of some MB/s; A unpacks a hundred times faster. On the
-  subset memory stays below 530 MiB, as the tables are sized by the bytes of a kind and freed kind by kind;
-  the smaller tables save almost nothing at the peak, which the input and its frames set.
+- Slow: on the measure split, as one tar, about 0.43 MB/s to pack (which decodes once more to
+  check) and 0.89 MB/s to unpack, single-threaded; A unpacks more than a hundred times faster.
+  On the subset memory stays below 530 MiB, as the tables are sized by the bytes of a kind and
+  freed kind by kind; the smaller tables save almost nothing at the peak, which the input and
+  its frames set.
+- The aims set for prototype B are not reached on the subset: it packs 1.33 times smaller
+  than `zstd -19 --long` in tar mode and 1.18 times file by file instead of at least 1.5, and
+  0.43 MB/s instead of some MB/s.
 - Times vary: the tar run of `fields-cm` on all files of the subset overlapped with a second B
-  process on the same machine for part of its time; the measure split, 85 % of the bytes, ran
-  alone.
+  process on the same machine for part of its time, so its 216 s and 91 s do not reproduce;
+  the speeds above are from the measure split, 85 % of the bytes, which ran without a second
+  B process.
 - On the whole set `public-agents` only the round trip was checked (ADR 0022):
   `bench run public-agents --tools results/tools-public-agents-cm.json` in the benchmark image
   (`fields-cm`, tar mode only) gave all 988 files back byte for byte; packing took about 21

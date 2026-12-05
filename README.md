@@ -97,7 +97,7 @@ against `zstd -19 --long=31`: `zpaq -m5` (context mixing) 1.38 at 0.287 bits per
 285 s to pack and 253 s to unpack (zstd: 43 s and 0.16 s); `bsc -b1024 -e2` (block sorting) 1.08;
 `brotli -q 11 --large_window=30` 1.07; `7z -m0=PPMd -mx=9` 0.99
 ([report](results/2026-12-04-public-agents-subset-text-compressors/report.md),
-`scripts/bench-image.sh --run public-agents-subset`,
+`scripts/bench-image.sh --run public-agents-subset --tools results/tools-built-in-bar.json`,
 [ADR 0023](docs/adr/0023-stronger-text-compressors-in-the-bar.md)).
 
 How far context mixing gets, the upper bound for the prototypes: on a fixed sample of 99
@@ -110,12 +110,12 @@ tar, `paq8px -8` needs 0.415 bits per byte, 1.95 times smaller than `zstd -19 --
 
 Prototype B (field streams, each kind of stream coded by context mixing) packs the 100 MB
 subset as one tar 1.33 times smaller than `zstd -19 --long=31` at 0.297 bits per byte, and
-1.18 times file by file, but takes 216 s to pack and 91 s to unpack (in part next to another
-measurement; alone on the measure split, 85 % of the bytes: 198 s and 96 s); prototype A
-(field streams and the best LZ method per stream) gets 1.17 and 1.01
+1.18 times file by file, but is slow: as one tar of the measure split (85 MB) it takes 198 s to
+pack and 96 s to unpack (zstd: 33 s and 0.14 s); prototype A (field streams and the best LZ
+method per stream) gets 1.17 and 1.01
 ([report](results/2026-12-05-public-agents-subset-cm/report.md),
-`bench run public-agents-subset --tools results/tools-public-agents-subset-cm.json` in the
-benchmark image, [ADR 0033](docs/adr/0033-prototype-b-in-bench-run.md)). On the sample above
+`scripts/bench-image.sh --run public-agents-subset --tools results/tools-public-agents-subset-cm.json`,
+[ADR 0033](docs/adr/0033-prototype-b-in-bench-run.md)). On the sample above
 it needs 0.605 bits per byte, as small as `zpaq -m5` and 46 % above paq8px.
 
 The rules of the comparison, so that the winner is not just tuned to the test data: every
@@ -133,7 +133,8 @@ Needs Rust stable (see `rust-toolchain.toml`), a C linker, and Docker for measur
 scripts/ci.sh                                       # every check that CI runs
 cargo run -p bench -- --help                        # the benchmark tool
 scripts/bench-image.sh --fetch public-agents        # download the public test set
-scripts/bench-image.sh --run public-agents-subset   # measure 100 MB with every tool
+scripts/bench-image.sh --run public-agents-subset \
+  --tools results/tools-built-in-bar.json           # measure 100 MB with the tools of the bar
 ```
 
 Checks, lint rules, coverage, the benchmark image and every `bench` command:
