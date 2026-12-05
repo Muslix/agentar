@@ -1,6 +1,6 @@
 # 0027: README benchmark block from checked-in results
 
-- Status: accepted
+- Status: accepted; point 1 extended to several runs on the subset by [0035](0035-readme-block-from-several-runs-on-the-subset.md)
 - Date: 2026-12-05
 
 ## Context

@@ -1,22 +1,23 @@
 //! The benchmark block of the README, `bench report --readme`: Markdown made from the values of
-//! two runs of `bench run`, one on the subset and one on the whole test set, written between
-//! the lines [`START`] and [`END`], with the charts it shows (see [`charts`]). Every number in
-//! them is from these values. Numbers, tool names and versions only, never a file name or line
-//! content; it describes and does not rate. Pure.
+//! one or more runs of `bench run` on the subset, merged (see [`merge`]), and one run on the
+//! whole test set, written between the lines [`START`] and [`END`], with the charts it shows
+//! (see [`charts`]). Every number in them is from these values. Numbers, tool names and
+//! versions only, never a file name or line content; it describes and does not rate. Pure.
 
 mod charts;
+mod merge;
 mod svg;
 
 use std::cmp::Ordering;
 
-use super::render::{base, baselines, versus};
-use crate::run::{
-    BitExact, Files, Machine, Measured, Mode, Outcome, Run, ToolInfo, Values, packed_original,
-    strings,
-};
+use super::render::versus;
+use crate::run::packed_original;
+use crate::run::{BitExact, Files, Machine, Measured, Mode, Outcome, Run, ToolInfo, strings};
 use crate::table;
 
 pub use charts::Image;
+use merge::Row;
+pub use merge::{Merged, Source};
 
 /// The line before the block.
 pub const START: &str = "<!-- bench:start -->";
@@ -26,33 +27,25 @@ pub const END: &str = "<!-- bench:end -->";
 /// A tool whose pack command starts so is a prototype of agentar (`bench proto`), shown in bold.
 const PROTOTYPE: &str = "bench proto ";
 
-/// One run of `bench run`: its values and the directory they were read from, as given.
-pub struct Source<'a> {
-    pub values: &'a Values,
-    pub dir: &'a str,
-}
-
-/// The block from the run on the subset and the run on the whole test set, the markers
+/// The block from the runs on the subset and the run on the whole test set, the markers
 /// included, and the chart files it shows; `command` is the command line that writes it, named
 /// in the block.
-pub fn block(command: &str, subset: &Source, whole: &Source) -> (String, Vec<Image>) {
-    let subset_bases = baselines(&subset.values.tools);
-    let whole_bases = baselines(&whole.values.tools);
-    let (pictures, images) = charts::charts(subset.values, &subset_bases);
+pub fn block(command: &str, subset: &Merged, whole: &Merged) -> (String, Vec<Image>) {
+    let (pictures, images) = charts::charts(subset);
     let mut out = format!("{START}\n{pictures}{}", intro(command, subset, whole));
-    out.push_str(&in_short(subset, &subset_bases, whole, &whole_bases));
+    out.push_str(&in_short(subset, whole));
     out.push_str("<details>\n<summary>All numbers as tables</summary>\n");
-    out.push_str(&mode_table(subset.values, Mode::Tar, &subset_bases));
-    out.push_str(&mode_table(subset.values, Mode::PerFile, &subset_bases));
-    out.push_str(&measure_split(subset.values, &subset_bases));
-    out.push_str(&whole_set(whole.values, &whole_bases));
+    out.push_str(&mode_table(subset, Mode::Tar));
+    out.push_str(&mode_table(subset, Mode::PerFile));
+    out.push_str(&measure_split(subset));
+    out.push_str(&whole_set(whole));
     out.push_str("\n</details>\n");
-    out.push_str(&search(subset.values));
+    out.push_str(&search(subset));
     let block = format!(
-        "{out}\nFull reports with versions, training times and every column: [subset]({}), \
-         [whole set]({}).\n{END}",
-        report_link(subset.dir),
-        report_link(whole.dir)
+        "{out}\nFull reports with versions, training times and every column: subset {}; \
+         whole set {}.\n{END}",
+        report_links(subset),
+        report_links(whole)
     );
     (block, images)
 }
@@ -83,25 +76,26 @@ fn once(readme: &str, marker: &str) -> Result<usize, String> {
 }
 
 /// Machine, threads, what the columns mean, and the command that writes the block.
-fn intro(command: &str, subset: &Source, whole: &Source) -> String {
-    let elsewhere = if whole.values.machine == subset.values.machine {
+fn intro(command: &str, subset: &Merged, whole: &Merged) -> String {
+    let elsewhere = if whole.machine == subset.machine {
         String::new()
     } else {
-        format!(
-            " (the whole test set on {})",
-            machine(&whole.values.machine)
-        )
+        format!(" (the whole test set on {})", machine(whole.machine))
     };
-    let tools = subset.values.tools.iter().chain(&whole.values.tools);
+    let tools = subset
+        .tools
+        .iter()
+        .chain(&whole.tools)
+        .map(|tool| tool.info);
     format!(
         "Measured with `bench run` on {}{elsewhere}, {}. **Ratio** is original size over packed size; \
-         **vs zstd** is the ratio over the ratio of `{}` on the same files, so above 1.00 means \
-         smaller than zstd. agentar's prototypes (`bench proto`) are in bold. This block is \
-         written by `{command}` from the `values.json` of these runs; `scripts/ci.sh` fails \
-         when it differs.\n\n",
-        machine(&subset.values.machine),
+         **vs zstd** is the ratio over the ratio of `{}` on the same files in the same run, so \
+         above 1.00 means smaller than zstd. agentar's prototypes (`bench proto`) are in bold. \
+         This block is written by `{command}` from the `values.json` of these runs; \
+         `scripts/ci.sh` fails when it differs.\n\n",
+        machine(subset.machine),
         threads(tools),
-        baseline(subset.values),
+        baseline(subset),
     )
 }
 
@@ -127,34 +121,25 @@ fn threads<'a>(tools: impl Iterator<Item = &'a ToolInfo>) -> String {
     }
 }
 
-/// One sentence per prototype on all files of the subset: its ratio against the baseline in
-/// each mode, on the subset and on the whole test set. Empty without a prototype measured.
-fn in_short(
-    subset: &Source,
-    subset_bases: &[(Files, &str)],
-    whole: &Source,
-    whole_bases: &[(Files, &str)],
-) -> String {
+/// One sentence per prototype on all files of the subset, variants left out: its ratio against
+/// the baseline in each mode, on the subset and on the whole test set. Empty without a
+/// prototype measured.
+fn in_short(subset: &Merged, whole: &Merged) -> String {
     let sentences: Vec<String> = subset
-        .values
         .tools
         .iter()
-        .filter(|tool| tool.files == Files::All && is_prototype(tool))
+        .filter(|tool| tool.info.files == Files::All && is_prototype(tool.info) && !tool.variant)
         .filter_map(|tool| {
+            let name = &tool.info.name;
             let found: Vec<String> = [
-                digest(subset.values, subset_bases, &tool.name, "on the subset"),
-                digest(
-                    whole.values,
-                    whole_bases,
-                    &tool.name,
-                    "on the whole test set",
-                ),
+                digest(subset, name, "on the subset"),
+                digest(whole, name, "on the whole test set"),
             ]
             .into_iter()
             .flatten()
             .collect();
-            let tool = table::cell(&tool.name);
-            (!found.is_empty()).then(|| format!("**{tool}** {}", found.join(", ")))
+            let name = table::cell(name);
+            (!found.is_empty()).then(|| format!("**{name}** {}", found.join(", ")))
         })
         .collect();
     if sentences.is_empty() {
@@ -162,32 +147,31 @@ fn in_short(
     }
     format!(
         "In short, against `{}` on the same files: {}.\n\n",
-        baseline(subset.values),
+        baseline(subset),
         sentences.join("; ")
     )
 }
 
 /// The ratio of `tool` against the baseline in each mode it was measured in, then `place`:
 /// `1.09 as one tar and 0.93 file by file on the subset`; `None` when it has no such ratio.
-fn digest(values: &Values, bases: &[(Files, &str)], tool: &str, place: &str) -> Option<String> {
+fn digest(merged: &Merged, tool: &str, place: &str) -> Option<String> {
     let modes: Vec<String> = Mode::both()
         .into_iter()
         .filter_map(|mode| {
-            let (run, numbers) = measured(&values.runs, tool, mode)?;
-            let ratio = against(&values.runs, bases, run, numbers)?;
+            let (row, numbers) = measured(merged, tool, mode)?;
+            let ratio = against(row, numbers)?;
             Some(format!("{ratio} {}", mode_phrase(mode)))
         })
         .collect();
     (!modes.is_empty()).then(|| format!("{} {place}", modes.join(" and ")))
 }
 
-/// The name of the baseline on all files, as a cell; `none` without one.
-fn baseline(values: &Values) -> String {
-    table::cell(
-        baselines(&values.tools)
-            .first()
-            .map_or("none", |&(_, name)| name),
-    )
+/// The names of the baselines on all files, as a cell; `none` without one.
+fn baseline(merged: &Merged) -> String {
+    if merged.baselines.is_empty() {
+        return "none".to_owned();
+    }
+    table::cell(&merged.baselines.join("`, `"))
 }
 
 /// How a mode reads in a sentence and a column.
@@ -200,26 +184,27 @@ fn mode_phrase(mode: Mode) -> &'static str {
 
 /// Every run on all files of the subset in one mode, best ratio first, the failed ones last:
 /// size, ratio, against the baseline, times, memory and whether every file came back.
-fn mode_table(values: &Values, mode: Mode, bases: &[(Files, &str)]) -> String {
-    let runs: Vec<&Run> = values
-        .runs
+fn mode_table(merged: &Merged, mode: Mode) -> String {
+    let rows: Vec<&Row> = merged
+        .rows
         .iter()
-        .filter(|run| run.mode == mode && run.files == Files::All)
+        .filter(|row| row.run.mode == mode && row.run.files == Files::All)
         .collect();
-    if runs.is_empty() {
+    if rows.is_empty() {
         return String::new();
     }
-    let mut rows: Vec<Vec<String>> = by_ratio(&runs)
+    let mut cells: Vec<Vec<String>> = by_ratio(&rows)
         .iter()
-        .map(|&(run, numbers)| {
+        .map(|&(row, numbers)| {
+            let run = row.run;
             vec![
-                name(values, &run.tool),
+                name(merged, &run.tool),
                 format!(
                     "{} MB",
                     table::hundredths(u128::from(numbers.total_bytes), 1_000_000)
                 ),
                 ratio(run, numbers),
-                against(&values.runs, bases, run, numbers).unwrap_or_default(),
+                against(row, numbers).unwrap_or_default(),
                 duration(numbers.pack_seconds),
                 duration(numbers.unpack_seconds),
                 mib(numbers.pack_peak_kib),
@@ -227,17 +212,17 @@ fn mode_table(values: &Values, mode: Mode, bases: &[(Files, &str)]) -> String {
             ]
         })
         .collect();
-    rows.extend(
-        failed(&runs)
+    cells.extend(
+        failed(&rows)
             .iter()
-            .map(|&(run, error)| failed_row(values, run, error, 8)),
+            .map(|&(run, error)| failed_row(merged, run, error, 8)),
     );
     let heading = match mode {
         Mode::Tar => format!(
             "Subset `{}` ({}): {}, packed as one tar",
-            table::cell(&values.testset),
-            values.date,
-            files(values)
+            table::cell(merged.testset),
+            merged.dates.join(", "),
+            files(merged)
         ),
         Mode::PerFile => "Subset, file by file".to_owned(),
     };
@@ -251,27 +236,27 @@ fn mode_table(values: &Values, mode: Mode, bases: &[(Files, &str)]) -> String {
         "Peak memory",
         "Same bytes",
     ]);
-    format!("\n**{heading}**\n\n{}", table::markdown(&header, &rows))
+    format!("\n**{heading}**\n\n{}", table::markdown(&header, &cells))
 }
 
 /// The runs that were measured, best ratio first.
-fn by_ratio<'a>(runs: &[&'a Run]) -> Vec<(&'a Run, &'a Measured)> {
-    let mut measured: Vec<(&Run, &Measured)> = runs
+fn by_ratio<'a, 'b>(rows: &[&'b Row<'a>]) -> Vec<(&'b Row<'a>, &'a Measured)> {
+    let mut measured: Vec<(&Row, &Measured)> = rows
         .iter()
-        .filter_map(|&run| match &run.outcome {
-            Outcome::Measured(numbers) => Some((run, numbers)),
+        .filter_map(|&row| match &row.run.outcome {
+            Outcome::Measured(numbers) => Some((row, numbers)),
             Outcome::Failed { .. } => None,
         })
         .collect();
-    measured.sort_by(|&(a, x), &(b, y)| better(a, x, b, y));
+    measured.sort_by(|&(a, x), &(b, y)| better(a.run, x, b.run, y));
     measured
 }
 
 /// The runs that failed, in their order, with the step that failed.
-fn failed<'a>(runs: &[&'a Run]) -> Vec<(&'a Run, &'a str)> {
-    runs.iter()
-        .filter_map(|&run| match &run.outcome {
-            Outcome::Failed { error, .. } => Some((run, error.as_str())),
+fn failed<'a>(rows: &[&Row<'a>]) -> Vec<(&'a Run, &'a str)> {
+    rows.iter()
+        .filter_map(|&row| match &row.run.outcome {
+            Outcome::Failed { error, .. } => Some((row.run, error.as_str())),
             Outcome::Measured(_) => None,
         })
         .collect()
@@ -286,9 +271,9 @@ fn better(a: &Run, x: &Measured, b: &Run, y: &Measured) -> Ordering {
 
 /// The tools that train, measured on the measure split of the subset: ratio and ratio against
 /// the baseline in each mode, and the training time.
-fn measure_split(values: &Values, bases: &[(Files, &str)]) -> String {
-    let split = &values.split;
-    let table = by_tool(values, Files::Measure, bases);
+fn measure_split(merged: &Merged) -> String {
+    let split = merged.split;
+    let table = by_tool(merged, Files::Measure);
     if table.is_empty() {
         return String::new();
     }
@@ -305,16 +290,16 @@ fn measure_split(values: &Values, bases: &[(Files, &str)]) -> String {
 
 /// Every tool on all files of the whole test set: ratio and ratio against the baseline in each
 /// mode.
-fn whole_set(values: &Values, bases: &[(Files, &str)]) -> String {
-    let table = by_tool(values, Files::All, bases);
+fn whole_set(merged: &Merged) -> String {
+    let table = by_tool(merged, Files::All);
     if table.is_empty() {
         return String::new();
     }
     format!(
         "\n**Whole test set `{}` ({}): {}**\n\n{table}",
-        table::cell(&values.testset),
-        values.date,
-        files(values)
+        table::cell(merged.testset),
+        merged.dates.join(", "),
+        files(merged)
     )
 }
 
@@ -322,10 +307,11 @@ fn whole_set(values: &Values, bases: &[(Files, &str)]) -> String {
 /// best first, then those measured file by file only, then those without numbers: ratio and
 /// ratio against the baseline per mode, and the training time when a tool of the table trains.
 /// Empty when no tool ran on these files.
-fn by_tool(values: &Values, files: Files, bases: &[(Files, &str)]) -> String {
-    let tools: Vec<&ToolInfo> = values
+fn by_tool(merged: &Merged, files: Files) -> String {
+    let tools: Vec<&ToolInfo> = merged
         .tools
         .iter()
+        .map(|tool| tool.info)
         .filter(|tool| tool.files == files)
         .collect();
     if tools.is_empty() {
@@ -335,24 +321,24 @@ fn by_tool(values: &Values, files: Files, bases: &[(Files, &str)]) -> String {
     let first = |tool: &ToolInfo| {
         Mode::both()
             .into_iter()
-            .find_map(|mode| measured(&values.runs, &tool.name, mode))
+            .find_map(|mode| measured(merged, &tool.name, mode))
     };
-    let mut ranked: Vec<(&ToolInfo, (&Run, &Measured))> = tools
+    let mut ranked: Vec<(&ToolInfo, (&Row, &Measured))> = tools
         .iter()
         .filter_map(|&tool| first(tool).map(|found| (tool, found)))
         .collect();
     // Tools measured as one tar first, so that ratios of different modes are not compared.
     ranked.sort_by(|&(_, (a, x)), &(_, (b, y))| {
-        (a.mode == Mode::PerFile)
-            .cmp(&(b.mode == Mode::PerFile))
-            .then_with(|| better(a, x, b, y))
+        (a.run.mode == Mode::PerFile)
+            .cmp(&(b.run.mode == Mode::PerFile))
+            .then_with(|| better(a.run, x, b.run, y))
     });
     let unranked = tools.iter().copied().filter(|&tool| first(tool).is_none());
     let rows: Vec<Vec<String>> = ranked
         .into_iter()
         .map(|(tool, _)| tool)
         .chain(unranked)
-        .map(|tool| tool_row(values, tool, bases, trains))
+        .map(|tool| tool_row(merged, tool, trains))
         .collect();
     let mut header = strings(["Tool", "One tar", "vs zstd", "File by file", "vs zstd"]);
     if trains {
@@ -363,22 +349,15 @@ fn by_tool(values: &Values, files: Files, bases: &[(Files, &str)]) -> String {
 
 /// The cells of one tool in [`by_tool`]: per mode its ratio and its ratio against the baseline,
 /// `failed` for a run without numbers; then the training time if `trains`.
-fn tool_row(
-    values: &Values,
-    tool: &ToolInfo,
-    bases: &[(Files, &str)],
-    trains: bool,
-) -> Vec<String> {
-    let mut row = vec![name(values, &tool.name)];
+fn tool_row(merged: &Merged, tool: &ToolInfo, trains: bool) -> Vec<String> {
+    let mut row = vec![name(merged, &tool.name)];
+    let runs = || merged.rows.iter().filter(|row| row.run.tool == tool.name);
     for mode in Mode::both() {
-        let run = values
-            .runs
-            .iter()
-            .find(|run| run.tool == tool.name && run.mode == mode);
-        let cells = match run.map(|run| (run, &run.outcome)) {
-            Some((run, Outcome::Measured(numbers))) => [
-                ratio(run, numbers),
-                against(&values.runs, bases, run, numbers).unwrap_or_default(),
+        let found = runs().find(|row| row.run.mode == mode);
+        let cells = match found.map(|row| (row, &row.run.outcome)) {
+            Some((row, Outcome::Measured(numbers))) => [
+                ratio(row.run, numbers),
+                against(row, numbers).unwrap_or_default(),
             ],
             Some((_, Outcome::Failed { .. })) => ["failed".to_owned(), String::new()],
             None => Default::default(),
@@ -386,9 +365,9 @@ fn tool_row(
         row.extend(cells);
     }
     if trains {
-        let seconds = values.runs.iter().find_map(|run| match &run.outcome {
-            Outcome::Measured(numbers) if run.tool == tool.name => numbers.train_seconds,
-            _ => None,
+        let seconds = runs().find_map(|row| match &row.run.outcome {
+            Outcome::Measured(numbers) => numbers.train_seconds,
+            Outcome::Failed { .. } => None,
         });
         row.push(seconds.map_or_else(String::new, duration));
     }
@@ -397,21 +376,22 @@ fn tool_row(
 
 /// The search time of every tool with a search on all files of the subset, per mode. Empty when
 /// no tool searched.
-fn search(values: &Values) -> String {
-    let rows: Vec<Vec<String>> = values
+fn search(merged: &Merged) -> String {
+    let rows: Vec<Vec<String>> = merged
         .tools
         .iter()
+        .map(|tool| tool.info)
         .filter(|tool| tool.files == Files::All)
         .filter_map(|tool| {
             let cells: Vec<Option<f64>> = Mode::both()
                 .into_iter()
                 .map(|mode| {
-                    measured(&values.runs, &tool.name, mode)
+                    measured(merged, &tool.name, mode)
                         .and_then(|(_, numbers)| numbers.search_seconds)
                 })
                 .collect();
             cells.iter().any(Option::is_some).then(|| {
-                let mut row = vec![name(values, &tool.name)];
+                let mut row = vec![name(merged, &tool.name)];
                 row.extend(
                     cells
                         .into_iter()
@@ -432,16 +412,24 @@ fn search(values: &Values) -> String {
 }
 
 /// The measured run of `tool` in `mode`, if there is one.
-fn measured<'a>(runs: &'a [Run], tool: &str, mode: Mode) -> Option<(&'a Run, &'a Measured)> {
-    runs.iter().find_map(|run| match &run.outcome {
-        Outcome::Measured(numbers) if run.tool == tool && run.mode == mode => Some((run, numbers)),
+fn measured<'a, 'b>(
+    merged: &'b Merged<'a>,
+    tool: &str,
+    mode: Mode,
+) -> Option<(&'b Row<'a>, &'a Measured)> {
+    merged.rows.iter().find_map(|row| match &row.run.outcome {
+        Outcome::Measured(numbers) if row.run.tool == tool && row.run.mode == mode => {
+            Some((row, numbers))
+        }
         _ => None,
     })
 }
 
-/// The ratio of a run against its baseline, two decimals; `None` without a measured baseline.
-fn against(runs: &[Run], bases: &[(Files, &str)], run: &Run, numbers: &Measured) -> Option<String> {
-    base(runs, bases, run).map(|(base, base_numbers)| versus(run, numbers, base, base_numbers))
+/// The ratio of a run against the baseline of its own run, two decimals; `None` without a
+/// measured baseline.
+fn against(row: &Row, numbers: &Measured) -> Option<String> {
+    row.base
+        .map(|(base, base_numbers)| versus(row.run, numbers, base, base_numbers))
 }
 
 /// Whether a tool is a prototype of agentar.
@@ -450,9 +438,9 @@ fn is_prototype(tool: &ToolInfo) -> bool {
 }
 
 /// The name of a tool as a cell, in bold for a prototype.
-fn name(values: &Values, tool: &str) -> String {
+fn name(merged: &Merged, tool: &str) -> String {
     let cell = table::cell(tool);
-    if charts::prototype(values, tool) {
+    if merged.prototype(tool) {
         format!("**{cell}**")
     } else {
         cell
@@ -460,8 +448,8 @@ fn name(values: &Values, tool: &str) -> String {
 }
 
 /// The files of the test set and their size: `499 files, 100.0 MB`.
-fn files(values: &Values) -> String {
-    let split = &values.split;
+fn files(merged: &Merged) -> String {
+    let split = merged.split;
     format!(
         "{} files, {} MB",
         split.train_files.saturating_add(split.measure_files),
@@ -514,16 +502,26 @@ fn same_bytes(run: &Run, numbers: &Measured) -> String {
 }
 
 /// A run without numbers: its tool, `cells - 2` empty cells and the step that failed.
-fn failed_row(values: &Values, run: &Run, error: &str, cells: usize) -> Vec<String> {
-    let mut row = vec![name(values, &run.tool)];
+fn failed_row(merged: &Merged, run: &Run, error: &str, cells: usize) -> Vec<String> {
+    let mut row = vec![name(merged, &run.tool)];
     row.extend(std::iter::repeat_n(String::new(), cells.saturating_sub(2)));
     row.push(format!("failed: {}", table::cell(error)));
     row
 }
 
-/// The report next to the values in `dir`.
-fn report_link(dir: &str) -> String {
-    format!("{}/report.md", dir.trim_end_matches('/'))
+/// A link to the report of every run, oldest first, named by its directory:
+/// `[2026-12-04-public-agents](results/2026-12-04-public-agents/report.md)`.
+fn report_links(merged: &Merged) -> String {
+    let links: Vec<String> = merged
+        .dirs
+        .iter()
+        .map(|dir| {
+            let dir = dir.trim_end_matches('/');
+            let named = dir.rsplit('/').next().unwrap_or(dir);
+            format!("[{}]({dir}/report.md)", table::cell(named))
+        })
+        .collect();
+    links.join(", ")
 }
 
 #[cfg(test)]
@@ -533,9 +531,15 @@ mod tests {
     /// The invented values of the golden report, as the run on the subset and on the whole test
     /// set, and the block made from them (ADR 0005). When the block changes on purpose, write
     /// `readme-block.stdout` again (see the top of `tests/golden.rs`) and review the diff.
+    use crate::run::Values;
+
     const GOLDEN_VALUES: &str = include_str!("../../tests/golden/report-values.json");
     const GOLDEN_BLOCK: &str = include_str!("../../tests/golden/readme-block.stdout");
     const COMMAND: &str = "bench report --readme README.md subset whole";
+    /// A later invented run on the same test set, merged with the first one: the block it gives.
+    const LATER_VALUES: &str = include_str!("../../tests/golden/report-values-later.json");
+    const MERGED_BLOCK: &str = include_str!("../../tests/golden/readme-block-merged.stdout");
+    const MERGED_COMMAND: &str = "bench report --readme README.md subset later whole";
 
     fn values() -> Values {
         serde_json::from_str(GOLDEN_VALUES).expect("the golden values read")
@@ -545,18 +549,77 @@ mod tests {
         draw(subset, whole).0
     }
 
+    /// One run on the subset, one on the whole test set.
     fn draw(subset: &Values, whole: &Values) -> (String, Vec<Image>) {
-        block(
-            COMMAND,
-            &Source {
-                values: subset,
-                dir: "subset",
-            },
-            &Source {
-                values: whole,
-                dir: "whole/",
-            },
-        )
+        let merged = |values, dir| Merged::of(&Source { values, dir }, &[]).unwrap();
+        block(COMMAND, &merged(subset, "subset"), &merged(whole, "whole/"))
+    }
+
+    /// The golden run and the later one on the subset, the golden run on the whole test set.
+    fn draw_merged() -> (String, Vec<Image>) {
+        let (first, later) = (values(), serde_json::from_str(LATER_VALUES).unwrap());
+        let source = |values, dir| Source { values, dir };
+        let subset = Merged::of(&source(&first, "subset"), &[source(&later, "later")]).unwrap();
+        let whole = Merged::of(&source(&first, "whole"), &[]).unwrap();
+        block(MERGED_COMMAND, &subset, &whole)
+    }
+
+    #[test]
+    fn merged_runs_give_the_golden_block() {
+        let (block, _) = draw_merged();
+        assert_eq!(format!("{block}\n"), MERGED_BLOCK);
+    }
+
+    #[test]
+    fn variants_are_in_the_tables_but_not_in_the_charts_or_in_short() {
+        let (block, images) = draw_merged();
+        let variant = "bench proto cm, orders only";
+        assert!(block.contains(&format!("| **{variant}** ")), "{block}");
+        let short = block.lines().find(|line| line.starts_with("In short"));
+        assert!(short.is_some_and(|line| !line.contains(variant)), "{block}");
+        assert!(
+            short.is_some_and(|line| line.contains("**bench proto cm, context mixing")),
+            "{block}"
+        );
+        assert!(block.contains("variants of a prototype are in the tables only"));
+        assert_eq!(images.len(), 8);
+        for image in &images {
+            assert!(!image.svg.contains(variant), "{}", image.path);
+            assert!(
+                image.svg.contains("bench proto cm, context mixing"),
+                "{}",
+                image.path
+            );
+        }
+        assert!(!render(&values(), &values()).contains("variants of a prototype"));
+    }
+
+    #[test]
+    fn baselines_of_another_name_are_all_named() {
+        let first = values();
+        let mut later: Values = serde_json::from_str(LATER_VALUES).unwrap();
+        later.tools[0].name = "zstd -19".to_owned();
+        for run in &mut later.runs {
+            if run.tool == "zstd -19 --long=31" {
+                "zstd -19".clone_into(&mut run.tool);
+            }
+        }
+        let source = |values, dir| Source { values, dir };
+        let subset = Merged::of(&source(&first, "subset"), &[source(&later, "later")]).unwrap();
+        let whole = Merged::of(&source(&first, "whole"), &[]).unwrap();
+        let (block, images) = block(MERGED_COMMAND, &subset, &whole);
+        assert!(
+            block.contains("the ratio of `zstd -19 --long=31`, `zstd -19` on the same files"),
+            "{block}"
+        );
+        let size = images
+            .first()
+            .map(|image| image.svg.as_str())
+            .unwrap_or_default();
+        assert!(
+            size.contains("zstd -19 --long=31, zstd -19 on the same files"),
+            "{size}"
+        );
     }
 
     #[test]
@@ -751,7 +814,7 @@ mod tests {
         let (block, images) = draw(&values, &values);
         assert_eq!(images, []);
         assert!(
-            block.contains("the ratio of `none` on the same files"),
+            block.contains("the ratio of `none` on the same files in the same run"),
             "{block}"
         );
         for gone in [

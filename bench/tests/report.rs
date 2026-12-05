@@ -261,3 +261,99 @@ fn readme_and_the_whole_test_set_need_each_other() {
     }
     assert_eq!(fs::read_to_string(dir.0.join("README.md")).unwrap(), README);
 }
+
+/// Adds the run `name` with the invented values of a later run on the same test set to `dir`.
+fn later_run(dir: &Dir, name: &str) {
+    fs::create_dir(dir.0.join(name)).unwrap();
+    fs::write(
+        dir.0.join(name).join("values.json"),
+        golden("report-values-later.json"),
+    )
+    .unwrap();
+}
+
+/// The block in the README of `dir`, the line with the command left out.
+fn without_command(dir: &Dir) -> String {
+    fs::read_to_string(dir.0.join("README.md"))
+        .unwrap()
+        .lines()
+        .filter(|line| !line.contains("This block is written by"))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+#[test]
+fn runs_on_the_subset_are_merged_and_the_newest_wins_whatever_the_order() {
+    let dir = readme_dir("readme-merged", Some(README), &["subset", "whole"]);
+    later_run(&dir, "later");
+    let out = report_in(&dir, &["--readme", "README.md", "subset", "later", "whole"]);
+    assert!(out.status.success(), "{out:?}");
+    assert!(out.stderr.is_empty(), "{out:?}");
+    let block = golden("readme-block-merged.stdout");
+    assert_eq!(String::from_utf8(out.stdout).unwrap(), block);
+    let merged = without_command(&dir);
+    // The later run named first: the same block but for the command.
+    let out = report_in(&dir, &["--readme", "README.md", "later", "subset", "whole"]);
+    assert!(out.status.success(), "{out:?}");
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    assert!(
+        stdout.contains("`bench report --readme README.md later subset whole`"),
+        "{stdout}"
+    );
+    assert_eq!(without_command(&dir), merged);
+    // xz -9e is in both runs: the numbers of the later one.
+    assert!(
+        merged.contains("| xz -9e   ") && merged.contains("| 0.08 MB | 12.8× |    1.26 |"),
+        "{merged}"
+    );
+}
+
+#[test]
+fn runs_on_another_machine_are_not_merged_and_the_readme_stays() {
+    let dir = readme_dir("readme-machine", Some(README), &["subset", "whole"]);
+    later_run(&dir, "later");
+    let values =
+        golden("report-values-later.json").replace("\"logical_cores\": 4", "\"logical_cores\": 8");
+    fs::write(dir.0.join("later/values.json"), values).unwrap();
+    let out = report_in(&dir, &["--readme", "README.md", "subset", "later", "whole"]);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert!(out.stdout.is_empty(), "{out:?}");
+    assert_eq!(
+        String::from_utf8(out.stderr).unwrap(),
+        "bench report: later: another machine than subset; only runs on the same test set, \
+         machine and split are merged\n"
+    );
+    assert_eq!(fs::read_to_string(dir.0.join("README.md")).unwrap(), README);
+    assert!(!dir.0.join("docs").exists());
+}
+
+#[test]
+fn missing_values_of_a_further_run_on_the_subset_are_an_error() {
+    let dir = readme_dir("readme-further", Some(README), &["subset", "whole"]);
+    let out = report_in(&dir, &["--readme", "README.md", "subset", "gone", "whole"]);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert_eq!(
+        String::from_utf8(out.stderr).unwrap(),
+        "bench report: gone/values.json: No such file or directory (os error 2)\n"
+    );
+    assert_eq!(fs::read_to_string(dir.0.join("README.md")).unwrap(), README);
+}
+
+#[test]
+fn runs_of_the_same_day_are_not_merged_and_the_readme_stays() {
+    let dir = readme_dir(
+        "readme-same-day",
+        Some(README),
+        &["subset", "again", "whole"],
+    );
+    let out = report_in(&dir, &["--readme", "README.md", "subset", "again", "whole"]);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert!(out.stdout.is_empty(), "{out:?}");
+    assert_eq!(
+        String::from_utf8(out.stderr).unwrap(),
+        "bench report: again: measured on the same day as subset (2026-12-04); which run is \
+         newer is unknown, so only runs of different days are merged\n"
+    );
+    assert_eq!(fs::read_to_string(dir.0.join("README.md")).unwrap(), README);
+    assert!(!dir.0.join("docs").exists());
+}

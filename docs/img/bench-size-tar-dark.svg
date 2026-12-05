@@ -1,32 +1,52 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="720" height="264" viewBox="0 0 720 264" font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" role="img" aria-labelledby="t d">
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="456" viewBox="0 0 720 456" font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" role="img" aria-labelledby="t d">
   <title id="t">Packed size against zstd, 100.0 MB as one tar (higher is better)</title>
-  <desc id="d">bench proto, zstd -19 per stream 1.09× (agentar prototype); xz -9e 1.06×; zstd -19 --long=31 1.00× (baseline); zli --profile serial -l 9 0.68×; minimum 1.3×, goal 2×</desc>
+  <desc id="d">zpaq -m5 1.38×; bench proto cm, context mixing per kind of stream 1.33× (agentar prototype); bench proto lz, best of zstd, LZMA2, brotli per stream 1.17× (agentar prototype); bench proto, zstd -19 per stream 1.09× (agentar prototype); bsc -b1024 -e2 1.08×; brotli -q 11 --large_window=30 1.07×; xz -9e 1.06×; zstd -19 --long=31 1.00× (baseline); 7z -m0=PPMd -mx=9 0.99×; zli --profile serial -l 9 0.68×; minimum 1.3×, goal 2×</desc>
   <text x="0" y="22" font-size="16" font-weight="600" fill="#efefef">Packed size against zstd, 100.0 MB as one tar</text>
   <text x="0" y="44" font-size="13" fill="#9c9c9c"><tspan font-weight="600" fill="#efefef">↑ Higher is better</tspan>  ·  times smaller than zstd -19 --long=31 on the same files</text>
-  <line x1="230.0" y1="82" x2="230.0" y2="214" stroke="#474747" stroke-width="1"/>
-  <text x="230.0" y="232" font-size="12" fill="#9c9c9c" text-anchor="middle">0×</text>
-  <line x1="340.1" y1="82" x2="340.1" y2="214" stroke="#303030" stroke-width="1"/>
-  <text x="340.1" y="232" font-size="12" fill="#9c9c9c" text-anchor="middle">0.5×</text>
-  <line x1="450.1" y1="82" x2="450.1" y2="214" stroke="#303030" stroke-width="1"/>
-  <text x="450.1" y="232" font-size="12" fill="#9c9c9c" text-anchor="middle">1×</text>
-  <line x1="560.2" y1="82" x2="560.2" y2="214" stroke="#303030" stroke-width="1"/>
-  <text x="560.2" y="232" font-size="12" fill="#9c9c9c" text-anchor="middle">1.5×</text>
-  <line x1="516.2" y1="70" x2="516.2" y2="214" stroke="#9c9c9c" stroke-width="1"/>
-  <text x="516.2" y="65" font-size="12" fill="#9c9c9c" text-anchor="middle">minimum 1.3×</text>
-  <line x1="670.3" y1="70" x2="670.3" y2="214" stroke="#9c9c9c" stroke-width="1"/>
+  <line x1="369.0" y1="82" x2="369.0" y2="406" stroke="#474747" stroke-width="1"/>
+  <text x="369.0" y="424" font-size="12" fill="#9c9c9c" text-anchor="middle">0×</text>
+  <line x1="444.3" y1="82" x2="444.3" y2="406" stroke="#303030" stroke-width="1"/>
+  <text x="444.3" y="424" font-size="12" fill="#9c9c9c" text-anchor="middle">0.5×</text>
+  <line x1="519.6" y1="82" x2="519.6" y2="406" stroke="#303030" stroke-width="1"/>
+  <text x="519.6" y="424" font-size="12" fill="#9c9c9c" text-anchor="middle">1×</text>
+  <line x1="594.9" y1="82" x2="594.9" y2="406" stroke="#303030" stroke-width="1"/>
+  <text x="594.9" y="424" font-size="12" fill="#9c9c9c" text-anchor="middle">1.5×</text>
+  <line x1="564.8" y1="70" x2="564.8" y2="406" stroke="#9c9c9c" stroke-width="1"/>
+  <text x="564.8" y="65" font-size="12" fill="#9c9c9c" text-anchor="middle">minimum 1.3×</text>
+  <line x1="670.3" y1="70" x2="670.3" y2="406" stroke="#9c9c9c" stroke-width="1"/>
   <text x="670.3" y="65" font-size="12" fill="#9c9c9c" text-anchor="middle">goal 2×</text>
-  <text x="218" y="104" font-size="13" font-weight="600" fill="#efefef" text-anchor="end">bench proto, zstd -19 per stream</text>
-  <text x="218" y="117" font-size="11" fill="#9c9c9c" text-anchor="end">agentar prototype</text>
-  <path d="M230.0,90.0H466.9A4.0,4.0 0 0 1 470.9,94.0V106.0A4.0,4.0 0 0 1 466.9,110.0H230.0Z" fill="#338ced"/>
-  <text x="476.9" y="104" font-size="13" font-weight="600" fill="#efefef" stroke="#0d1117" stroke-width="4" stroke-linejoin="round" paint-order="stroke">1.09×</text>
-  <text x="218" y="136" font-size="13" fill="#efefef" text-anchor="end">xz -9e</text>
-  <path d="M230.0,122.0H460.1A4.0,4.0 0 0 1 464.1,126.0V138.0A4.0,4.0 0 0 1 460.1,142.0H230.0Z" fill="#6e7681"/>
-  <text x="470.1" y="136" font-size="13" fill="#efefef" stroke="#0d1117" stroke-width="4" stroke-linejoin="round" paint-order="stroke">1.06×</text>
-  <text x="218" y="168" font-size="13" fill="#efefef" text-anchor="end">zstd -19 --long=31</text>
-  <text x="218" y="181" font-size="11" fill="#9c9c9c" text-anchor="end">baseline</text>
-  <path d="M230.0,154.0H446.1A4.0,4.0 0 0 1 450.1,158.0V170.0A4.0,4.0 0 0 1 446.1,174.0H230.0Z" fill="#6e7681"/>
-  <text x="456.1" y="168" font-size="13" fill="#efefef" stroke="#0d1117" stroke-width="4" stroke-linejoin="round" paint-order="stroke">1.00×</text>
-  <text x="218" y="200" font-size="13" fill="#efefef" text-anchor="end">zli --profile serial -l 9</text>
-  <path d="M230.0,186.0H374.9A4.0,4.0 0 0 1 378.9,190.0V202.0A4.0,4.0 0 0 1 374.9,206.0H230.0Z" fill="#6e7681"/>
-  <text x="384.9" y="200" font-size="13" fill="#efefef" stroke="#0d1117" stroke-width="4" stroke-linejoin="round" paint-order="stroke">0.68×</text>
+  <text x="357" y="104" font-size="13" fill="#efefef" text-anchor="end">zpaq -m5</text>
+  <path d="M369.0,90.0H572.5A4.0,4.0 0 0 1 576.5,94.0V106.0A4.0,4.0 0 0 1 572.5,110.0H369.0Z" fill="#6e7681"/>
+  <text x="582.5" y="104" font-size="13" fill="#efefef" stroke="#0d1117" stroke-width="4" stroke-linejoin="round" paint-order="stroke">1.38×</text>
+  <text x="357" y="136" font-size="13" font-weight="600" fill="#efefef" text-anchor="end">bench proto cm, context mixing per kind of stream</text>
+  <text x="357" y="149" font-size="11" fill="#9c9c9c" text-anchor="end">agentar prototype</text>
+  <path d="M369.0,122.0H565.5A4.0,4.0 0 0 1 569.5,126.0V138.0A4.0,4.0 0 0 1 565.5,142.0H369.0Z" fill="#338ced"/>
+  <text x="575.5" y="136" font-size="13" font-weight="600" fill="#efefef" stroke="#0d1117" stroke-width="4" stroke-linejoin="round" paint-order="stroke">1.33×</text>
+  <text x="357" y="168" font-size="13" font-weight="600" fill="#efefef" text-anchor="end">bench proto lz, best of zstd, LZMA2, brotli per stream</text>
+  <text x="357" y="181" font-size="11" fill="#9c9c9c" text-anchor="end">agentar prototype</text>
+  <path d="M369.0,154.0H540.8A4.0,4.0 0 0 1 544.8,158.0V170.0A4.0,4.0 0 0 1 540.8,174.0H369.0Z" fill="#338ced"/>
+  <text x="550.8" y="168" font-size="13" font-weight="600" fill="#efefef" stroke="#0d1117" stroke-width="4" stroke-linejoin="round" paint-order="stroke">1.17×</text>
+  <text x="357" y="200" font-size="13" font-weight="600" fill="#efefef" text-anchor="end">bench proto, zstd -19 per stream</text>
+  <text x="357" y="213" font-size="11" fill="#9c9c9c" text-anchor="end">agentar prototype</text>
+  <path d="M369.0,186.0H529.9A4.0,4.0 0 0 1 533.9,190.0V202.0A4.0,4.0 0 0 1 529.9,206.0H369.0Z" fill="#338ced"/>
+  <text x="539.9" y="200" font-size="13" font-weight="600" fill="#efefef" stroke="#0d1117" stroke-width="4" stroke-linejoin="round" paint-order="stroke">1.09×</text>
+  <text x="357" y="232" font-size="13" fill="#efefef" text-anchor="end">bsc -b1024 -e2</text>
+  <path d="M369.0,218.0H526.9A4.0,4.0 0 0 1 530.9,222.0V234.0A4.0,4.0 0 0 1 526.9,238.0H369.0Z" fill="#6e7681"/>
+  <text x="536.9" y="232" font-size="13" fill="#efefef" stroke="#0d1117" stroke-width="4" stroke-linejoin="round" paint-order="stroke">1.08×</text>
+  <text x="357" y="264" font-size="13" fill="#efefef" text-anchor="end">brotli -q 11 --large_window=30</text>
+  <path d="M369.0,250.0H526.6A4.0,4.0 0 0 1 530.6,254.0V266.0A4.0,4.0 0 0 1 526.6,270.0H369.0Z" fill="#6e7681"/>
+  <text x="536.6" y="264" font-size="13" fill="#efefef" stroke="#0d1117" stroke-width="4" stroke-linejoin="round" paint-order="stroke">1.07×</text>
+  <text x="357" y="296" font-size="13" fill="#efefef" text-anchor="end">xz -9e</text>
+  <path d="M369.0,282.0H525.2A4.0,4.0 0 0 1 529.2,286.0V298.0A4.0,4.0 0 0 1 525.2,302.0H369.0Z" fill="#6e7681"/>
+  <text x="535.2" y="296" font-size="13" fill="#efefef" stroke="#0d1117" stroke-width="4" stroke-linejoin="round" paint-order="stroke">1.06×</text>
+  <text x="357" y="328" font-size="13" fill="#efefef" text-anchor="end">zstd -19 --long=31</text>
+  <text x="357" y="341" font-size="11" fill="#9c9c9c" text-anchor="end">baseline</text>
+  <path d="M369.0,314.0H515.6A4.0,4.0 0 0 1 519.6,318.0V330.0A4.0,4.0 0 0 1 515.6,334.0H369.0Z" fill="#6e7681"/>
+  <text x="525.6" y="328" font-size="13" fill="#efefef" stroke="#0d1117" stroke-width="4" stroke-linejoin="round" paint-order="stroke">1.00×</text>
+  <text x="357" y="360" font-size="13" fill="#efefef" text-anchor="end">7z -m0=PPMd -mx=9</text>
+  <path d="M369.0,346.0H514.7A4.0,4.0 0 0 1 518.7,350.0V362.0A4.0,4.0 0 0 1 514.7,366.0H369.0Z" fill="#6e7681"/>
+  <text x="524.7" y="360" font-size="13" fill="#efefef" stroke="#0d1117" stroke-width="4" stroke-linejoin="round" paint-order="stroke">0.99×</text>
+  <text x="357" y="392" font-size="13" fill="#efefef" text-anchor="end">zli --profile serial -l 9</text>
+  <path d="M369.0,378.0H466.9A4.0,4.0 0 0 1 470.9,382.0V394.0A4.0,4.0 0 0 1 466.9,398.0H369.0Z" fill="#6e7681"/>
+  <text x="476.9" y="392" font-size="13" fill="#efefef" stroke="#0d1117" stroke-width="4" stroke-linejoin="round" paint-order="stroke">0.68×</text>
 </svg>

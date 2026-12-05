@@ -60,7 +60,7 @@ pub struct Machine {
 }
 
 /// How the test set was split for training.
-#[derive(Debug, Deserialize, Serialize)]
+#[derive(Debug, PartialEq, Eq, Deserialize, Serialize)]
 pub struct SplitInfo {
     pub seed: String,
     pub measure_percent: usize,

@@ -112,11 +112,13 @@ same files, times, peak memory and bit-exactness of every tool
 
 The benchmark block of the README, between `<!-- bench:start -->` and `<!-- bench:end -->`, and
 its charts `docs/img/bench-*.svg` are never edited by hand: `cargo run -p bench -- report
---readme README.md <subset run> <whole set run>` writes them from two directories under
-`results/`, and the block names the command it was written with. `scripts/ci.sh acceptance`
-runs that command on a copy and is red when the block or a chart differs
+--readme README.md <subset run>... <whole set run>` writes them from directories under
+`results/`, one or more runs on the subset merged (the newest run wins), and the block names the
+command it was written with. `scripts/ci.sh acceptance` runs that command on a copy and is red
+when the block or a chart differs
 ([ADR 0027](adr/0027-readme-benchmark-block-from-checked-in-results.md),
-[ADR 0028](adr/0028-readme-charts-drawn-by-bench-report.md)).
+[ADR 0028](adr/0028-readme-charts-drawn-by-bench-report.md),
+[ADR 0035](adr/0035-readme-block-from-several-runs-on-the-subset.md)).
 
 ### `bench proto`
 
