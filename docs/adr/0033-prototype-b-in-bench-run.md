@@ -32,9 +32,18 @@ main knobs (the size of the tables and the number of models) as variants.
    `fields-cm-small` allows tables of up to 2^18 instead of 2^22 slots per context, a
    sixteenth of the memory; `fields-cm-orders` keeps only the contexts of the last 0 to 6
    bytes and the match model, dropping those of the structure (words, record before, field
-   path). They run in tar mode only, to keep the built-in list from growing by four long runs.
-4. **Four entries in the built-in list**: `fields-cm` on all files and on the measure split,
-   both modes, and the two variants on all files, tar only (6 runs).
+   path). They are measured in tar mode only.
+4. **One entry in the built-in list**: `fields-cm` on all files, tar and file by file (2
+   runs, about 12 minutes on the subset). Its measure split and the two variants are only in
+   `results/tools-public-agents-subset-cm.json`, the list of the measurement below; the test
+   of the built-in list looks for the variants there.
+5. **The built-in list on the subset as two runs.** Summed from the times of their steps in
+   the reports of `results/`, the built-in list takes about 61 minutes on the subset without
+   B and about 73 with it, more than one measurement run of an hour; ADR 0023's "the fixed
+   subset still fits one run" no longer holds. `results/tools-built-in-bar.json` holds the
+   tools of the bar (about 45 minutes), `results/tools-built-in-prototypes.json` the
+   prototypes with the two zstd baselines they are compared with (about 30 minutes); a test
+   checks that together they are the built-in list, entry for entry.
 
 Measured on `public-agents-subset` only (ADR 0022), with
 `bench run public-agents-subset --tools results/tools-public-agents-subset-cm.json` in the
@@ -74,6 +83,8 @@ Rejected:
   large); left for a follow-up if the comparison report asks for it.
 - *Each stream coded on its own*: the coder needs the streams of a kind together to learn
   across them ([ADR 0032](0032-models-per-kind-of-stream-and-a-learning-mixer.md)).
+- *Every B entry in the built-in list* (measure split, both variants): six runs, about 29
+  minutes on the subset, for numbers this ADR already records.
 
 ## Consequences
 
@@ -95,4 +106,5 @@ Rejected:
 - Two B measurements on one machine slow each other to less than half their speed, as both
   work through large tables: run them one after the other.
 - Every kind is coded even when empty, two bytes each: in file by file mode 2 KB of 5.4 MB.
-- The built-in list grows by six runs of B, each a few minutes on the subset.
+- The built-in list grows by two runs of B, about 12 minutes on the subset; a full
+  measurement of the subset is two runs from now on (decision 5).

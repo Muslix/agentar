@@ -300,21 +300,29 @@ mod tests {
 
     /// Every prototype has an entry in the built-in list of `bench run` that packs and unpacks
     /// through `bench proto` with its name, and one that trains a dictionary unless it is
-    /// prototype B, which takes none.
+    /// prototype B, which takes none. The two variants of B are in the list of their
+    /// measurement instead (ADR 0033).
     #[test]
     fn every_prototype_is_in_the_built_in_list() {
-        let tools: serde_json::Value =
-            serde_json::from_str(include_str!("../../tools.json")).unwrap();
-        let commands: Vec<String> = tools["tools"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .flat_map(|tool| ["pack", "unpack", "train"].map(|step| tool[step].to_string()))
-            .collect();
+        let commands = |list: &str| -> Vec<String> {
+            let tools: serde_json::Value = serde_json::from_str(list).unwrap();
+            tools["tools"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .flat_map(|tool| ["pack", "unpack", "train"].map(|step| tool[step].to_string()))
+                .collect()
+        };
+        let built_in = commands(include_str!("../../tools.json"));
+        let measured = commands(include_str!(
+            "../../../results/tools-public-agents-subset-cm.json"
+        ));
         for name in Name::value_variants() {
             let value = name.to_possible_value().unwrap();
             let named = format!("--prototype {}", value.get_name());
-            let b = matches!(name, Name::Cm | Name::CmSmall | Name::CmOrders);
+            let variant = matches!(name, Name::CmSmall | Name::CmOrders);
+            let listed = if variant { &measured } else { &built_in };
+            let b = variant || *name == Name::Cm;
             let steps = if b {
                 ["pack", "unpack"].as_slice()
             } else {
@@ -323,7 +331,7 @@ mod tests {
             for step in steps {
                 let call = format!("bench proto {step} {named}");
                 assert!(
-                    commands.iter().any(|command| command.contains(&call)),
+                    listed.iter().any(|command| command.contains(&call)),
                     "{call}"
                 );
             }

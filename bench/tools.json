@@ -186,36 +186,6 @@
       "files": "all",
       "pack": "bench proto pack --prototype fields-cm --streams \"$STREAMS\" \"$IN\" \"$OUT\"",
       "unpack": "bench proto unpack --prototype fields-cm \"$IN\" \"$OUT\""
-    },
-    {
-      "name": "bench proto cm, context mixing per kind of stream (measure split)",
-      "version": "bench --version",
-      "threads": 1,
-      "files": "measure",
-      "pack": "bench proto pack --prototype fields-cm --streams \"$STREAMS\" \"$IN\" \"$OUT\"",
-      "unpack": "bench proto unpack --prototype fields-cm \"$IN\" \"$OUT\""
-    },
-    {
-      "name": "bench proto cm, tables of up to 2^18 slots",
-      "version": "bench --version",
-      "threads": 1,
-      "files": "all",
-      "modes": [
-        "tar"
-      ],
-      "pack": "bench proto pack --prototype fields-cm-small --streams \"$STREAMS\" \"$IN\" \"$OUT\"",
-      "unpack": "bench proto unpack --prototype fields-cm-small \"$IN\" \"$OUT\""
-    },
-    {
-      "name": "bench proto cm, orders and match model only",
-      "version": "bench --version",
-      "threads": 1,
-      "files": "all",
-      "modes": [
-        "tar"
-      ],
-      "pack": "bench proto pack --prototype fields-cm-orders --streams \"$STREAMS\" \"$IN\" \"$OUT\"",
-      "unpack": "bench proto unpack --prototype fields-cm-orders \"$IN\" \"$OUT\""
     }
   ]
 }

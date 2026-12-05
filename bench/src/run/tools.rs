@@ -157,6 +157,36 @@ mod tests {
         format!(r#"{{"tools": [{}]}}"#, tools.join(","))
     }
 
+    /// On the subset the built-in list takes longer than one measurement run of an hour, so it
+    /// is measured as two lists (ADR 0033): the tools of the bar, and the prototypes with the
+    /// zstd baselines. Together they are the built-in list, entry for entry.
+    #[test]
+    fn the_two_lists_of_the_subset_are_the_built_in_list() {
+        let built_in = parse(BUILT_IN).expect("valid");
+        let bar = parse(include_str!("../../../results/tools-built-in-bar.json")).expect("valid");
+        let prototypes = parse(include_str!(
+            "../../../results/tools-built-in-prototypes.json"
+        ))
+        .expect("valid");
+        for tool in bar.iter().chain(&prototypes) {
+            assert!(built_in.contains(tool), "{}", tool.name);
+        }
+        for tool in &built_in {
+            assert!(
+                bar.contains(tool) || prototypes.contains(tool),
+                "{}",
+                tool.name
+            );
+        }
+        assert!(bar.iter().all(|tool| !tool.name.starts_with("bench proto")));
+        assert!(
+            prototypes
+                .iter()
+                .skip(2)
+                .all(|tool| tool.name.starts_with("bench proto"))
+        );
+    }
+
     #[test]
     fn the_built_in_list_is_valid() {
         let tools = parse(BUILT_IN).expect("valid");
@@ -186,9 +216,6 @@ mod tests {
                 "bench proto lz, best of zstd, LZMA2, brotli per stream (measure split)",
                 "bench proto lz, best of zstd, LZMA2, brotli per stream -D 110 KiB",
                 "bench proto cm, context mixing per kind of stream",
-                "bench proto cm, context mixing per kind of stream (measure split)",
-                "bench proto cm, tables of up to 2^18 slots",
-                "bench proto cm, orders and match model only",
             ]
         );
         assert!(tools.iter().all(|tool| tool.threads == 1));

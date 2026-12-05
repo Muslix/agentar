@@ -51,12 +51,19 @@ content, so it can run on private logs and be posted.
 
 The built-in list is [`bench/tools.json`](../bench/tools.json); `--tools <FILE>` reads another
 file with the same layout. The commands are those of [competitors](competitors.md); the last
-thirteen entries are the field-stream prototypes of this repository (`bench proto`, see
+ten entries are the field-stream prototypes of this repository (`bench proto`, see
 [Prototype](#prototype)). brotli, bsc, PPMd and zpaq are strong text compressors that know
 nothing about JSON: reference points for the size
 ([ADR 0023](adr/0023-stronger-text-compressors-in-the-bar.md)). zpaq unpacks as slowly as it
 packs and is the slowest entry, so a run of the built-in list on the whole set takes long;
-measure the subset, or the whole set with a shorter list.
+measure the subset, or the whole set with a shorter list. Even on the subset the built-in list
+takes about 73 minutes since prototype B (the times of its steps in the reports of
+`results/`, [ADR 0033](adr/0033-prototype-b-in-bench-run.md)), more than one measurement run of
+an hour; measure it there as two lists that together are the built-in list, a test keeps them
+so: [`results/tools-built-in-bar.json`](../results/tools-built-in-bar.json), the tools of the
+bar (about 45 minutes), and
+[`results/tools-built-in-prototypes.json`](../results/tools-built-in-prototypes.json), the
+prototypes with the two zstd baselines (about 30 minutes).
 
 | Tool | Files | What it is |
 | --- | --- | --- |
@@ -82,9 +89,6 @@ measure the subset, or the whole set with a shorter list.
 | `bench proto lz, best of zstd, LZMA2, brotli per stream (measure split)` | measure | the same, on the files the dictionary is measured on |
 | `bench proto lz, best of zstd, LZMA2, brotli per stream -D 110 KiB` | measure | the same, zstd with one dictionary of at most 110 KiB trained on its streams |
 | `bench proto cm, context mixing per kind of stream` | all | prototype B: the streams of the prototype, those of a kind coded together by context mixing; no dictionary |
-| `bench proto cm, context mixing per kind of stream (measure split)` | measure | the same, on the files the dictionaries are measured on |
-| `bench proto cm, tables of up to 2^18 slots` | all | prototype B with a sixteenth of the table memory; tar only |
-| `bench proto cm, orders and match model only` | all | prototype B without the contexts of the structure (words, record before, field path); tar only |
 
 OpenZL's trained compressor (`$DICT.zli`) is only needed to pack, so the `lz` entry writes an
 empty `$DICT` and its dictionary counts 0 bytes. Its training runs on one thread for at most
@@ -290,7 +294,10 @@ context-mixing model of that kind, the index on its own
 no dictionary: it has no `-D` entry, `bench proto train` writes an empty one and pack and unpack
 refuse a non-empty one. `fields-cm-small` allows tables of up to 2^18 instead of 2^22 slots per
 context, `fields-cm-orders` predicts only from the last 0 to 6 bytes and the match model; their
-packed files start with their own magic. Packing codes, then decodes again to compare, so it
+packed files start with their own magic. B is slow (a few minutes per mode on the subset), so
+the built-in list has it only on all files; the measure split and the two variants are in
+[`results/tools-public-agents-subset-cm.json`](../results/tools-public-agents-subset-cm.json),
+the list of its measurement. Packing codes, then decodes again to compare, so it
 takes about twice as long as unpacking.
 
 ## `values.json`
