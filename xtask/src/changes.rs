@@ -3,7 +3,7 @@
 //! The workflow appends the one line this prints, `code=true` or `code=false`, to
 //! `$GITHUB_OUTPUT` and skips the jobs `static`, `cargo-test` and `acceptance` on `code=false`;
 //! the `docs` job runs on every change. `code=false` only when every file that changed since
-//! the base is documentation (see [`is_docs`]). In doubt every check runs: without a base (a
+//! the base is documentation (see [`is_docs`]; the README is not, ADR 0027). In doubt every check runs: without a base (a
 //! push to `main`), when git fails and when nothing changed. See
 //! `docs/adr/0008-path-filter-for-documentation-only-changes.md`.
 
@@ -12,15 +12,19 @@ use std::path::Path;
 use crate::repo;
 
 /// Whether a changed file, relative to the repository root with `/`, is documentation only:
-/// `README.md` and `LICENSE-*` at the top, and Markdown files (`.md`, lower case) anywhere below
-/// `docs/`. No build reads them, and the checks that do (ADR numbers, `.editorconfig`, links)
-/// run in the `docs` job.
+/// `LICENSE-*` at the top, and Markdown files (`.md`, lower case) anywhere below `docs/`. No
+/// build reads them, and the checks that do (ADR numbers, `.editorconfig`, links) run in the
+/// `docs` job. The benchmark is not documentation, because the acceptance checks that the block
+/// of `README.md` is what `bench report --readme` writes from `results/`, and the charts of
+/// that block may follow (`docs/img/bench-*`): `README.md`, everything below `results/` and
+/// `docs/img/bench-*` are code (ADR 0027).
 pub fn is_docs(path: &str) -> bool {
     let top_level = !path.contains('/');
     let markdown = Path::new(path).extension().is_some_and(|ext| ext == "md");
-    path == "README.md"
-        || (top_level && path.starts_with("LICENSE-"))
-        || (path.starts_with("docs/") && markdown)
+    let benchmark =
+        path == "README.md" || path.starts_with("results/") || path.starts_with("docs/img/bench-");
+    !benchmark
+        && ((top_level && path.starts_with("LICENSE-")) || (path.starts_with("docs/") && markdown))
 }
 
 /// Whether the heavy checks must run for the files that changed since `base`, and why, in one
@@ -87,18 +91,27 @@ mod tests {
     }
 
     #[test]
-    fn documentation_is_the_readme_the_licenses_and_markdown_below_docs() {
+    fn documentation_is_the_licenses_and_markdown_below_docs() {
         for docs in [
-            "README.md",
             "LICENSE-MIT",
             "LICENSE-APACHE",
             "docs/testset.md",
             "docs/adr/0008-path-filter.md",
             "docs/deep/down/notes.md",
+            "docs/img/notes.md",
+            "docs/img-bench-notes.md",
         ] {
             assert!(is_docs(docs), "{docs}");
         }
         for code in [
+            "README.md",
+            "results/2026-12-04-public-agents/values.json",
+            "results/2026-12-04-public-agents/report.md",
+            "results/tools-public-agents.json",
+            "results/notes.md",
+            "docs/img/bench-size-tar-light.svg",
+            "docs/img/bench-size-tar-dark.svg",
+            "docs/img/bench-notes.md",
             "Cargo.toml",
             "scripts/ci.sh",
             "xtask/src/main.rs",
@@ -123,7 +136,11 @@ mod tests {
 
     #[test]
     fn documentation_only_skips_the_heavy_checks() {
-        let changed = paths(&["README.md", "docs/adr/0008-path-filter.md", "LICENSE-MIT"]);
+        let changed = paths(&[
+            "docs/testset.md",
+            "docs/adr/0008-path-filter.md",
+            "LICENSE-MIT",
+        ]);
         assert_eq!(
             classify("origin/main", &changed),
             (
@@ -137,7 +154,7 @@ mod tests {
 
     #[test]
     fn one_code_file_runs_every_check() {
-        let changed = paths(&["README.md", "xtask/src/main.rs", "Cargo.toml"]);
+        let changed = paths(&["docs/testset.md", "xtask/src/main.rs", "Cargo.toml"]);
         assert_eq!(
             classify("origin/main", &changed),
             (
@@ -147,6 +164,23 @@ mod tests {
                     .to_owned()
             )
         );
+    }
+
+    #[test]
+    fn the_benchmark_block_runs_every_check() {
+        for benchmark in [
+            "README.md",
+            "results/2026-12-04-public-agents-subset/values.json",
+            "docs/img/bench-pack-time-dark.svg",
+        ] {
+            let changed = paths(&["docs/testset.md", benchmark]);
+            let (needs_code, reason) = classify("origin/main", &changed);
+            assert!(needs_code, "{benchmark}");
+            assert!(
+                reason.contains(&format!("{benchmark} is not documentation")),
+                "{reason}"
+            );
+        }
     }
 
     #[test]
@@ -177,6 +211,8 @@ mod tests {
             names in prop::collection::vec(PATH, 1..10),
         ) {
             let changed: Vec<String> = names.iter().map(|name| format!("docs/{name}.md")).collect();
+            // The charts of the benchmark block are code, also as Markdown (ADR 0027).
+            prop_assume!(!changed.iter().any(|path| path.starts_with("docs/img/bench-")));
             prop_assert!(!classify("base", &changed).0);
         }
 
