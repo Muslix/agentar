@@ -1,0 +1,12 @@
+{
+  "tools": [
+    {
+      "name": "bench proto lz, best of zstd, LZMA2, brotli per stream",
+      "version": "bench --version",
+      "threads": 1,
+      "files": "all",
+      "pack": "bench proto pack --prototype fields-lz --streams \"$STREAMS\" \"$IN\" \"$OUT\"",
+      "unpack": "bench proto unpack --prototype fields-lz \"$IN\" \"$OUT\""
+    }
+  ]
+}

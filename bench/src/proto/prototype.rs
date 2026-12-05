@@ -8,7 +8,7 @@ use std::io;
 
 use serde::{Deserialize, Serialize};
 
-use super::pack::{self, Longs};
+use super::pack::{self, Variant};
 
 /// A packing method of phase 0.
 pub trait Prototype {
@@ -21,23 +21,30 @@ pub trait Prototype {
     fn train(&self, samples: &[Vec<u8>]) -> Vec<u8>;
 }
 
-/// The prototypes, by the name `--prototype` takes.
+/// The prototypes, by the name `--prototype` takes: each splits lines into field streams.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
 pub enum Name {
     /// Prototype 1: field streams, long strings stored once, codes, each stream zstd -19 on
     /// its own (ADR 0020)
-    FieldsZstd,
+    #[value(name = "fields-zstd")]
+    Zstd,
     /// Prototype A: as prototype 1, and a long string close to an earlier one as a delta
     /// against it (ADR 0029)
-    FieldsDelta,
+    #[value(name = "fields-delta")]
+    Delta,
+    /// Prototype A: as fields-delta, the store by field path with similar strings next to each
+    /// other, each stream the smallest of zstd, LZMA2 and brotli (ADR 0030)
+    #[value(name = "fields-lz")]
+    Lz,
 }
 
 impl Name {
     /// The prototype of this name.
     pub fn prototype(self) -> &'static dyn Prototype {
         match self {
-            Self::FieldsZstd => &FieldsZstd,
-            Self::FieldsDelta => &FieldsDelta,
+            Self::Zstd => &FieldsZstd,
+            Self::Delta => &FieldsDelta,
+            Self::Lz => &FieldsLz,
         }
     }
 }
@@ -147,15 +154,15 @@ struct FieldsZstd;
 
 impl Prototype for FieldsZstd {
     fn pack(&self, input: &[u8], dict: &[u8]) -> io::Result<Packed> {
-        pack::pack(input, dict, Longs::Whole)
+        pack::pack(input, dict, Variant::Whole)
     }
 
     fn unpack(&self, packed: &[u8], dict: &[u8]) -> io::Result<Vec<u8>> {
-        pack::unpack(packed, dict, Longs::Whole)
+        pack::unpack(packed, dict, Variant::Whole)
     }
 
     fn train(&self, samples: &[Vec<u8>]) -> Vec<u8> {
-        pack::train(samples, Longs::Whole)
+        pack::train(samples, Variant::Whole)
     }
 }
 
@@ -164,15 +171,32 @@ struct FieldsDelta;
 
 impl Prototype for FieldsDelta {
     fn pack(&self, input: &[u8], dict: &[u8]) -> io::Result<Packed> {
-        pack::pack(input, dict, Longs::Deltas)
+        pack::pack(input, dict, Variant::Deltas)
     }
 
     fn unpack(&self, packed: &[u8], dict: &[u8]) -> io::Result<Vec<u8>> {
-        pack::unpack(packed, dict, Longs::Deltas)
+        pack::unpack(packed, dict, Variant::Deltas)
     }
 
     fn train(&self, samples: &[Vec<u8>]) -> Vec<u8> {
-        pack::train(samples, Longs::Deltas)
+        pack::train(samples, Variant::Deltas)
+    }
+}
+
+/// Prototype A with the store ordered and the best LZ method per stream (ADR 0030).
+struct FieldsLz;
+
+impl Prototype for FieldsLz {
+    fn pack(&self, input: &[u8], dict: &[u8]) -> io::Result<Packed> {
+        pack::pack(input, dict, Variant::Lz)
+    }
+
+    fn unpack(&self, packed: &[u8], dict: &[u8]) -> io::Result<Vec<u8>> {
+        pack::unpack(packed, dict, Variant::Lz)
+    }
+
+    fn train(&self, samples: &[Vec<u8>]) -> Vec<u8> {
+        pack::train(samples, Variant::Lz)
     }
 }
 

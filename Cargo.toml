@@ -19,6 +19,11 @@ sha2 = { version = "0.10.9", default-features = false }
 blake3 = { version = "=1.8.3", default-features = false, features = ["std", "pure"] }
 # zstd 1.6.0 (C, built by zstd-sys with cc) for the per-stream compression of `bench proto`.
 zstd = { version = "0.13.6", default-features = false, features = ["zdict_builder"] }
+# brotli 9.1.5 (pure Rust) and LZMA2 from lzma-rust2 0.26.0 (pure Rust, a port of XZ for Java)
+# for the per-stream choice of prototype A (`fields-lz`, ADR 0030). No C, so the packed bytes are
+# the same on every machine.
+brotli = { version = "9.1.5", default-features = false, features = ["std"] }
+lzma-rust2 = { version = "0.26.0", default-features = false, features = ["std", "encoder", "optimization"] }
 proptest = { version = "1.11.0", default-features = false, features = ["std"] }
 
 # The lint gate, run by `scripts/ci.sh static` with `-D warnings`. Every crate inherits it with
