@@ -60,16 +60,22 @@ Rejected:
 ## Consequences
 
 - On `public-agents-screens` (`bench proto testdata/public-agents-screens --json`) the store
-  holds base64 in 7 655 entries instead of 7 147: 315 552 584 bytes of base64 become 236 656 780
+  holds base64 in 7 655 entries instead of 7 147: 315 552 486 bytes of base64 become 236 656 717
   bytes (before 311 333 344 and 233 492 830), with 549 PNG and 167 JPEG files. Per source that
   is every distinct image the rule of ADR 0036 counts, and a few smaller ones. On `public-agents`
   6 entries with 11 small PNG files inside longer strings are new (184 197 bytes of base64); it had
   none before.
-- `bench proto pack` and `unpack` give back every file of both sets bit for bit with
-  `fields-zstd` and `fields-delta`, and of `public-agents-screens` with `fields-lz`. `fields-zstd`
-  packs `public-agents-screens` file by file into 249 527 635 bytes instead of 249 990 103: the
-  base64 text of an image is close to its bytes after zstd, so the gain is small there; it is the
+- `bench proto pack` gives back every file of `public-agents-screens` bit for bit with every
+  prototype but `fields-cm-orders`, and every file of `public-agents` with `fields-zstd` and
+  `fields-delta`, and with `fields-lz` and `fields-cm` except the largest file (237 MB), which
+  takes more than ten minutes per run. `fields-cm-small` and `fields-cm-orders` came back on the
+  984 Claude Code files of `public-agents`. The remaining runs are LP-66. `fields-zstd` packs
+  `public-agents-screens` file by file into 249 527 622 bytes instead of 249 990 103: the base64
+  text of an image is close to its bytes after zstd, so the gain is small there; it is the
   stores of a prototype that see the bytes.
+- Base64 joined to other base64-like text without a break, or an image whose last line is
+  followed by a short line that is base64 too, can come out as one piece: it still comes back
+  bit for bit, only its bytes are not the image file alone.
 - Packed files of the old versions do not unpack with this version; nothing keeps them (the
   prototypes are measuring aids, not the archive format).
 - The image rule of `bench analyze` and `bench run` (ADR 0036) is unchanged: a character outside
