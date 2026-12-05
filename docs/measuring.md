@@ -390,6 +390,7 @@ README with a block made from them
 
 | Part | What it shows |
 | --- | --- |
+| Charts | for the subset, bars of the packed size against the baseline as one tar and file by file (best first, lines at the thresholds 1.3× and 2×), and of the pack time and peak memory as one tar (lowest first); prototypes highlighted, a note under a name for a prototype, the baseline, a tool that is not bit-exact and failed files |
 | Intro | CPU, logical cores and threads of the run on the subset, the baseline, and the command that wrote the block |
 | In short | per prototype (a tool that packs with `bench proto`) its ratio against the baseline in each mode, on the subset and on the whole test set |
 | Subset, one tar and file by file | every run on all files in that mode, best ratio first, failed runs last: packed size in MB, ratio, ratio against the baseline, pack and unpack time, peak memory while packing, and whether every file came back (✅, ❌ same JSON only, ❌, with the failed files) |
@@ -399,8 +400,13 @@ README with a block made from them
 
 Ratios are rounded to one decimal and the ratio against the baseline to two, sizes are in MB
 (10^6 bytes) and memory in whole MiB, times in seconds with two decimals below one second and
-one above; prototypes are in bold. The block names its command with the directories as given;
-run it from the directory of the README, so that the links to the reports work. An example
-from invented values: [`readme-block.stdout`](../bench/tests/golden/readme-block.stdout).
-`scripts/ci.sh acceptance` runs the command the block of `README.md` names on a copy and
-compares it byte for byte; a changed number is red.
+one above; prototypes are in bold. The charts use the same names and rounding; each is
+written as `docs/img/bench-<chart>-light.svg` and `-dark.svg` next to the README, and the
+`<picture>` element that shows it has an alternative text with the same numbers
+([ADR 0028](adr/0028-readme-charts-drawn-by-bench-report.md)). The block names its command with
+the directories as given; run it from the directory of the README, so that the links to the
+reports and charts work. An example from invented values:
+[`readme-block.stdout`](../bench/tests/golden/readme-block.stdout) and its charts in
+[`readme-img/`](../bench/tests/golden/readme-img/). `scripts/ci.sh acceptance` runs the command
+the block of `README.md` names on a copy and compares the block and the charts byte for byte; a
+changed number or chart is red.
