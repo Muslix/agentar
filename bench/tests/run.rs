@@ -38,7 +38,7 @@ const TOOLS: &[&str] = &[
     "dpkg-query",
 ];
 /// The runs of the built-in list: two per tool, one for clp-s, which runs file by file only.
-const BUILT_IN_RUNS: usize = 43;
+const BUILT_IN_RUNS: usize = 47;
 
 /// A scratch repository root, removed when the test ends.
 struct Root(PathBuf);
@@ -418,8 +418,8 @@ fn check_fixture_tools(values: &Value) {
     assert_eq!(
         versions,
         [
-            zstd, xz, brotli, bsc, package, package, zstd, zstd, zstd, zli, zli, package, bench,
-            bench, bench, bench, bench, bench, bench, bench, bench, bench
+            zstd, zstd, zstd, xz, brotli, bsc, package, package, zstd, zstd, zstd, zli, zli,
+            package, bench, bench, bench, bench, bench, bench, bench, bench, bench, bench
         ]
     );
     for info in values["tools"].as_array().unwrap() {
@@ -463,7 +463,7 @@ fn a_failing_tool_fails_the_run_and_the_results_stay() {
     let stderr = text(&out.stderr);
     let results = root.results("fixtures");
     let summary = format!(
-        "bench run: 8 of {BUILT_IN_RUNS} runs failed, see {}\n",
+        "bench run: 12 of {BUILT_IN_RUNS} runs failed, see {}\n",
         Path::new("results")
             .join(results.file_name().unwrap())
             .join("values.json")
