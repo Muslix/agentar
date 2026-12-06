@@ -117,7 +117,10 @@ its charts `docs/img/bench-*.svg` are never edited by hand: `cargo run -p bench 
 `results/`, and the block names the command it was written with. `scripts/ci.sh acceptance`
 runs that command on a copy and is red when the block or a chart differs
 ([ADR 0027](adr/0027-readme-benchmark-block-from-checked-in-results.md),
-[ADR 0028](adr/0028-readme-charts-drawn-by-bench-report.md)).
+[ADR 0028](adr/0028-readme-charts-drawn-by-bench-report.md)). In the same way it merges the runs
+that every merged `values.json` under `results/` names again with `bench report --merge` and is
+red when `values.json` or `report.md` differs
+([ADR 0038](adr/0038-several-runs-merged-into-one.md)).
 
 ### `bench proto`
 
