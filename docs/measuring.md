@@ -249,6 +249,53 @@ holds an image, it then writes every file again with the characters of every ima
 files themselves; so a run on a set with images takes about twice as long. When no file holds an
 image, the files without images are the files themselves, and nothing is measured again.
 
+### The logs with screenshots
+
+[`public-agents-screens`](testset.md) holds images in 65.3 % of its bytes, so every tool runs on
+it twice, and the slow prototypes take about half an hour per mode with images. It is therefore
+measured as nine lists, each a run well under an hour that starts with the baseline
+`zstd -19 --long=31` in its mode; their entries are those of the built-in list with fewer modes,
+and a test keeps them so. Together they measure the four prototypes, zstd, OpenZL and clp-s in
+every mode of the built-in list, with and without images:
+
+| List `results/tools-public-agents-screens-<list>.json` | Tools | Modes | About |
+| --- | --- | --- | --- |
+| `tar`, `per-file` | zstd, `zli --profile serial`, `fields-zstd` | one each | 7 and 5 minutes |
+| `deltas-tar`, `deltas-per-file` | zstd, `fields-delta` | one each | 7 and 5 minutes |
+| `clp-s` | zstd and clp-s file by file, zstd and the trained `zli --profile lz` on the measure split | both | 30 minutes |
+| `lz-tar`, `lz-per-file` | zstd, `fields-lz` | one each | 30 minutes each |
+| `cm-tar`, `cm-per-file` | zstd, `fields-cm` | one each | 40 and 55 minutes |
+
+The times are those of the runs below on four cores, and estimates from the subset for the lists
+not measured yet. Each run writes `results/<date>-public-agents-screens/`, so move it aside
+before the next one; only `report.md` and `values.json` are kept:
+
+```sh
+scripts/bench-image.sh --fetch public-agents-screens
+list=tar   # then per-file, deltas-tar, ...
+scripts/bench-image.sh --run public-agents-screens --tools results/tools-public-agents-screens-$list.json
+day=$(date -u +%F)   # the day the run started
+mkdir results/$day-public-agents-screens-$list
+mv results/$day-public-agents-screens/report.md results/$day-public-agents-screens/values.json \
+  results/$day-public-agents-screens-$list/
+rm -r results/$day-public-agents-screens
+```
+
+Measured so far, every run bit-exact with and without images; the size against zstd in the same
+mode (`vs baseline` in the reports):
+
+| Tool | tar | tar, without images | per file | per file, without images | Reports |
+| --- | ---: | ---: | ---: | ---: | --- |
+| `zli --profile serial -l 9` | 0.92 | 0.84 | 0.96 | 0.94 | [tar](../results/2026-12-06-public-agents-screens-tar/report.md), [per file](../results/2026-12-06-public-agents-screens-per-file/report.md) |
+| `fields-zstd` | 1.03 | 1.02 | 1.03 | 0.99 | the same |
+| `fields-delta` | 1.03 | 1.02 | 1.03 | 0.99 | [tar](../results/2026-12-06-public-agents-screens-deltas-tar/report.md), [per file](../results/2026-12-06-public-agents-screens-deltas-per-file/report.md) |
+
+The images are 84.3 % of what zstd writes as one tar (82.2 % file by file). Taken as the
+difference of the runs with and without images, they cost `fields-zstd` 199.0 MB against
+205.6 MB for zstd as one tar (203.6 against 210.2 MB file by file): keeping base64 as bytes
+saves about 3 % of them, so on these logs the size depends mostly on how well the images
+themselves are packed. The lists `clp-s`, `lz-*` and `cm-*` are not measured yet.
+
 ## What is measured
 
 | Value | How |
