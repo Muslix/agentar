@@ -38,11 +38,11 @@ Baseline of `vs baseline`: `zstd -19 --long=31` (files: all).
 
 | tool                                           | files | original bytes | total bytes | ratio | bits/byte | vs baseline | vs equally fast | pack s | unpack s | pack MB/s | unpack MB/s | tier | pack peak MiB | unpack peak MiB | bit-exact |
 | :--------------------------------------------- | ----: | -------------: | ----------: | ----: | --------: | ----------: | --------------: | -----: | -------: | --------: | ----------: | ---: | ------------: | --------------: | --------: |
-| zstd -19 --long=31                             |   all |       99997961 |     4937158 | 20.25 |     0.395 |        1.00 |            0.91 | 23.871 |    0.075 |      4.19 |     1325.50 | read |         247.8 |            99.5 |       yes |
-| bench proto, zstd -3 per stream, timed, run 1  |   all |       99997961 |     5897824 | 16.96 |     0.472 |        0.84 |            1.00 |  1.553 |    0.473 |     64.38 |      211.34 | read |         534.4 |           359.7 |       yes |
-| bench proto, zstd -3 per stream, timed, run 2  |   all |       99997961 |     5897824 | 16.96 |     0.472 |        0.84 |               - |  1.537 |    0.456 |     65.07 |      219.23 | read |         534.4 |           359.8 |       yes |
-| bench proto, zstd -19 per stream, timed, run 1 |   all |       99997961 |     4510507 | 22.17 |     0.361 |        1.09 |            1.31 | 13.964 |    0.453 |      7.16 |      220.60 | read |         532.8 |           358.5 |       yes |
-| bench proto, zstd -19 per stream, timed, run 2 |   all |       99997961 |     4510507 | 22.17 |     0.361 |        1.09 |            1.00 | 14.367 |    0.460 |      6.96 |      217.23 | read |         532.8 |           358.5 |       yes |
+| zstd -19 --long=31                             |   all |       99997961 |     4937158 | 20.25 |     0.395 |        1.00 |               - | 23.814 |    0.075 |      4.20 |     1336.20 | read |         247.6 |            99.4 |       yes |
+| bench proto, zstd -3 per stream, timed, run 1  |   all |       99997961 |     5897824 | 16.96 |     0.472 |        0.84 |               - |  1.537 |    0.462 |     65.06 |      216.27 | read |         534.5 |           331.6 |       yes |
+| bench proto, zstd -3 per stream, timed, run 2  |   all |       99997961 |     5897824 | 16.96 |     0.472 |        0.84 |               - |  1.540 |    0.461 |     64.92 |      216.69 | read |         534.5 |           331.6 |       yes |
+| bench proto, zstd -19 per stream, timed, run 1 |   all |       99997961 |     4510507 | 22.17 |     0.361 |        1.09 |               - | 13.854 |    0.466 |      7.22 |      214.52 | read |         533.0 |           330.2 |       yes |
+| bench proto, zstd -19 per stream, timed, run 2 |   all |       99997961 |     4510507 | 22.17 |     0.361 |        1.09 |               - | 13.959 |    0.464 |      7.16 |      215.30 | read |         533.0 |           330.2 |       yes |
 
 ## Base64 images
 

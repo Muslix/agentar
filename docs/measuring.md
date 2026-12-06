@@ -438,11 +438,11 @@ without a code taken from the store or as written, the files cut out and the tar
 checksum in its packed file: with `--timings`, unpack takes the BLAKE3 of the unpacked file only
 to time what checking one would cost.
 
-Split, codes and store take turns value by value, so the timer reads the clock two or three
-times per value when packing and once or twice when unpacking: about 1.7 and 0.9 million times
-on the subset. Before it starts, it reads the clock 1000 times to estimate what one read costs;
-`clock_seconds` is that estimate times the reads, spread over the steps they timed. The clock is
-the one `bench run` measures with; the pure code gets it passed in.
+Split, codes and store take turns value by value, so the timer reads the clock twice per value
+when packing and once or twice when unpacking: about 1.7 and 0.9 million times on the subset.
+Before it starts, it reads the clock 1000 times to estimate what one read costs; `clock_seconds`
+is that estimate times the reads, spread over the steps they timed. The clock is the one
+`bench run` measures with; the pure code gets it passed in.
 
 Measured on the subset as one tar, at zstd level 3 and 19, two runs each (the four `timed`
 entries of
@@ -453,46 +453,46 @@ under a minute):
 scripts/bench-image.sh --run public-agents-subset --tools results/tools-public-agents-subset-timings.json
 ```
 
-The entries write their JSON to `results/raw/timings/`, which git ignores. To keep a run, copy
-`values.json` and `report.md` from the directory `bench run` writes
-(`results/<DATE>-public-agents-subset/`) and the JSON files into a `timings/` directory next to
-them; the run below is kept that way in
+The entries write their JSON to `results/raw/timings/`, which git ignores; `--timings` creates
+the directory, so every pack command starts with `bench proto` and `bench report` counts the
+entries as prototypes. To keep a run, copy `values.json` and `report.md` from the directory
+`bench run` writes (`results/<DATE>-public-agents-subset/`) and the JSON files into a `timings/`
+directory next to them; the run below is kept that way in
 [`results/2026-12-06-public-agents-subset-timings/`](../results/2026-12-06-public-agents-subset-timings/report.md),
-the JSON files in
-[`timings/`](../results/2026-12-06-public-agents-subset-timings/timings/). The times of a
-shared machine vary, so only shares are compared here. Share of each step in packing:
+the JSON files in [`timings/`](../results/2026-12-06-public-agents-subset-timings/timings/). The
+times of a shared machine vary, so only shares are compared here. Share of each step in packing:
 
 | step | level 3, run 1 | level 3, run 2 | level 19, run 1 | level 19, run 2 |
 | :--- | ---: | ---: | ---: | ---: |
-| read | 2.3 % | 2.3 % | 0.2 % | 0.2 % |
-| split | 26.6 % | 27.0 % | 2.9 % | 2.9 % |
-| codes | 5.2 % | 5.3 % | 0.6 % | 0.6 % |
-| store | 5.1 % | 5.2 % | 0.6 % | 0.6 % |
-| checksum | 2.7 % | 2.3 % | 0.2 % | 0.3 % |
-| base64 | 18.1 % | 19.1 % | 2.0 % | 2.0 % |
-| compress | 13.2 % | 13.6 % | 90.7 % | 90.9 % |
-| check | 26.6 % | 25.1 % | 2.7 % | 2.6 % |
+| read | 2.2 % | 2.3 % | 0.3 % | 0.3 % |
+| split | 27.3 % | 27.2 % | 3.0 % | 2.9 % |
+| codes | 5.5 % | 5.4 % | 0.6 % | 0.6 % |
+| store | 5.2 % | 5.3 % | 0.6 % | 0.6 % |
+| checksum | 2.2 % | 2.2 % | 0.2 % | 0.2 % |
+| base64 | 18.5 % | 19.0 % | 2.0 % | 2.1 % |
+| compress | 13.5 % | 13.7 % | 90.5 % | 90.5 % |
+| check | 25.3 % | 24.7 % | 2.8 % | 2.7 % |
 | write | 0.2 % | 0.2 % | 0.0 % | 0.0 % |
 
 In unpacking (the level does not matter; each column is the unpack of the pack before it):
 
 | step | level 3, run 1 | level 3, run 2 | level 19, run 1 | level 19, run 2 |
 | :--- | ---: | ---: | ---: | ---: |
-| read | 0.4 % | 0.4 % | 0.3 % | 0.3 % |
-| decompress | 8.9 % | 9.2 % | 9.4 % | 9.4 % |
-| base64 | 6.5 % | 6.7 % | 6.8 % | 6.9 % |
-| store | 7.0 % | 7.6 % | 7.4 % | 7.4 % |
-| join | 54.4 % | 55.8 % | 56.1 % | 56.1 % |
-| codes | 5.8 % | 6.1 % | 6.1 % | 6.0 % |
-| checksum | 11.2 % | 9.1 % | 8.7 % | 9.0 % |
-| write | 5.9 % | 5.0 % | 5.1 % | 4.9 % |
+| read | 0.4 % | 0.5 % | 0.3 % | 0.3 % |
+| decompress | 9.4 % | 9.5 % | 9.2 % | 9.4 % |
+| base64 | 6.9 % | 6.7 % | 6.7 % | 6.8 % |
+| store | 7.2 % | 7.5 % | 7.2 % | 7.2 % |
+| join | 56.6 % | 56.2 % | 56.9 % | 56.8 % |
+| codes | 5.8 % | 5.8 % | 5.8 % | 6.0 % |
+| checksum | 8.5 % | 8.6 % | 8.6 % | 8.5 % |
+| write | 5.1 % | 5.2 % | 5.2 % | 5.0 % |
 
 The shares are the `share` of the JSON files in percent, rounded to one decimal. By its own
 estimate (`clock_seconds` of `total_seconds`) the timer's reads of the clock are about 2 % of
 packing at level 3, 0.2 % at level 19 and about 4 % of unpacking, mostly counted in split,
 codes and store, and in join and codes.
 
-At level 19, zstd is about 91 % of packing. At level 3 it is about 13 %: the own code is the
+At level 19, zstd is about 90 % of packing. At level 3 it is about 14 %: the own code is the
 rest, led by the split with its line check and the check after packing (each about a quarter),
 then writing the store with its search for base64 (18 to 19 %, although the subset holds no
 base64). The check is a whole unpack in memory, so it costs what unpacking costs, where filling
