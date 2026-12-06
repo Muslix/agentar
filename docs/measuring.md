@@ -106,9 +106,13 @@ prototypes with the two zstd baselines (about 30 minutes).
 zstd at levels 3 and 9 are points of comparison for speed: level 19 packs only a few MB/s, and
 each prototype is also compared with the smallest tool of the bar that packs at least as fast
 ([ADR 0001](adr/0001-measure-before-building.md#addendum-2026-12-06-speed-read-and-archive-tier-archive-scenario),
-rule 2). On the subset they are measured with bsc and prototype 1 as
+rule 2). On the subset they are measured with bsc and prototype 1, which is there also with
+its streams at zstd levels 3 and 9 (`bench proto, zstd -3 per stream` and `-9`, see
+[Prototype](#prototype)), as
 [`results/tools-public-agents-subset-speed.json`](../results/tools-public-agents-subset-speed.json)
-(about 2 minutes, [report](../results/2026-12-06-public-agents-subset-speed/report.md)).
+(about 2 minutes, [report](../results/2026-12-06-public-agents-subset-speed-levels/report.md);
+the first run, before the two prototype entries:
+[report](../results/2026-12-06-public-agents-subset-speed/report.md)).
 
 OpenZL's trained compressor (`$DICT.zli`) is only needed to pack, so the `lz` entry writes an
 empty `$DICT` and its dictionary counts 0 bytes. Its training runs on one thread for at most
@@ -335,7 +339,7 @@ out of these logs with `bench proto images`: [analysis.md](analysis.md#lossless-
 
 Every prototype packs through one interface
 ([ADR 0025](adr/0025-one-interface-for-the-prototypes-and-their-bytes-per-stream.md)):
-`bench proto pack --prototype NAME [--dict FILE] [--streams FILE] IN OUT`, `bench proto unpack
+`bench proto pack --prototype NAME [--dict FILE] [--level N] [--streams FILE] IN OUT`, `bench proto unpack
 --prototype NAME [--dict FILE] IN OUT` and `bench proto train --prototype NAME SAMPLES DICT`;
 `bench proto pack --help` lists the names. With `--streams`, pack writes its packed bytes per
 kind of stream as JSON; the built-in entries pass `$STREAMS`, so their runs in `values.json`
@@ -359,6 +363,17 @@ counts the file or the run as failed.
 `bench proto train` trains one zstd dictionary on the streams of the samples; it
 writes an empty one when zstd finds the samples too few, so `dictionary_bytes` shows it. Pack,
 unpack and train run in one thread, like the other entries.
+
+`bench proto pack --level N`, N from 1 to 19, packs every zstd frame at level N instead of 19;
+long-distance matching and the window stay as above, so level N compares with
+`zstd -N --long=31`. The split, the store, the codes and every stream before compression are
+the same at every level: only how hard zstd searches for matches changes, so a lower level packs
+faster and larger. Unpacking reads every level alike and takes no `--level`, and a dictionary of
+`bench proto train` serves every level. Whatever the level, packing splits the whole input and
+unpacks it again to compare, so the pack time of a low level stays well above that of zstd alone
+at the same level. `fields-delta` and `fields-lz` take `--level` too (for `fields-lz` only its
+zstd candidates; LZMA2 and brotli keep their settings); `fields-cm` has no zstd frames and
+refuses it.
 
 Prototype A, `fields-delta`, packs as prototype 1, but keeps a long string close to an earlier
 one as a delta against it ([ADR 0029](adr/0029-near-duplicate-long-strings-as-deltas.md)): the

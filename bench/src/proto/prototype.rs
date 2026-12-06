@@ -13,9 +13,10 @@ use super::pack::{self, Variant};
 
 /// A packing method of phase 0.
 pub trait Prototype {
-    /// `input` packed with `dict` (none when empty), and where its bytes went. Fails when the
-    /// input would not come back byte for byte.
-    fn pack(&self, input: &[u8], dict: &[u8]) -> io::Result<Packed>;
+    /// `input` packed with `dict` (none when empty) and its zstd frames at `level` (none:
+    /// [`pack::LEVEL`]), and where its bytes went. Fails when the input would not come back
+    /// byte for byte, or when the prototype has no zstd frames and `level` names one.
+    fn pack(&self, input: &[u8], dict: &[u8], level: Option<i32>) -> io::Result<Packed>;
     /// The input that [`Self::pack`] packed with the same `dict`.
     fn unpack(&self, packed: &[u8], dict: &[u8]) -> io::Result<Vec<u8>>;
     /// A dictionary trained on `samples`; empty when there is none to train.
@@ -167,8 +168,8 @@ pub const KINDS: [&str; 7] = [
 struct FieldsZstd;
 
 impl Prototype for FieldsZstd {
-    fn pack(&self, input: &[u8], dict: &[u8]) -> io::Result<Packed> {
-        pack::pack(input, dict, Variant::Whole)
+    fn pack(&self, input: &[u8], dict: &[u8], level: Option<i32>) -> io::Result<Packed> {
+        pack::pack(input, dict, Variant::Whole, level.unwrap_or(pack::LEVEL))
     }
 
     fn unpack(&self, packed: &[u8], dict: &[u8]) -> io::Result<Vec<u8>> {
@@ -184,8 +185,8 @@ impl Prototype for FieldsZstd {
 struct FieldsDelta;
 
 impl Prototype for FieldsDelta {
-    fn pack(&self, input: &[u8], dict: &[u8]) -> io::Result<Packed> {
-        pack::pack(input, dict, Variant::Deltas)
+    fn pack(&self, input: &[u8], dict: &[u8], level: Option<i32>) -> io::Result<Packed> {
+        pack::pack(input, dict, Variant::Deltas, level.unwrap_or(pack::LEVEL))
     }
 
     fn unpack(&self, packed: &[u8], dict: &[u8]) -> io::Result<Vec<u8>> {
@@ -201,8 +202,8 @@ impl Prototype for FieldsDelta {
 struct FieldsLz;
 
 impl Prototype for FieldsLz {
-    fn pack(&self, input: &[u8], dict: &[u8]) -> io::Result<Packed> {
-        pack::pack(input, dict, Variant::Lz)
+    fn pack(&self, input: &[u8], dict: &[u8], level: Option<i32>) -> io::Result<Packed> {
+        pack::pack(input, dict, Variant::Lz, level.unwrap_or(pack::LEVEL))
     }
 
     fn unpack(&self, packed: &[u8], dict: &[u8]) -> io::Result<Vec<u8>> {
@@ -214,7 +215,7 @@ impl Prototype for FieldsLz {
     }
 }
 
-/// Prototype B (ADR 0033): it learns while it codes and takes no dictionary.
+/// Prototype B (ADR 0033): it learns while it codes and takes no dictionary and no zstd level.
 struct FieldsCm(mixing::Variant);
 
 impl FieldsCm {
@@ -231,8 +232,14 @@ impl FieldsCm {
 }
 
 impl Prototype for FieldsCm {
-    fn pack(&self, input: &[u8], dict: &[u8]) -> io::Result<Packed> {
+    fn pack(&self, input: &[u8], dict: &[u8], level: Option<i32>) -> io::Result<Packed> {
         Self::no_dict(dict)?;
+        if level.is_some() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "prototype B takes no zstd level",
+            ));
+        }
         mixing::pack(input, self.0)
     }
 
@@ -281,20 +288,23 @@ mod tests {
     }
 
     #[test]
-    fn prototype_b_takes_no_dictionary() {
+    fn prototype_b_takes_no_dictionary_and_no_level() {
         let input = include_bytes!("../../fixtures/agent-a/session-1.jsonl");
         for name in [Name::Cm, Name::CmSmall, Name::CmOrders] {
             let b = name.prototype();
             assert_eq!(b.train(&[input.to_vec()]), Vec::<u8>::new());
-            let packed = b.pack(input, &[]).unwrap();
+            let packed = b.pack(input, &[], None).unwrap();
             assert_eq!(b.unpack(&packed.bytes, &[]).unwrap(), input);
             for err in [
-                b.pack(input, b"dict").unwrap_err(),
+                b.pack(input, b"dict", None).unwrap_err(),
                 b.unpack(&packed.bytes, b"dict").unwrap_err(),
             ] {
                 assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
                 assert_eq!(err.to_string(), "prototype B takes no dictionary");
             }
+            let err = b.pack(input, &[], Some(pack::LEVEL)).unwrap_err();
+            assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
+            assert_eq!(err.to_string(), "prototype B takes no zstd level");
         }
     }
 

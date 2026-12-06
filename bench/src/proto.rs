@@ -95,6 +95,10 @@ enum Step {
 struct Pack {
     #[command(flatten)]
     files: Files,
+    /// The zstd level of every zstd frame, 1 to 19 [default: 19]; unpack needs no level, and
+    /// fields-cm, which has no zstd frames, refuses one
+    #[arg(long, value_parser = clap::value_parser!(i32).range(1..=19))]
+    level: Option<i32>,
     /// Write the packed bytes per kind of stream to FILE, as JSON
     #[arg(long, value_name = "FILE")]
     streams: Option<PathBuf>,
@@ -194,9 +198,15 @@ fn run_step(step: &Step) -> io::Result<String> {
 
 /// Packs the input of `pack` into its output, and writes the packed bytes per kind of stream
 /// where it says.
-fn pack_file(Pack { files, streams }: &Pack) -> io::Result<()> {
+fn pack_file(
+    Pack {
+        files,
+        level,
+        streams,
+    }: &Pack,
+) -> io::Result<()> {
     let prototype = files.prototype.prototype();
-    let packed = prototype.pack(&fs::read(&files.input)?, &dict(files)?)?;
+    let packed = prototype.pack(&fs::read(&files.input)?, &dict(files)?, *level)?;
     let counted = serde_json::to_string(&packed.streams)?;
     streams
         .as_ref()
