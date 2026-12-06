@@ -272,13 +272,11 @@ before the next one; only `report.md` and `values.json` are kept:
 
 ```sh
 scripts/bench-image.sh --fetch public-agents-screens
-list=tar   # then per-file, deltas-tar, ...
-scripts/bench-image.sh --run public-agents-screens --tools results/tools-public-agents-screens-$list.json
-day=$(date -u +%F)   # the day the run started
-mkdir results/$day-public-agents-screens-$list
-mv results/$day-public-agents-screens/report.md results/$day-public-agents-screens/values.json \
-  results/$day-public-agents-screens-$list/
-rm -r results/$day-public-agents-screens
+for list in tar per-file deltas-tar deltas-per-file clp-s lz-tar lz-per-file cm-tar cm-per-file; do
+  scripts/bench-image.sh --run public-agents-screens --tools results/tools-public-agents-screens-$list.json
+  dir=$(ls -d results/*-public-agents-screens)   # named by the day of the run
+  mkdir "$dir-$list" && mv "$dir/report.md" "$dir/values.json" "$dir-$list/" && rm -r "$dir"
+done
 ```
 
 Measured so far, every run bit-exact with and without images; the size against zstd in the same
