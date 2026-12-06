@@ -1,5 +1,6 @@
 //! The edge of `bench run` to the outside: the clock, the tools it starts and the machine it
-//! runs on. The only module of `bench` that reads the clock.
+//! runs on. The only module of `bench` that reads the clock; `bench proto --timings` times its
+//! steps with its [`stopwatch`].
 
 use std::ffi::OsStr;
 use std::fs;
@@ -42,15 +43,11 @@ pub fn measure(command: &str, vars: &[(&str, &OsStr)], peak: &Path) -> io::Resul
         .envs(vars.iter().copied())
         .stdin(Stdio::null())
         .stdout(Stdio::null());
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "bench run measures how long each tool takes"
-    )]
-    let start = Instant::now();
+    let elapsed = stopwatch();
     let status = child
         .status()
         .map_err(|err| io::Error::new(err.kind(), format!("GNU time did not start: {err}")))?;
-    let time = start.elapsed();
+    let time = elapsed();
     if !status.success() {
         return Err(io::Error::other(format!("ended with {status}")));
     }
@@ -60,6 +57,16 @@ pub fn measure(command: &str, vars: &[(&str, &OsStr)], peak: &Path) -> io::Resul
         .parse()
         .map_err(|_| io::Error::other("GNU time reported no peak memory"))?;
     Ok(Usage { time, peak_kib })
+}
+
+/// A monotonic clock that starts now: each call gives the time since.
+pub fn stopwatch() -> impl Fn() -> Duration {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "bench run measures how long each tool takes, bench proto --timings each step"
+    )]
+    let start = Instant::now();
+    move || start.elapsed()
 }
 
 /// The first line that is not empty of what `command` prints, run with `sh -c`.

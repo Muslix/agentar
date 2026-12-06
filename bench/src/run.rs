@@ -18,6 +18,8 @@ use std::fs::{self, File};
 use std::io::{self, BufReader, BufWriter, Write};
 use std::path::{Path, PathBuf};
 
+/// The clock of `bench proto --timings`.
+pub use exec::stopwatch;
 use measure::{Bench, Input};
 /// The layout of `values.json` and the cells `values.md` shares with the report, for
 /// `bench report`.

@@ -358,6 +358,67 @@ fn pack_takes_a_zstd_level_that_unpack_does_not_need() {
     assert!(!back.exists());
 }
 
+/// `--timings FILE` writes the time of each step of `pack` and `unpack` as JSON, numbers only,
+/// every step in a fixed order and their shares adding up to 1. Only fields-zstd times its
+/// steps: another prototype is refused before anything is read or written.
+#[test]
+fn pack_and_unpack_write_the_time_of_each_step() {
+    let scratch = Scratch::new("timings");
+    let fixture = Path::new(FIXTURES).join("agent-c/timestamps-and-uuids.jsonl");
+    let (packed, back) = (scratch.0.join("packed"), scratch.0.join("back"));
+    let (flag, timings) = (Path::new("--timings"), scratch.0.join("timings"));
+    let pack: &[&str] = &[
+        "read", "split", "codes", "store", "checksum", "base64", "compress", "check", "write",
+    ];
+    let unpack: &[&str] = &[
+        "read",
+        "decompress",
+        "base64",
+        "store",
+        "join",
+        "codes",
+        "checksum",
+        "write",
+    ];
+    for (name, args, names) in [
+        ("pack", [flag, &timings, &fixture, &packed], pack),
+        ("unpack", [flag, &timings, &packed, &back], unpack),
+    ] {
+        let out = step(name, &args);
+        assert!(out.status.success() && out.stdout.is_empty(), "{out:?}");
+        let written: serde_json::Value =
+            serde_json::from_slice(&fs::read(&timings).unwrap()).unwrap();
+        let steps = written["steps"].as_array().unwrap();
+        let listed: Vec<&str> = steps.iter().map(|s| s["step"].as_str().unwrap()).collect();
+        assert_eq!(listed, names);
+        let shares: f64 = steps.iter().map(|s| s["share"].as_f64().unwrap()).sum();
+        assert!((shares - 1.0).abs() < 1e-9, "{written}");
+        assert!(
+            written["total_seconds"].as_f64().unwrap() > 0.0,
+            "{written}"
+        );
+        assert!(written["clock_reads"].as_u64().unwrap() > 0, "{written}");
+        assert!(written["clock_seconds"].as_f64().is_some(), "{written}");
+    }
+    assert_eq!(fs::read(&back).unwrap(), fs::read(&fixture).unwrap());
+    let (other, timings) = (scratch.0.join("other"), scratch.0.join("refused"));
+    for prototype in ["fields-delta", "fields-cm"] {
+        for (name, args) in [
+            ("pack", [flag, &timings, &fixture, &other]),
+            ("unpack", [flag, &timings, &packed, &other]),
+        ] {
+            let out = step_of(prototype, name, &args);
+            assert_eq!(out.status.code(), Some(1), "{out:?}");
+            let stderr = String::from_utf8(out.stderr).unwrap();
+            assert!(
+                stderr.contains("only prototype 1 (fields-zstd) times its steps"),
+                "{stderr}"
+            );
+            assert!(!timings.exists() && !other.exists());
+        }
+    }
+}
+
 /// A step needs the name of a known prototype.
 #[test]
 fn steps_name_a_known_prototype() {

@@ -9,6 +9,7 @@ use std::collections::HashMap;
 use std::collections::hash_map::Entry;
 
 use super::delta::{self, Earlier};
+use super::timings::{Step, Timer};
 use super::{base64, bytes};
 use crate::images::Format;
 use crate::minhash::{self, Index};
@@ -159,14 +160,26 @@ impl Store {
         (streams.text, streams.binary, streams.copies)
     }
 
-    /// The store that [`Self::encode`] wrote, `None` when a stream is broken.
-    pub fn decode(text: &[u8], binary: &[u8]) -> Option<Self> {
-        Self::decode_deltas(text, binary, &[])
+    /// The store that [`Self::encode`] wrote, `None` when a stream is broken. Timed by `timer`:
+    /// each entry read back, its base64 encoded again, as [`Step::Base64`], and found by its
+    /// BLAKE3 as [`Step::Store`].
+    pub fn decode(text: &[u8], binary: &[u8], timer: &mut Timer) -> Option<Self> {
+        Self::decode_timed(text, binary, &[], timer)
     }
 
     /// The store that [`Self::encode_deltas`] wrote, `None` when a stream is broken or a delta
     /// refers to no earlier entry.
-    pub fn decode_deltas(text: &[u8], mut binary: &[u8], mut copies: &[u8]) -> Option<Self> {
+    pub fn decode_deltas(text: &[u8], binary: &[u8], copies: &[u8]) -> Option<Self> {
+        Self::decode_timed(text, binary, copies, &mut Timer::off())
+    }
+
+    /// The store that [`Self::encode_deltas`] wrote, timed as [`Self::decode`] says.
+    fn decode_timed(
+        text: &[u8],
+        mut binary: &[u8],
+        mut copies: &[u8],
+        timer: &mut Timer,
+    ) -> Option<Self> {
         let mut store = Self::default();
         for record in text.split_inclusive(|&byte| byte == b'\n') {
             let entry = record.strip_suffix(b"\n")?;
@@ -180,10 +193,12 @@ impl Store {
                 }
                 _ => entry.to_vec(),
             };
+            timer.lap(Step::Base64);
             store
                 .numbers
                 .insert(blake3::hash(&entry), store.entries.len());
             store.entries.push(entry);
+            timer.lap(Step::Store);
         }
         (binary.is_empty() && copies.is_empty()).then_some(store)
     }
@@ -478,16 +493,23 @@ mod tests {
         assert_eq!(binary.len(), 4 + 60 + 4 + 48 + 2 * (1 + 2 * 3 + 60 + 60));
         assert!(text.starts_with(&string('a', 70)));
         assert!(text.ends_with(b"\n\x01\"\"\n\x01\"[{\\\"a\\\":\\\"\\\"}, ]\"\n\x01\" \"\n"));
-        let back = Store::decode(&text, &binary).unwrap();
+        let back = Store::decode(&text, &binary, &mut Timer::off()).unwrap();
         assert_eq!(back, store);
-        assert_eq!(Store::decode(b"", b""), Some(Store::default()));
+        assert_eq!(
+            Store::decode(b"", b"", &mut Timer::off()),
+            Some(Store::default())
+        );
         for (text, binary) in [
             (&b"\"x\""[..], &b""[..]),
             (b"\x01\"\n", b""),
             (b"\x01\"\n", b"\x05ab"),
             (b"\"x\"\n", b"\x00"),
         ] {
-            assert_eq!(Store::decode(text, binary), None, "{text:?} {binary:?}");
+            assert_eq!(
+                Store::decode(text, binary, &mut Timer::off()),
+                None,
+                "{text:?} {binary:?}"
+            );
         }
     }
 
@@ -556,7 +578,7 @@ mod tests {
         assert_eq!(copies.first(), Some(&2));
         assert_eq!(Store::decode_deltas(&text, &binary, &copies), Some(store));
         // Prototype 1 knows no deltas.
-        assert_eq!(Store::decode(&text, &binary), None);
+        assert_eq!(Store::decode(&text, &binary, &mut Timer::off()), None);
     }
 
     /// A delta that refers to itself or to an entry before the first, a delta without copies
