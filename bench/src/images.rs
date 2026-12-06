@@ -86,7 +86,7 @@ fn is_image(head: &[u8; 12]) -> bool {
 }
 
 /// The formats of image files that the signature at their start names.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
 pub enum Format {
     Png,
     Jpeg,

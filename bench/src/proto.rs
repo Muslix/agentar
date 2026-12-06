@@ -8,7 +8,8 @@
 //!
 //! `bench proto pack`, `unpack` and `train` run one prototype through the interface of
 //! [`prototype`], for `bench run`. `bench proto bits` measures the coder of prototype B on the
-//! streams of prototype 1 ([`bits`]).
+//! streams of prototype 1 ([`bits`]). `bench proto images` writes the images the base64 block
+//! stores as bytes, so tools that repack images can be measured on them.
 
 mod base64;
 mod bits;
@@ -27,6 +28,7 @@ mod streams;
 mod timestamp;
 mod uuid;
 
+use std::collections::HashSet;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -37,6 +39,7 @@ use store::Store;
 pub use streams::Counts;
 use streams::Streams;
 
+use crate::images::Format;
 use crate::sources::{self, in_source};
 
 /// Arguments of `bench proto`.
@@ -78,6 +81,13 @@ enum Step {
     /// as fields-zstd compresses it. Prints a Markdown table, numbers only. Fails when the
     /// coder does not give a stream back byte for byte.
     Bits(Bits),
+    /// Write every image of one format that the base64 block stores as bytes, once each
+    ///
+    /// Splits every file in DIR as `bench proto` does and writes each distinct image of FORMAT
+    /// that the base64 block decodes (ADR 0037), byte for byte as it was encoded, to
+    /// OUT/<BLAKE3>.<FORMAT>. OUT must not exist yet. The images are content of the logs: keep
+    /// OUT under testdata/, which git ignores. Prints the number of images and their bytes.
+    Images(Images),
 }
 
 /// The arguments of `pack`.
@@ -110,6 +120,18 @@ struct Files {
 struct Bits {
     /// File to read
     input: PathBuf,
+}
+
+/// The arguments of `images`.
+#[derive(Debug, Clone, PartialEq, Eq, clap::Args)]
+struct Images {
+    /// The image format to write
+    #[arg(long, value_enum)]
+    format: Format,
+    /// Directory of logs, one subdirectory per source
+    dir: PathBuf,
+    /// Directory to create and write the images to
+    out: PathBuf,
 }
 
 /// The prototype and paths of `train`.
@@ -162,6 +184,7 @@ fn sum(sources: &[(String, Counts)]) -> Counts {
 fn run_step(step: &Step) -> io::Result<String> {
     match step {
         Step::Bits(Bits { input }) => return Ok(bits::table(&bits::bits(&fs::read(input)?)?)),
+        Step::Images(images) => return write_images(images),
         Step::Pack(pack) => pack_file(pack),
         Step::Unpack(files) => unpack_file(files),
         Step::Train(train) => train_dict(train),
@@ -186,6 +209,33 @@ fn unpack_file(files: &Files) -> io::Result<()> {
     let prototype = files.prototype.prototype();
     let unpacked = prototype.unpack(&fs::read(&files.input)?, &dict(files)?)?;
     fs::write(&files.output, unpacked)
+}
+
+/// Writes every distinct image of the chosen format in the stores of the sources of `dir` to
+/// a new directory and returns the table to print: their number and bytes.
+fn write_images(Images { format, dir, out }: &Images) -> io::Result<String> {
+    fs::create_dir(out)?;
+    let extension = format!("{format:?}").to_lowercase();
+    let mut written = HashSet::new();
+    let mut bytes = 0_u64;
+    for source in sources::list(dir)? {
+        let mut store = Store::default();
+        for path in &source.files {
+            let file = in_source(&source.name, fs::read(path))?;
+            Streams::split(&file, &mut store);
+        }
+        for image in store.images(*format) {
+            let hash = blake3::hash(&image);
+            if written.insert(hash) {
+                fs::write(out.join(format!("{hash}.{extension}")), &image)?;
+                bytes = bytes.saturating_add(u64::try_from(image.len()).unwrap_or(u64::MAX));
+            }
+        }
+    }
+    Ok(format!(
+        "| format | images | bytes |\n| :--- | ---: | ---: |\n| {extension} | {} | {bytes} |\n",
+        written.len()
+    ))
 }
 
 /// Trains a dictionary on the sample files of `train`, in the order of their paths.

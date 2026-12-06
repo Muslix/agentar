@@ -118,6 +118,16 @@ impl Store {
         found
     }
 
+    /// The bytes of every piece of base64 among the entries that decodes to an image of
+    /// `format`, in the order of the entries.
+    pub fn images(&self, format: Format) -> impl Iterator<Item = Vec<u8>> + '_ {
+        self.entries
+            .iter()
+            .flat_map(|entry| base64::find(entry))
+            .filter(move |run| run.format() == Some(format))
+            .map(|run| run.binary)
+    }
+
     /// The store as two streams to keep: `text` holds every entry and a newline, an entry with
     /// base64 as [`BASE64`] and the entry without its base64; `binary` holds per such entry
     /// where its base64 sat, how it was written and its bytes ([`base64::cut`]).
@@ -451,6 +461,19 @@ mod tests {
                 webp: 1,
             }
         );
+        let bytes = |text: &str| {
+            base64::find(format!("\"{text}\"").as_bytes())
+                .pop()
+                .unwrap()
+        };
+        for (format, text) in [
+            (Format::Png, &png),
+            (Format::Jpeg, &jpeg),
+            (Format::Webp, &webp),
+        ] {
+            let images: Vec<Vec<u8>> = store.images(format).collect();
+            assert_eq!(images, [bytes(text).binary], "{format:?}");
+        }
         let (text, binary) = store.encode();
         assert_eq!(binary.len(), 4 + 60 + 4 + 48 + 2 * (1 + 2 * 3 + 60 + 60));
         assert!(text.starts_with(&string('a', 70)));
