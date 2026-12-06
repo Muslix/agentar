@@ -282,10 +282,20 @@ pub struct Counts {
     pub dedup_saved_bytes: i64,
     /// Stored strings that hold base64 ([`base64`](super::base64)).
     pub base64_strings: u64,
-    /// Their base64, without quotes and `data:` prefix: the bytes before unpacking.
+    /// Their base64 as written, without the text around it: the bytes before unpacking.
     pub base64_bytes: u64,
     /// The bytes that base64 decodes to: after unpacking, as the store keeps them.
     pub base64_binary_bytes: u64,
+    /// Pieces of that base64 that decode to a PNG, JPEG, GIF or WebP file, per format. Results
+    /// written before they were counted read as 0.
+    #[serde(default)]
+    pub base64_png: u64,
+    #[serde(default)]
+    pub base64_jpeg: u64,
+    #[serde(default)]
+    pub base64_gif: u64,
+    #[serde(default)]
+    pub base64_webp: u64,
 }
 
 impl Counts {
@@ -300,6 +310,10 @@ impl Counts {
             base64_strings: base64.strings,
             base64_bytes: base64.text_bytes,
             base64_binary_bytes: base64.binary_bytes,
+            base64_png: base64.png,
+            base64_jpeg: base64.jpeg,
+            base64_gif: base64.gif,
+            base64_webp: base64.webp,
             ..Self::default()
         }
     }
@@ -326,6 +340,10 @@ impl Counts {
             (&mut self.base64_strings, other.base64_strings),
             (&mut self.base64_bytes, other.base64_bytes),
             (&mut self.base64_binary_bytes, other.base64_binary_bytes),
+            (&mut self.base64_png, other.base64_png),
+            (&mut self.base64_jpeg, other.base64_jpeg),
+            (&mut self.base64_gif, other.base64_gif),
+            (&mut self.base64_webp, other.base64_webp),
         ] {
             *sum = sum.saturating_add(value);
         }
@@ -447,6 +465,10 @@ mod tests {
                 base64_strings: 0,
                 base64_bytes: 0,
                 base64_binary_bytes: 0,
+                base64_png: 0,
+                base64_jpeg: 0,
+                base64_gif: 0,
+                base64_webp: 0,
             }
         );
         let mut sum = counts;

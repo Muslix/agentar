@@ -367,3 +367,69 @@ fn pack_unpack_and_train_fail_on_missing_or_broken_files() {
         assert!(!out_file.exists());
     }
 }
+
+/// Runs `bench proto images --format <format> <dir> <out>`.
+fn images(format: &str, dir: &Path, out: &Path) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_bench"))
+        .args(["proto", "images", "--format", format])
+        .args([dir, out])
+        .output()
+        .expect("the bench binary starts")
+}
+
+/// `bench proto images` writes every distinct image of one format once, named by its BLAKE3,
+/// byte for byte as it was encoded, also when two sources hold it; it prints numbers only and
+/// refuses to write into a directory that exists.
+#[test]
+fn images_are_written_once_each_by_format() {
+    let scratch = Scratch::new("images");
+    let png = |tail: &str| format!("iVBORw0KGgoAAAAN{}", tail.repeat(16));
+    let jpeg = format!("/9j/4AAQSkZJRgAB{}", "aGk1".repeat(16));
+    let first = format!(
+        "{{\"image\":\"data:image/png;base64,{}\"}}\n{{\"source\":{{\"data\":\"{jpeg}\"}}}}\n",
+        png("aGk1")
+    );
+    let second = format!("{{\"a\":\"{}\",\"b\":\"{}\"}}\n", png("aGk1"), png("aGk2"));
+    scratch.file("logs/one/a.jsonl", first.as_bytes());
+    scratch.file("logs/two/b.jsonl", second.as_bytes());
+    let logs = scratch.0.join("logs");
+    let out = scratch.0.join("png");
+    let run = images("png", &logs, &out);
+    assert_eq!(run.status.code(), Some(0), "{run:?}");
+    let table = "| format | images | bytes |\n| :--- | ---: | ---: |\n| png | 2 | 120 |\n";
+    assert_eq!(String::from_utf8(run.stdout).unwrap(), table);
+    let mut written: Vec<(String, Vec<u8>)> = fs::read_dir(&out)
+        .unwrap()
+        .map(|entry| {
+            let path = entry.unwrap().path();
+            let name = path.file_name().unwrap().to_string_lossy().into_owned();
+            (name, fs::read(&path).unwrap())
+        })
+        .collect();
+    written.sort_by(|a, b| a.1.cmp(&b.1));
+    let head = b"\x89PNG\r\n\x1a\n\0\0\0\r";
+    for ((name, bytes), tail) in written.iter().zip([b"hi5", b"hi6"]) {
+        assert_eq!(bytes[..12], head[..], "{name}");
+        assert_eq!(bytes[12..], tail.repeat(16), "{name}");
+        let (hash, extension) = name.split_once('.').unwrap();
+        assert_eq!(extension, "png");
+        assert_eq!(hash, blake3::hash(bytes).to_hex().as_str());
+    }
+    assert_eq!(written.len(), 2);
+    let jpegs = images("jpeg", &logs, &scratch.0.join("jpeg"));
+    assert_eq!(jpegs.status.code(), Some(0), "{jpegs:?}");
+    assert!(
+        String::from_utf8(jpegs.stdout)
+            .unwrap()
+            .ends_with("| jpeg | 1 | 60 |\n")
+    );
+    let again = images("png", &logs, &out);
+    assert_eq!(again.status.code(), Some(1), "{again:?}");
+    let stderr = String::from_utf8(again.stderr).unwrap();
+    assert!(
+        stderr.starts_with("bench proto: ") && stderr.contains("exists"),
+        "{stderr}"
+    );
+    let missing = images("gif", &scratch.0.join("missing"), &scratch.0.join("gif"));
+    assert_eq!(missing.status.code(), Some(1), "{missing:?}");
+}

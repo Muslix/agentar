@@ -44,8 +44,10 @@ command line has no JSON support yet, so on these logs it packs like a weaker zs
   [ADR 0001](docs/adr/0001-measure-before-building.md).
 - **Append** new lines and sessions without repacking the archive.
 - **Search** the archive without unpacking it.
-- **Screenshots** count apart: base64 images are stored as binary, and logs with and without
-  images are judged separately
+- **Screenshots** count apart: base64 images are found by their file signature
+  ([ADR 0036](docs/adr/0036-images-found-by-their-file-signature.md)), stored as binary
+  ([ADR 0037](docs/adr/0037-base64-block-forms-and-images-inside-strings.md)), and logs with and
+  without images are judged separately
   ([ADR 0021](docs/adr/0021-base64-images-counted-and-measured-apart.md)).
 - **One binary**, written in Rust, licensed MIT or Apache-2.0.
 
@@ -97,14 +99,28 @@ compares different ways of packing them. Where each stands on the subset is in t
 
 | Step | Method | State |
 | --- | --- | --- |
-| Measuring tools | `bench`: fetch, analyze, run, report; pinned image with zstd, xz, brotli, bsc, 7-Zip, zpaq, paq8px, OpenZL, clp-s | ✅ done |
+| Measuring tools | `bench`: fetch, analyze, run, report; pinned image with zstd, xz, brotli, bsc, 7-Zip, zpaq, paq8px, OpenZL, clp-s, preflate-rs, Lepton, JPEG XL | ✅ done |
 | Prototype 1 | field streams, long strings stored once, zstd per stream | ✅ measured |
 | Wider baseline | brotli, bsc, PPMd, zpaq on the subset; paq8px as an upper bound on a sample | ✅ measured |
 | Prototype A | structure + LZ, with deltas for near-duplicate strings | ✅ measured on the subset |
 | Prototype B | structure + context mixing: bitwise prediction, arithmetic coding | ✅ measured on the subset |
 | Prototype C | a small language model as predictor, as a limit test | planned |
-| Screenshots | a public test set with images; base64 stored as binary | planned |
+| Screenshots | a public test set with images; base64 stored as binary; lossless repacking of the images measured | ✅ measured |
 | Go/no-go | the best prototype per class of logs against the thresholds | open |
+
+Logs with screenshots are a class of their own. On `public-agents-screens` (137 files,
+603 MB from five public sources) base64 images are 65.3 % of the bytes and 84.3 % of what
+`zstd -19 --long=31` keeps of them: as one tar it writes 244 002 232 bytes (2.47), prototype B
+230 937 077 (2.61, 1.06 times smaller), and with every image emptied 38 372 608 and 35 186 858
+(1.09 times smaller). PNG and JPEG files are compressed already, so the images, not the text, set
+the size. Tools that repack them losslessly and give every file back byte for byte make the 539
+PNG files of the set 41.2 % smaller (preflate-rs) and the 167 JPEG files about 30 % (Lepton);
+added up by hand from separate runs, not measured in one packer, that would put the screenshot
+logs near 1.47 times smaller than zstd. agentar does not repack images in phase 0; the numbers
+are input for a recompressor of its own. Commands and tables:
+[measuring.md](docs/measuring.md#the-logs-with-screenshots),
+[analysis.md](docs/analysis.md#lossless-image-recompression),
+[ADR 0039](docs/adr/0039-image-recompressors-measured-on-the-images-of-the-logs.md).
 
 How far context mixing gets, the upper bound for the prototypes: on a fixed sample of 99
 Claude Code-style sessions (3.5 MB, whole files from the measure split of the subset) as one

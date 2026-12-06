@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Builds the benchmark image from bench/Dockerfile: zstd, xz, brotli, bsc, 7-Zip, zpaq, paq8px,
-# OpenZL (zli), clp-s, GNU time and curl at fixed versions (ADR 0010, ADR 0023, versions and
-# sources in docs/tools.md) and bench itself (ADR 0013). Needs Docker, git and GNU tar, no root.
+# OpenZL (zli), clp-s, the image tools preflate-rs, Lepton and JPEG XL, GNU time and curl at fixed
+# versions (ADR 0010, ADR 0023, ADR 0039, versions and sources in docs/tools.md) and bench itself
+# (ADR 0013). Needs Docker, git and GNU tar, no root.
 #
 # Usage: scripts/bench-image.sh [--selftest | --fetch <testset> | --run <testset> [--tools <file>]]
 #   (no option)        builds the image agentar-bench

@@ -22,8 +22,8 @@ use measure::{Bench, Input};
 /// The layout of `values.json` and the cells `values.md` shares with the report, for
 /// `bench report`.
 pub use render::{
-    BitExact, FORMAT, Images, Machine, Measured, Outcome, Run, SplitInfo, ToolInfo, Values,
-    machine_table, packed_original, ratio, strings,
+    BitExact, FORMAT, Images, Machine, Measured, Outcome, Run, Source, SplitInfo, ToolInfo, Values,
+    json, machine_table, packed_original, ratio, strings,
 };
 use split::Split;
 use tools::Tool;
@@ -77,6 +77,7 @@ pub fn run(args: &Args) -> Result<String, String> {
         proto: Some(proto),
         images: Some(bench.images()),
         runs_without_images: Vec::new(),
+        merged: Vec::new(),
     };
     at(&work, scratch(&work))?;
     for tool in &tools {

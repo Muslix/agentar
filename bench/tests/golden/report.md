@@ -69,7 +69,7 @@ Baseline of `vs baseline`: `zstd -19 --long=31` (files: all), `zstd -19 --long=3
 | all     |     40 |      300000 | 1000000 |      30.0 % |
 | measure |     10 |       80000 |  200000 |      40.0 % |
 
-Every tool was measured again on the files with every image emptied to `"data":""`.
+Every tool was measured again on the files with every image emptied: its base64 characters left out, so `"data":"..."` became `"data":""`.
 
 | baseline                           |     mode |   files | total bytes | total bytes without images | images in the output |
 | :--------------------------------- | -------: | ------: | ----------: | -------------------------: | -------------------: |
@@ -134,4 +134,4 @@ Every tool was measured again on the files with every image emptied to `"data":"
 - **bit-exact**: per run, `yes` when every file came back byte-identical, `json-equal` when every other file came back with the same JSON records, else `no`. `(N failed)`: N files failed to pack or unpack and are left out of the sizes and times. `failed: ...`: the step that failed; the run has no numbers.
 - **packed bytes per kind of stream**: what a prototype reports about its packed output: the skeletons of the lines, the value streams, the store of long strings, the code streams, the fallback lines, the tar frame and the index, each with its framing, so they add up to the packed bytes (the dictionary not included); their share of it in parentheses.
 - **matches**: counted by the search of each tool, which counts different things; compare search times within a mode, and counts only between runs of the same tool.
-- **image share**: the bytes of base64 images (`"data":"..."` strings of 1000 or more base64 characters) over all bytes of the files. **images in the output**: (total bytes - total bytes without images) / total bytes of the baseline. **without images**: the same tool on the files with every image emptied to `"data":""`, compared with the baseline on those files.
+- **image share**: the bytes of base64 images (runs of 1000 or more base64 characters, under any key, that decode to the start of a PNG, JPEG, GIF or WebP file) over all bytes of the files. **images in the output**: (total bytes - total bytes without images) / total bytes of the baseline. **without images**: the same tool on the files with every image emptied (its base64 characters left out), compared with the baseline on those files.

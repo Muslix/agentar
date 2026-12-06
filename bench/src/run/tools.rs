@@ -187,6 +187,93 @@ mod tests {
         );
     }
 
+    /// The lists of the measurement on `public-agents-screens`: each run fits its time limit,
+    /// so every list names few tools and mostly one mode. Each starts with the baseline, takes
+    /// its entries unchanged from the built-in list but for their modes, and together they
+    /// measure every prototype, zstd, `zli` and clp-s in every mode of the built-in list.
+    #[test]
+    fn the_lists_of_the_screens_set_cover_the_prototypes_and_the_bar() {
+        let built_in = parse(BUILT_IN).expect("valid");
+        let lists = [
+            include_str!("../../../results/tools-public-agents-screens-tar.json"),
+            include_str!("../../../results/tools-public-agents-screens-per-file.json"),
+            include_str!("../../../results/tools-public-agents-screens-deltas-tar.json"),
+            include_str!("../../../results/tools-public-agents-screens-deltas-per-file.json"),
+            include_str!("../../../results/tools-public-agents-screens-clp-s.json"),
+            include_str!("../../../results/tools-public-agents-screens-lz-tar.json"),
+            include_str!("../../../results/tools-public-agents-screens-lz-per-file.json"),
+            include_str!("../../../results/tools-public-agents-screens-cm-tar.json"),
+            include_str!("../../../results/tools-public-agents-screens-cm-per-file.json"),
+        ];
+        let mut measured: Vec<(String, Mode)> = Vec::new();
+        for list in lists {
+            let tools = parse(list).expect("valid");
+            assert_eq!(tools[0].name, built_in[0].name);
+            for tool in tools {
+                let listed = built_in.iter().find(|entry| entry.name == tool.name);
+                let listed = listed.expect(&tool.name);
+                assert_eq!(
+                    Tool {
+                        modes: listed.modes.clone(),
+                        ..tool.clone()
+                    },
+                    *listed
+                );
+                for mode in tool.modes {
+                    assert!(listed.modes.contains(&mode), "{}", tool.name);
+                    measured.push((tool.name.clone(), mode));
+                }
+            }
+        }
+        let wanted = [
+            "zstd -19 --long=31",
+            "zstd -19 --long=31 (measure split)",
+            "zli --profile serial -l 9",
+            "zli --profile lz (trained)",
+            "clp-s --compression-level 19",
+            "bench proto, zstd -19 per stream",
+            "bench proto deltas, zstd -19 per stream",
+            "bench proto lz, best of zstd, LZMA2, brotli per stream",
+            "bench proto cm, context mixing per kind of stream",
+        ];
+        for name in wanted {
+            let tool = built_in.iter().find(|tool| tool.name == name).expect(name);
+            for mode in &tool.modes {
+                assert!(measured.contains(&(name.to_owned(), *mode)), "{name}");
+            }
+        }
+    }
+
+    /// The lists of the images of the screens set (ADR 0039) start with the baseline as the
+    /// built-in list has it, and measure the image tools one file at a time: they take one
+    /// image, not a tar archive.
+    #[test]
+    fn the_lists_of_the_images_start_with_the_baseline_and_repack_per_file() {
+        let built_in = parse(BUILT_IN).expect("valid");
+        let lists = [
+            (
+                include_str!("../../../results/tools-public-agents-screens-png.json"),
+                vec!["preflate-container"],
+            ),
+            (
+                include_str!("../../../results/tools-public-agents-screens-jpeg.json"),
+                vec![
+                    "lepton_jpeg_util",
+                    "cjxl --lossless_jpeg=1",
+                    "preflate-container",
+                ],
+            ),
+        ];
+        for (list, repackers) in lists {
+            let tools = parse(list).expect("valid");
+            let (baseline, rest) = tools.split_first().expect("a baseline");
+            assert_eq!(*baseline, built_in[0]);
+            let names: Vec<&str> = rest.iter().map(|tool| tool.name.as_str()).collect();
+            assert_eq!(names, repackers);
+            assert!(rest.iter().all(|tool| tool.modes == [Mode::PerFile]));
+        }
+    }
+
     #[test]
     fn the_built_in_list_is_valid() {
         let tools = parse(BUILT_IN).expect("valid");

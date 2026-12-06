@@ -47,8 +47,9 @@ entry for those logs.
 
 The last rows count the **base64 images** of each source apart from the classes: their number,
 their bytes and their share of all bytes (`base64_images` with `strings` and `bytes` in the
-JSON). An image is a `"data":"…"` string of 1000 or more base64 characters, in any line, JSON or
-not; the rule is in [measuring.md](measuring.md#base64-images). Its bytes are also in a class,
+JSON). An image is a run of 1000 or more base64 characters, under any key, whose start decodes to
+a PNG, JPEG, GIF or WebP file, in any line, JSON or not; the rule is in
+[measuring.md](measuring.md#base64-images). Its bytes are also in a class,
 usually base64 or, when the same image came before, a long string seen before.
 
 ## Tool output fields per format
@@ -205,3 +206,103 @@ docker run --rm --network none --volume "$PWD:/work:ro" agentar-bench \
   one (a file read in part after it was read in full) counts as new, although a delta would
   pay.
 - Only string values count, as written: the same text with other escapes is a different string.
+
+## Lossless image recompression
+
+Base64 images are 65.3 % of the bytes of `public-agents-screens` and about 84 % of what zstd
+and every prototype keep of it ([measuring.md](measuring.md#the-logs-with-screenshots)). The
+prototypes store them as the bytes they decode to (ADR 0037), but a PNG or JPEG file is
+compressed already, so zstd and context mixing gain only a few percent on it. This section
+measures what tools that repack images losslessly, and give every file back byte for byte, gain
+on the images of those logs ([ADR 0039](adr/0039-image-recompressors-measured-on-the-images-of-the-logs.md)).
+It is input for the planning of a recompressor of its own; agentar does not repack images.
+
+`bench proto images` writes every distinct image of one format that the base64 block decodes,
+once each by BLAKE3, into a new directory under `testdata/` (the images are content of the logs;
+git ignores the directory). Each directory is then measured like a test set, with a list of
+tools per format that starts with `zstd -19 --long=31` as the baseline:
+
+```sh
+scripts/bench-image.sh --fetch public-agents-screens
+for format in png jpeg; do
+  rm -rf "testdata/public-agents-screens-$format"
+  docker run --rm --network none --user "$(id -u):$(id -g)" \
+    --volume "$PWD:/work:ro" --volume "$PWD/testdata:/work/testdata" agentar-bench \
+    bench proto images --format "$format" testdata/public-agents-screens \
+    "testdata/public-agents-screens-$format"
+  scripts/bench-image.sh --run "public-agents-screens-$format" \
+    --tools "results/tools-public-agents-screens-$format.json"
+done
+```
+
+The set holds 539 distinct PNG files with 202454531 bytes and 167 JPEG files with 17093801
+bytes; `--format gif` and `--format webp` find none. The tools
+([tools.md](tools.md#versions-and-sources)):
+
+| Tool | Format | What it does |
+| --- | --- | --- |
+| `preflate-container` | PNG, JPEG | the container of preflate-rs: inflates every deflate stream and keeps the reconstruction information that deflates it again byte for byte; codes the pixels of RGB and RGBA PNGs as lossless WebP, JPEG files with Lepton, the rest with zstd level 9; checks the way back while packing |
+| `lepton_jpeg_util` | JPEG | Lepton: codes the DCT coefficients of a JPEG with an arithmetic coder instead of Huffman codes; checks the way back while packing |
+| `cjxl --lossless_jpeg=1` | JPEG | JPEG XL with JPEG reconstruction data; `djxl` writes the original JPEG again |
+
+The runs of 2026-12-06 on the agent runner, written to
+[`results/2026-12-06-public-agents-screens-png/`](../results/2026-12-06-public-agents-screens-png/report.md)
+and
+[`results/2026-12-06-public-agents-screens-jpeg/`](../results/2026-12-06-public-agents-screens-jpeg/report.md)
+(the PNG list took 4 minutes, the JPEG list half a minute), file by file:
+
+**PNG:** 539 files, 202454531 bytes.
+
+| tool               | files | original bytes | total bytes | ratio | bits/byte | vs baseline |  pack s | unpack s | pack peak MiB | unpack peak MiB | bit-exact |
+| :----------------- | ----: | -------------: | ----------: | ----: | --------: | ----------: | ------: | -------: | ------------: | --------------: | --------: |
+| zstd -19 --long=31 |   all |      202454531 |   190100730 |  1.06 |     7.512 |        1.00 |  26.206 |    1.348 |          96.9 |             8.7 |       yes |
+| preflate-container |   all |      202454531 |   119102297 |  1.70 |     4.706 |        1.60 | 133.186 |   19.369 |         134.0 |            82.1 |       yes |
+
+**JPEG:** 167 files, 17093801 bytes.
+
+| tool                   | files | original bytes | total bytes | ratio | bits/byte | vs baseline | pack s | unpack s | pack peak MiB | unpack peak MiB |     bit-exact |
+| :--------------------- | ----: | -------------: | ----------: | ----: | --------: | ----------: | -----: | -------: | ------------: | --------------: | ------------: |
+| zstd -19 --long=31     |   all |       17093801 |    15780414 |  1.08 |     7.385 |        1.00 |  2.210 |    0.329 |          11.6 |             3.3 |           yes |
+| lepton_jpeg_util       |   all |       17093801 |    11581854 |  1.45 |     5.503 |        1.34 |  5.981 |    3.232 |          17.4 |            16.4 | no (1 failed) |
+| cjxl --lossless_jpeg=1 |   all |       17093801 |    13159924 |  1.30 |     6.159 |        1.20 |  5.939 |    3.126 |          85.6 |            21.4 |           yes |
+| preflate-container     |   all |       17093801 |    11890737 |  1.44 |     5.565 |        1.33 |  4.290 |    2.219 |          21.6 |            17.6 |           yes |
+
+As one tar archive, zstd writes 185564213 bytes of the PNG files (1.09) and 15382059 of the
+JPEG files (1.11).
+
+What the numbers say, each from the tables above and the merged report of the logs
+([`results/2026-12-06-public-agents-screens/`](../results/2026-12-06-public-agents-screens/report.md)):
+
+- **PNG:** preflate-container makes the PNG files 41.2 % smaller (1.70) and gives all 539 back
+  byte for byte; zstd -19 makes them 6.1 % smaller. Packing runs at about 1.5 MB/s on one core,
+  unpacking at about 10 MB/s.
+- **JPEG:** Lepton and preflate-container (which uses Lepton) make the JPEG files about 30 %
+  smaller, `cjxl` 23.0 %. Lepton refused one file of 256333 bytes (exit status 42); kept as it
+  is, Lepton would write 11838187 bytes, 1.44 like preflate-container, which gives all 167 back.
+  `cjxl` gives all 167 back too, but is 10.7 % larger than preflate-container.
+- **All images:** the 706 images are 219548332 bytes. preflate-container writes 130993034
+  bytes of them (40.3 % smaller), zstd -19 file by file 205881144 (6.2 % smaller).
+- **The logs with screenshots:** taken as the difference of the runs with and without images,
+  the images cost `fields-cm` 195750219 bytes as one tar (230937077 with images, 35186858
+  without). With the images repacked as above instead, its archive would be about 35186858 +
+  130993034 = 166179892 bytes: **1.47 times smaller than `zstd -19 --long=31`** as one tar
+  (244002232 bytes), against 1.06 today, and 28.0 % smaller than `fields-cm` now. `fields-zstd`
+  would reach 1.45 (168687393 bytes). The images would still be 78.8 % of the archive, so on
+  logs with screenshots the repacked images, not the text, set the size.
+
+### Limits
+
+- **An estimate for the archive.** The last point adds the repacked size of each distinct
+  image to the size of the run without images; no packer did both. The prototypes keep one
+  store per source, so the 10 PNG files that two sources share would be stored twice; their
+  base64 forms and places cost a few bytes per image.
+- **Tools at their defaults.** preflate-container uses WebP lossless at method 4 and zstd
+  level 9; slower settings, or JPEG XL for the pixels, may gain more. `cjxl` ran at its default
+  effort 7. Tuning is for the recompressor, not this measurement.
+- **Times from a shared machine.** The runs ran on the agent runner beside other jobs, one
+  thread each; the reports name the machine. Lepton and preflate-container check the way back
+  while packing, so their pack times include one unpack.
+- **Two formats, one set.** The set has PNG and JPEG screenshots of five public sources only
+  ([testset.md](testset.md)); private logs may hold other formats or larger images. Measuring
+  them is a local step: `bench proto images` on the private logs, then the same lists; the
+  images then lie under `testdata/` and must be deleted afterwards.

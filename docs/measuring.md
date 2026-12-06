@@ -216,25 +216,100 @@ the bytes and of what zstd writes. A packer that only packs text better gains li
 every measurement shows how much of a set they are and every ratio with and without them
 ([ADR 0021](adr/0021-base64-images-counted-and-measured-apart.md)).
 
-**The rule.** An image is the string value of a member written exactly as `"data":"…"` (no
-space, no escape in the key) of at least 1000 characters of `A-Z a-z 0-9 + / =` and nothing
-else: the matches of the extended regular expression `"data":"[A-Za-z0-9+/=]{1000,}"`, leftmost
-first and without overlaps, in every line, JSON or not. Its bytes are its characters between the
-quotes. This is how Claude Code writes the images it sends to the model
-(`{"type":"base64","media_type":"image/png","data":"…"}`), and the rule of the first manual count
-on real sessions, which used `grep -ohE` and `sed -E 's/…/"data":""/g'` with this expression;
-that count also counted the 9 bytes of `"data":"` and the closing quote of each match.
-Base64 under another key, after `data:…;base64,`, or with escaped slashes (`\/`) does not count.
-The base64 class of `bench analyze` and the base64 strings of the prototype are wider (any key,
-64 characters, see [analysis.md](analysis.md)); images are counted apart from them.
+**The rule** ([ADR 0036](adr/0036-images-found-by-their-file-signature.md)). An image is a run of
+at least 1000 characters of `A-Z a-z 0-9 + / =` with no such character right before or after it
+(the matches of the extended regular expression `[A-Za-z0-9+/=]{1000,}`, leftmost first, each as
+long as it goes), in every line, JSON or not, whose first 16 characters decode as base64 to the
+start of a PNG, JPEG, GIF or WebP file. Its bytes are the characters of the run. The key, spaces,
+escapes and a `data:…;base64,` prefix around it do not matter, so every form of the
+[logs with screenshots](testset.md#what-the-formats-mean-for-packing-and-measuring) counts:
+
+| Agent | Written as |
+| --- | --- |
+| Claude Code | `"data":"…"` in the tool result and again `"file":{"base64":"…",…}` in `toolUseResult` |
+| Codex | `"image_url":"data:image/png;base64,…"`, and `\"data\":\"…\"` in JSON escaped inside a tool output |
+| Pi | `"data":"…","mimeType":"image/png"` |
+| rewritten logs | `"data": "…"`, JSON with a space after `,` and `:` |
+
+Long base64 that is not an image does not count: signatures of thinking blocks, for example, are
+base64 of 1000 characters and more too. A character outside the standard alphabet ends a run, so
+base64 of the URL alphabet (`-_`), with escaped slashes (`\/`) or with line breaks counts only up
+to the first such character, and only when that piece is long enough; none of the public sets
+writes images that way. The base64 class of `bench analyze` and the base64 strings of the
+prototype are wider (any base64 of 64 characters, see [analysis.md](analysis.md)); images are
+counted apart from them. The prototypes keep base64 as bytes in all of these forms, also images
+inside longer strings ([ADR 0037](adr/0037-base64-block-forms-and-images-inside-strings.md)).
 
 `bench analyze` shows per source and in total the number of images, their bytes and their share
 of all bytes. `bench run` counts them in every file and writes them to `values.json`. When a file
 holds an image, it then writes every file again with the characters of every image left out
-(each image becomes `"data":""`, every other byte stays, as the `sed` command does) and measures
+(`"data":"…"` becomes `"data":""`, `"data:image/png;base64,…"` becomes
+`"data:image/png;base64,"`, every other byte stays) and measures
 **every tool of the list again** on those files, in the same modes, splits and training as on the
 files themselves; so a run on a set with images takes about twice as long. When no file holds an
 image, the files without images are the files themselves, and nothing is measured again.
+
+### The logs with screenshots
+
+[`public-agents-screens`](testset.md) holds images in 65.3 % of its bytes, so every tool runs on
+it twice, and the slow prototypes take most of an hour per mode with images. It is therefore
+measured as nine lists, each a run under an hour that starts with the baseline
+`zstd -19 --long=31` in its mode; their entries are those of the built-in list with fewer modes,
+and a test keeps them so. Together they measure the four prototypes, zstd, OpenZL and clp-s in
+every mode of the built-in list, with and without images:
+
+| List `results/tools-public-agents-screens-<list>.json` | Tools | Modes | Took |
+| --- | --- | --- | --- |
+| `tar`, `per-file` | zstd, `zli --profile serial`, `fields-zstd` | one each | 7 and 5 minutes |
+| `deltas-tar`, `deltas-per-file` | zstd, `fields-delta` | one each | 7 and 5 minutes |
+| `clp-s` | zstd and clp-s file by file, zstd and the trained `zli --profile lz` on the measure split | both | 21 minutes |
+| `lz-tar`, `lz-per-file` | zstd, `fields-lz` | one each | 24 and 16 minutes |
+| `cm-tar`, `cm-per-file` | zstd, `fields-cm` | one each | 53 and 54 minutes |
+
+Each run writes `results/<day>-public-agents-screens/`, named by the UTC day it starts on, and
+overwrites it without asking. The merged runs lie under the same pattern, named by the day of
+the first run, so the loop notes the day before each run, moves only `report.md` and
+`values.json` of each run aside at once and stops at the first error. `bench report --merge`
+(see [Report](#report-bench-report)) then merges the nine runs into one `values.json` and its
+report:
+
+```sh
+scripts/bench-image.sh --fetch public-agents-screens
+r=results/$(date -u +%F)-public-agents-screens   # the merged runs, by the day of the first
+for list in tar per-file deltas-tar deltas-per-file clp-s lz-tar lz-per-file cm-tar cm-per-file; do
+  dir=results/$(date -u +%F)-public-agents-screens   # the day this run starts on
+  scripts/bench-image.sh --run public-agents-screens --tools results/tools-public-agents-screens-$list.json || break
+  mkdir "$r-$list" && mv "$dir/report.md" "$dir/values.json" "$r-$list/" && rm -r "$dir" || break
+done
+cargo run -p bench -- report $r --merge $r-tar $r-per-file $r-deltas-tar $r-deltas-per-file \
+  $r-clp-s $r-lz-tar $r-lz-per-file $r-cm-tar $r-cm-per-file
+```
+
+The runs of 2026-12-06, merged in
+[`results/2026-12-06-public-agents-screens/`](../results/2026-12-06-public-agents-screens/report.md),
+are all bit-exact with and without images, clp-s JSON-equal as always. The size against zstd in
+the same mode (`vs baseline`; the trained OpenZL against zstd on the measure split):
+
+| Tool | tar | tar, without images | per file | per file, without images |
+| --- | ---: | ---: | ---: | ---: |
+| `zli --profile serial -l 9` | 0.92 | 0.84 | 0.96 | 0.94 |
+| `zli --profile lz (trained)`, measure split | 0.97 | 0.89 | 0.98 | 0.94 |
+| `clp-s --compression-level 19` | | | 0.90 | 0.87 |
+| `fields-zstd` | 1.03 | 1.02 | 1.03 | 0.99 |
+| `fields-delta` | 1.03 | 1.02 | 1.03 | 0.99 |
+| `fields-lz` | 1.04 | 1.05 | 1.03 | 1.03 |
+| `fields-cm` | 1.06 | 1.09 | 1.06 | 1.11 |
+
+The images are 84.3 % of what zstd writes as one tar (82.2 % file by file). Taken as the
+difference of the runs with and without images, they cost `fields-cm` 195.8 MB and `fields-zstd`
+199.0 MB against 205.6 MB for zstd as one tar: keeping base64 as bytes and modelling it saves
+3 to 5 % of them, so on these logs the size depends mostly on how well the images themselves
+are packed. The first four lists ran on one machine and the other five on a second one; the
+merged report names the machine of every run, and the report of each list has zstd measured on
+the same machine as its tools, for comparing their times.
+
+How much smaller the images get when tools repack them losslessly, measured on the images taken
+out of these logs with `bench proto images`: [analysis.md](analysis.md#lossless-image-recompression).
 
 ## What is measured
 
@@ -374,13 +449,19 @@ the measure split (`measure`), each as `strings` and `bytes` (absent in an older
 the files with every image left out: `original_bytes` there are the bytes of those files. It is
 absent when the files hold no image.
 
+`merged` holds, only in the values of `bench report --merge`, every run they were merged from:
+its directory name as `run`, its `date`, its `machine` and the runs taken from it as `taken`
+(`<tool> (<mode>)`).
+
 `proto` holds what the prototype finds in every file of the test set, the numbers of
 `bench proto --json` summed over the sources (absent in an older `values.json`): `lines` and
 `fallback_lines` (stored unchanged; the fallback rate is their quotient), `files_bit_exact`,
 `long_strings`, `stored_strings`, `store_bytes` and `dedup_saved_bytes` (what the store saves,
 negative when long strings do not repeat), `timestamps`, `uuids` and `code_saved_bytes`, and
 the base64 among the stored strings: `base64_strings`, `base64_bytes` (the text, before
-unpacking) and `base64_binary_bytes` (after). They are counted per source and per file as
+unpacking) and `base64_binary_bytes` (after), and the pieces of it that are image files,
+`base64_png`, `base64_jpeg`, `base64_gif` and `base64_webp` (0 in an older `values.json`, which
+did not count them). They are counted per source and per file as
 `bench proto <dir>` does, so they do not describe the packed run in tar mode, which shares one
 store and one delta state across all files. Sizes, times and peak memory of the prototype are
 in its runs like those of every tool.
@@ -439,6 +520,24 @@ rounded half up; times are in seconds with three decimals, rounded as Rust's `{:
 `scripts/ci.sh tests` and `scripts/ci.sh acceptance` check that the invented values give
 exactly `report.md`, and the acceptance also checks that `bench report` on the results of its
 `bench run` on the fixtures writes the same `report.md` as `bench run` did.
+
+### Merged runs: `bench report --merge`
+
+`bench report <dir> --merge <run> <run>...` merges the `values.json` of several runs on the same
+test set into `<dir>/values.json` and writes its `report.md` there
+([ADR 0038](adr/0038-several-runs-merged-into-one.md)): a list that takes longer than one run
+is measured as several shorter lists, on one machine or on several. The runs must have the
+same test set, split, images and prototype counts, no changed input, and must not be merged
+themselves. Each tool keeps its entry of the first run that lists it, and a later run must list
+it the same way but for its modes; each tool and mode takes its run, with and without images,
+from the first run that has it, and a later run of it must have been measured with the same
+total bytes, else the runs disagree and nothing is written. The runs are ordered as the tools,
+tar before per file, so the baseline is the first tool of the first run. The date is the latest,
+`machine` that of the first run, and `merged` names every run with its day, its machine and the
+runs taken from it; the report shows them instead of the machine. The verdict of each tool is
+the worst of its runs taken, as `bench run` gives it. `scripts/ci.sh acceptance` merges the runs
+that every merged `values.json` under `results/` names again, in its order, and is red when
+`values.json` or `report.md` differs from the one kept.
 
 ### The benchmark block of the README
 

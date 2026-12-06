@@ -97,7 +97,8 @@ bit-exactness: byte-identical, only JSON-equal, or neither ([measuring.md](measu
 [ADR 0016](adr/0016-one-command-per-step-in-the-image.md)). `public-agents-subset` is a fixed
 subset of about 100 MB for a shorter run.
 
-Base64 screenshots (`"data":"…"` strings of 1000 or more base64 characters) are counted
+Base64 screenshots (runs of 1000 or more base64 characters that decode to the start of a PNG,
+JPEG, GIF or WebP file, [ADR 0036](adr/0036-images-found-by-their-file-signature.md)) are counted
 apart: `bench analyze` shows their share per source, and when a set holds any, `bench run`
 measures every tool again on the files with every image emptied, so the report shows each
 ratio with and without them and the share of the images in the output of zstd
@@ -118,7 +119,10 @@ command it was written with. `scripts/ci.sh acceptance` runs that command on a c
 when the block or a chart differs
 ([ADR 0027](adr/0027-readme-benchmark-block-from-checked-in-results.md),
 [ADR 0028](adr/0028-readme-charts-drawn-by-bench-report.md),
-[ADR 0035](adr/0035-readme-block-from-several-runs-on-the-subset.md)).
+[ADR 0035](adr/0035-readme-block-from-several-runs-on-the-subset.md)). In the same way it merges
+the runs that every merged `values.json` under `results/` names again with `bench report --merge`
+and is red when `values.json` or `report.md` differs
+([ADR 0038](adr/0038-several-runs-merged-into-one.md)).
 
 ### `bench proto`
 
@@ -135,8 +139,10 @@ when long strings do not repeat
 and an RFC 3339 timestamp the difference to the timestamp before it in its path, in a code
 stream per path, but only when the code gives the value back as written; `code saved bytes`
 is what value and code streams hold less than the value streams would without codes
-([ADR 0018](adr/0018-uuids-and-timestamps-as-codes-checked-on-the-way-back.md)). Stored
-strings that are base64 count before and after decoding.
+([ADR 0018](adr/0018-uuids-and-timestamps-as-codes-checked-on-the-way-back.md)). Base64 in
+stored strings, a whole value or an image inside a longer string, in either alphabet, with or
+without padding, `\/` or line breaks, counts before and after decoding and per image format
+([ADR 0037](adr/0037-base64-block-forms-and-images-inside-strings.md)).
 
 `bench proto pack`, `unpack` and `train` run a prototype, named by `--prototype`, as a packer
 that `bench run` measures next to the other tools. Every prototype implements one trait

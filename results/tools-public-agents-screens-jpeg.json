@@ -1,0 +1,46 @@
+{
+  "tools": [
+    {
+      "name": "zstd -19 --long=31",
+      "version": "zstd -qV",
+      "threads": 1,
+      "files": "all",
+      "pack": "zstd -q -19 --long=31 -T\"$THREADS\" \"$IN\" -o \"$OUT\"",
+      "unpack": "zstd -q -d --long=31 \"$IN\" -o \"$OUT\"",
+      "search": "rm -f \"$OUT.failed\"; { zstd -q -d -c --long=31 \"$IN\" || : > \"$OUT.failed\"; } | { grep -F -c error; test $? -le 1; } > \"$OUT\" && test ! -e \"$OUT.failed\""
+    },
+    {
+      "name": "lepton_jpeg_util",
+      "version": "lepton_jpeg_util --version 2>/dev/null || :",
+      "threads": 1,
+      "files": "all",
+      "pack": "lepton_jpeg_util --quiet --overwrite --threads \"$THREADS\" \"$IN\" \"$OUT\"",
+      "unpack": "lepton_jpeg_util --quiet --overwrite --threads \"$THREADS\" \"$IN\" \"$OUT\"",
+      "modes": [
+        "per-file"
+      ]
+    },
+    {
+      "name": "cjxl --lossless_jpeg=1",
+      "version": "cjxl --version",
+      "threads": 1,
+      "files": "all",
+      "pack": "cjxl --quiet --lossless_jpeg=1 --num_threads=\"$THREADS\" \"$IN\" \"$OUT\"",
+      "unpack": "djxl --quiet --num_threads=\"$THREADS\" \"$IN\" \"$OUT.jpg\" && mv \"$OUT.jpg\" \"$OUT\"",
+      "modes": [
+        "per-file"
+      ]
+    },
+    {
+      "name": "preflate-container",
+      "version": "preflate-container --version",
+      "threads": 1,
+      "files": "all",
+      "pack": "preflate-container pack \"$IN\" \"$OUT\"",
+      "unpack": "preflate-container unpack \"$IN\" \"$OUT\"",
+      "modes": [
+        "per-file"
+      ]
+    }
+  ]
+}
