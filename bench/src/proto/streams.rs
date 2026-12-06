@@ -139,8 +139,8 @@ impl Streams {
         self.rebuild_timed(store, &mut Timer::off())
     }
 
-    /// [`Self::rebuild`], timed by `timer`: every value from a code as [`Step::Codes`], every
-    /// other value as [`Step::Store`], and the rest as [`Step::Join`].
+    /// [`Self::rebuild`], timed by `timer`: every value from a code as [`Step::Codes`], the
+    /// rest, other values taken from the store or as written too, as [`Step::Join`].
     pub fn rebuild_timed(&self, store: &Store, timer: &mut Timer) -> Option<Vec<u8>> {
         let mut out = Vec::with_capacity(usize::try_from(self.bytes).unwrap_or_default());
         let mut fallback = records(&self.fallback);
@@ -378,7 +378,8 @@ impl Counts {
 }
 
 /// The value a record of a value stream stands for: decoded from the code stream of its path
-/// (timed as [`Step::Codes`]), taken from the store, or the record itself (as [`Step::Store`]).
+/// (timed as [`Step::Codes`]), taken from the store, or the record itself (counted with the
+/// next lap, [`Step::Join`]).
 fn value<'a>(
     record: &'a [u8],
     store: &'a Store,
@@ -390,9 +391,7 @@ fn value<'a>(
         timer.lap(Step::Codes);
         value
     } else {
-        let value = store.value(record).map(Cow::Borrowed);
-        timer.lap(Step::Store);
-        value
+        store.value(record).map(Cow::Borrowed)
     }
 }
 

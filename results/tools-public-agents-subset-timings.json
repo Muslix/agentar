@@ -19,8 +19,8 @@
       "modes": [
         "tar"
       ],
-      "pack": "mkdir -p results/timings && bench proto pack --prototype fields-zstd --level 3 --timings results/timings/level-3-run-1-pack.json \"$IN\" \"$OUT\"",
-      "unpack": "bench proto unpack --prototype fields-zstd --timings results/timings/level-3-run-1-unpack.json \"$IN\" \"$OUT\""
+      "pack": "mkdir -p results/raw/timings && bench proto pack --prototype fields-zstd --level 3 --timings results/raw/timings/level-3-run-1-pack.json \"$IN\" \"$OUT\"",
+      "unpack": "bench proto unpack --prototype fields-zstd --timings results/raw/timings/level-3-run-1-unpack.json \"$IN\" \"$OUT\""
     },
     {
       "name": "bench proto, zstd -3 per stream, timed, run 2",
@@ -30,8 +30,8 @@
       "modes": [
         "tar"
       ],
-      "pack": "mkdir -p results/timings && bench proto pack --prototype fields-zstd --level 3 --timings results/timings/level-3-run-2-pack.json \"$IN\" \"$OUT\"",
-      "unpack": "bench proto unpack --prototype fields-zstd --timings results/timings/level-3-run-2-unpack.json \"$IN\" \"$OUT\""
+      "pack": "mkdir -p results/raw/timings && bench proto pack --prototype fields-zstd --level 3 --timings results/raw/timings/level-3-run-2-pack.json \"$IN\" \"$OUT\"",
+      "unpack": "bench proto unpack --prototype fields-zstd --timings results/raw/timings/level-3-run-2-unpack.json \"$IN\" \"$OUT\""
     },
     {
       "name": "bench proto, zstd -19 per stream, timed, run 1",
@@ -41,8 +41,8 @@
       "modes": [
         "tar"
       ],
-      "pack": "mkdir -p results/timings && bench proto pack --prototype fields-zstd --level 19 --timings results/timings/level-19-run-1-pack.json \"$IN\" \"$OUT\"",
-      "unpack": "bench proto unpack --prototype fields-zstd --timings results/timings/level-19-run-1-unpack.json \"$IN\" \"$OUT\""
+      "pack": "mkdir -p results/raw/timings && bench proto pack --prototype fields-zstd --level 19 --timings results/raw/timings/level-19-run-1-pack.json \"$IN\" \"$OUT\"",
+      "unpack": "bench proto unpack --prototype fields-zstd --timings results/raw/timings/level-19-run-1-unpack.json \"$IN\" \"$OUT\""
     },
     {
       "name": "bench proto, zstd -19 per stream, timed, run 2",
@@ -52,8 +52,8 @@
       "modes": [
         "tar"
       ],
-      "pack": "mkdir -p results/timings && bench proto pack --prototype fields-zstd --level 19 --timings results/timings/level-19-run-2-pack.json \"$IN\" \"$OUT\"",
-      "unpack": "bench proto unpack --prototype fields-zstd --timings results/timings/level-19-run-2-unpack.json \"$IN\" \"$OUT\""
+      "pack": "mkdir -p results/raw/timings && bench proto pack --prototype fields-zstd --level 19 --timings results/raw/timings/level-19-run-2-pack.json \"$IN\" \"$OUT\"",
+      "unpack": "bench proto unpack --prototype fields-zstd --timings results/raw/timings/level-19-run-2-unpack.json \"$IN\" \"$OUT\""
     }
   ]
 }

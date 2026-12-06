@@ -23,8 +23,8 @@ pub enum Step {
     /// UUIDs and timestamps to their codes when packing, back from them when unpacking; when
     /// packing, every value that is no long string is tried.
     Codes,
-    /// Long strings found again by their BLAKE3 and replaced by a reference when packing; the
-    /// entries read back with their BLAKE3 and references resolved when unpacking.
+    /// Long strings found again by their BLAKE3 and replaced by a reference when packing; every
+    /// entry hashed with BLAKE3 into the lookup of the store when unpacking.
     Store,
     /// BLAKE3 over the whole text when packing; over the unpacked file when unpacking.
     Checksum,
@@ -37,8 +37,8 @@ pub enum Step {
     Check,
     /// Every frame decompressed.
     Decompress,
-    /// The index read, every skeleton filled with its values, the files cut out and the tar
-    /// put together again.
+    /// The index read, every skeleton filled with its values (those without a code taken from
+    /// the store or as written), the files cut out and the tar put together again.
     Join,
     /// Writing the output, and when packing the bytes per kind of stream.
     Write,

@@ -228,8 +228,11 @@ fn pack_file(
         timings,
     }: &Pack,
 ) -> io::Result<()> {
-    let clock = run::stopwatch();
-    let mut timer = timer(files.prototype, timings.as_deref(), &clock)?;
+    let stopwatch = timings.is_some().then(run::stopwatch);
+    let mut timer = timer(
+        files.prototype,
+        stopwatch.as_ref().map(|clock| clock as Clock),
+    )?;
     let (input, dict) = (fs::read(&files.input)?, dict(files)?);
     timer.lap(timings::Step::Read);
     let prototype = files.prototype.prototype();
@@ -247,8 +250,11 @@ fn pack_file(
 /// says. Timing also takes the BLAKE3 of the unpacked file, the check an archive with a
 /// checksum per file would make.
 fn unpack_file(Unpack { files, timings }: &Unpack) -> io::Result<()> {
-    let clock = run::stopwatch();
-    let mut timer = timer(files.prototype, timings.as_deref(), &clock)?;
+    let stopwatch = timings.is_some().then(run::stopwatch);
+    let mut timer = timer(
+        files.prototype,
+        stopwatch.as_ref().map(|clock| clock as Clock),
+    )?;
     let (input, dict) = (fs::read(&files.input)?, dict(files)?);
     timer.lap(timings::Step::Read);
     let prototype = files.prototype.prototype();
@@ -262,12 +268,13 @@ fn unpack_file(Unpack { files, timings }: &Unpack) -> io::Result<()> {
     write_timings(timings.as_deref(), &timer, &timings::UNPACK)
 }
 
-/// A timer on `clock` when `timings` names a file, else one that times nothing. An error when
-/// it names one for another prototype than prototype 1, the only one that times its steps.
-fn timer<'a>(prototype: Name, timings: Option<&Path>, clock: Clock<'a>) -> io::Result<Timer<'a>> {
-    match timings {
+/// A timer on `clock`, or one that times nothing and reads no clock when there is none (no
+/// `--timings`). An error when there is one for another prototype than prototype 1, the only
+/// one that times its steps.
+fn timer(prototype: Name, clock: Option<Clock<'_>>) -> io::Result<Timer<'_>> {
+    match clock {
         None => Ok(Timer::off()),
-        Some(_) if prototype == Name::Zstd => Ok(Timer::on(clock)),
+        Some(clock) if prototype == Name::Zstd => Ok(Timer::on(clock)),
         Some(_) => Err(io::Error::new(
             io::ErrorKind::InvalidInput,
             "only prototype 1 (fields-zstd) times its steps",
