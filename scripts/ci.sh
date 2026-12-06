@@ -820,6 +820,7 @@ check_acceptance() {
   check_fetch_acceptance
   check_run_acceptance
   check_readme_acceptance
+  check_merged_acceptance
 
   step "acceptance: a wrong output is red"
   # Checks the check: a golden file with one byte more than bench prints must fail.
@@ -955,6 +956,84 @@ check_readme_acceptance() {
   expect_readme_red "docs/img/bench-size-tar-light.svg differs from what bench report --readme writes"
   rm "$chart"
   expect_readme_red "are not the ones bench report --readme writes"
+}
+
+# check_merged_acceptance: every merged values.json under results/, one with `merged`, and its
+# report.md are what `bench report --merge` writes from the runs it names (ADR 0038). Then a
+# changed number in a copy of the first one, and a changed line in its report, must be red.
+check_merged_acceptance() {
+  step "acceptance: the merged runs under results/ are what bench report --merge writes"
+  local values dir merged=()
+  for values in results/*/values.json; do
+    if grep -q '^  "merged": \[$' "$values"; then
+      merged+=("$(dirname "$values")")
+    fi
+  done
+  if [ "${#merged[@]}" -eq 0 ]; then
+    echo "acceptance: no merged runs under results/"
+    return
+  fi
+  for dir in "${merged[@]}"; do
+    check_merged "$dir" || exit 1
+  done
+
+  step "acceptance: a changed number in merged runs or their report is red"
+  local probe="$out/probe-merged/${merged[0]##*/}"
+  mkdir -p "$probe"
+  cp "${merged[0]}/report.md" "$probe/"
+  # The first total of bytes gets a digit more: 123 becomes 1123.
+  sed -E '0,/^      "total_bytes": [0-9]/s/^(      "total_bytes": )/\11/' \
+    "${merged[0]}/values.json" >"$probe/values.json"
+  if cmp -s "${merged[0]}/values.json" "$probe/values.json"; then
+    echo "acceptance: the probe found no total of bytes in ${merged[0]}/values.json to change" >&2
+    exit 1
+  fi
+  expect_merged_red "$probe" "values.json differs from what bench report --merge writes"
+  cp "${merged[0]}/values.json" "$probe/"
+  printf 'one line more\n' >>"$probe/report.md"
+  expect_merged_red "$probe" "report.md differs from what bench report --merge writes"
+}
+
+# expect_merged_red <dir> <message>: check_merged on <dir> must be red and print <message>.
+expect_merged_red() {
+  local output
+  if output="$(check_merged "$1" 2>&1)"; then
+    echo "acceptance: the probe went unnoticed, expected: $2" >&2
+    exit 1
+  fi
+  if ! grep -q -F -- "$2" <<<"$output"; then
+    echo "acceptance: expected '$2', got:" >&2
+    echo "$output" >&2
+    exit 1
+  fi
+  echo "acceptance: red as expected: $2"
+}
+
+# check_merged <dir>: `bench report --merge` with $bin, from the runs that <dir>/values.json
+# names in `merged`, in that order, as directories in results/, must succeed without a word on
+# standard error and write the values.json and report.md of <dir>. Prints the result, what
+# differs to standard error; returns 1 when it differs. Scratch files go to $out.
+check_merged() {
+  local dir="$1" runs status=0 file
+  runs="$(sed -n 's/^      "run": "\(.*\)",$/results\/\1/p' "$dir/values.json" | paste -sd ' ')"
+  rm -rf "$out/merged"
+  # Word splitting on purpose: the directories of the runs.
+  # shellcheck disable=SC2086
+  "$bin" report "$out/merged" --merge $runs >/dev/null 2>"$out/stderr" || status=$?
+  if [ "$status" -ne 0 ] || [ -s "$out/stderr" ]; then
+    echo "acceptance: bench report --merge for ${dir} exited with status ${status}:" >&2
+    cat "$out/stderr" >&2
+    return 1
+  fi
+  for file in values.json report.md; do
+    if ! diff -u "${dir}/${file}" "${out}/merged/${file}" >&2; then
+      echo "acceptance: ${dir}/${file} differs from what bench report --merge writes" \
+        "(-${dir} +bench); write it again with:" \
+        "cargo run -p bench -- report ${dir} --merge ${runs}" >&2
+      return 1
+    fi
+  done
+  echo "acceptance: ${dir} is what bench report --merge writes from ${runs}"
 }
 
 # expect_readme_red <message>: check_readme on $out/probe/README.md must be red and print

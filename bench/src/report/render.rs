@@ -5,7 +5,7 @@
 use crate::images::Found;
 use crate::proto::KINDS;
 use crate::run::{
-    BitExact, Files, Images, Measured, Mode, Outcome, Run, ToolInfo, Values, machine_table,
+    BitExact, Files, Images, Measured, Mode, Outcome, Run, Source, ToolInfo, Values, machine_table,
     packed_original, ratio, strings,
 };
 use crate::table;
@@ -52,7 +52,7 @@ pub fn markdown(values: &Values) -> String {
         "# bench report: {}, {}\n\n{INTRO}\n## Machine\n\n{}\n## Tools\n\n{}",
         table::cell(&values.testset),
         values.date,
-        machine_table(&values.machine),
+        machine(values),
         tools(&values.tools),
     );
     out.push_str(&testset(values));
@@ -70,6 +70,46 @@ pub fn markdown(values: &Values) -> String {
     out.push_str(&search(&values.runs));
     out.push_str(COLUMNS);
     out
+}
+
+/// The machine of the run; for merged values, every run they come from with its machine.
+fn machine(values: &Values) -> String {
+    if values.merged.is_empty() {
+        return machine_table(&values.machine);
+    }
+    let rows: Vec<Vec<String>> = values.merged.iter().map(merged_row).collect();
+    let head = strings([
+        "run",
+        "date",
+        "CPU",
+        "logical cores",
+        "memory GiB",
+        "runs taken",
+    ]);
+    format!(
+        "Merged by `bench report --merge` from these runs, in this order; each tool and mode is \
+         from the first run that has it, so its times are those of that run's machine.\n\n{}",
+        table::markdown(&head, &rows)
+    )
+}
+
+fn merged_row(source: &Source) -> Vec<String> {
+    let unknown = || "unknown".to_owned();
+    vec![
+        table::cell(&source.run),
+        source.date.clone(),
+        source
+            .machine
+            .cpu
+            .as_deref()
+            .map_or_else(unknown, table::cell),
+        source.machine.logical_cores.to_string(),
+        source
+            .machine
+            .memory_kib
+            .map_or_else(unknown, |kib| table::tenths(kib, 1_048_576)),
+        table::cell(&source.taken.join(", ")),
+    ]
 }
 
 /// The baseline of each set of files: of the tools that train nothing and pack and unpack with
@@ -534,6 +574,7 @@ fn search(runs: &[Run]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::run::Machine;
 
     /// An invented `values.json` with every case the report shows, and the report made from it
     /// (ADR 0005). When the report changes on purpose, write `report.md` again from the actual
@@ -608,6 +649,55 @@ mod tests {
         let report = markdown(&values);
         assert!(report.contains(NOT_COUNTED), "{report}");
         assert!(!report.contains("with and without images"), "{report}");
+    }
+
+    #[test]
+    fn merged_values_name_every_run_with_its_machine() {
+        let mut values = values();
+        let taken = ["zstd -19 --long=31 (tar)", "xz -9e (tar)"];
+        values.merged = vec![
+            Source {
+                run: "run|a".to_owned(),
+                date: "2026-12-04".to_owned(),
+                machine: values.machine.clone(),
+                taken: taken.map(str::to_owned).to_vec(),
+            },
+            Source {
+                run: "run-b".to_owned(),
+                date: "2026-12-05".to_owned(),
+                machine: Machine {
+                    cpu: None,
+                    logical_cores: 24,
+                    memory_kib: None,
+                },
+                taken: Vec::new(),
+            },
+        ];
+        let report = markdown(&values);
+        let rows: Vec<Vec<&str>> = report
+            .lines()
+            .map(|line| {
+                line.split(" | ")
+                    .map(|cell| cell.trim_matches(['|', ' ']))
+                    .collect()
+            })
+            .collect();
+        let first = [
+            "run\\|a",
+            "2026-12-04",
+            "Invented CPU @ 2.0 GHz",
+            "4",
+            "7.8",
+            "zstd -19 --long=31 (tar), xz -9e (tar)",
+        ];
+        assert!(rows.contains(&first.to_vec()), "{report}");
+        let second = ["run-b", "2026-12-05", "unknown", "24", "unknown", ""];
+        assert!(rows.contains(&second.to_vec()), "{report}");
+        assert!(
+            report.contains("Merged by `bench report --merge` from these runs"),
+            "{report}"
+        );
+        assert!(!report.contains("| logical cores |   "), "{report}");
     }
 
     #[test]
