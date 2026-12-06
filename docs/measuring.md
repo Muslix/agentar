@@ -266,18 +266,21 @@ every mode of the built-in list, with and without images:
 | `lz-tar`, `lz-per-file` | zstd, `fields-lz` | one each | 24 and 16 minutes |
 | `cm-tar`, `cm-per-file` | zstd, `fields-cm` | one each | 53 and 54 minutes |
 
-Each run writes `results/<date>-public-agents-screens/`, so move it aside before the next one;
-only `report.md` and `values.json` are kept. `bench report --merge` (see
-[Report](#report-bench-report)) then merges the nine runs into one `values.json` and its report:
+Each run writes `results/<day>-public-agents-screens/`, named by the UTC day it starts on, and
+overwrites it without asking. The merged runs lie under the same pattern, named by the day of
+the first run, so the loop notes the day before each run, moves only `report.md` and
+`values.json` of each run aside at once and stops at the first error. `bench report --merge`
+(see [Report](#report-bench-report)) then merges the nine runs into one `values.json` and its
+report:
 
 ```sh
 scripts/bench-image.sh --fetch public-agents-screens
+r=results/$(date -u +%F)-public-agents-screens   # the merged runs, by the day of the first
 for list in tar per-file deltas-tar deltas-per-file clp-s lz-tar lz-per-file cm-tar cm-per-file; do
-  scripts/bench-image.sh --run public-agents-screens --tools results/tools-public-agents-screens-$list.json
-  dir=$(ls -d results/*-public-agents-screens)   # named by the day of the run
-  mkdir "$dir-$list" && mv "$dir/report.md" "$dir/values.json" "$dir-$list/" && rm -r "$dir"
+  dir=results/$(date -u +%F)-public-agents-screens   # the day this run starts on
+  scripts/bench-image.sh --run public-agents-screens --tools results/tools-public-agents-screens-$list.json || break
+  mkdir "$r-$list" && mv "$dir/report.md" "$dir/values.json" "$r-$list/" && rm -r "$dir" || break
 done
-r=results/2026-12-06-public-agents-screens   # the day of the runs
 cargo run -p bench -- report $r --merge $r-tar $r-per-file $r-deltas-tar $r-deltas-per-file \
   $r-clp-s $r-lz-tar $r-lz-per-file $r-cm-tar $r-cm-per-file
 ```
@@ -528,7 +531,10 @@ from the first run that has it, and a later run of it must have been measured wi
 total bytes, else the runs disagree and nothing is written. The runs are ordered as the tools,
 tar before per file, so the baseline is the first tool of the first run. The date is the latest,
 `machine` that of the first run, and `merged` names every run with its day, its machine and the
-runs taken from it; the report shows them instead of the machine.
+runs taken from it; the report shows them instead of the machine. The verdict of each tool is
+the worst of its runs taken, as `bench run` gives it. `scripts/ci.sh acceptance` merges the runs
+that every merged `values.json` under `results/` names again, in its order, and is red when
+`values.json` or `report.md` differs from the one kept.
 
 ### The benchmark block of the README
 
