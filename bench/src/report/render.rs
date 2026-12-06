@@ -30,7 +30,7 @@ each byte of the files; lower is better.\n\
 files; 2.00 is half the size of the baseline.\n\
 - **vs equally fast**: the ratio over the ratio of the smallest other third-party tool (not \
 `bench proto`) that packed the same files in the same mode at least as fast, per byte, in the \
-same run, and gave every file back byte-identical; above 1.00 is smaller than every such tool. \
+same run, whatever its verdict in **bit-exact**; above 1.00 is smaller than every such tool. \
 `-`: no such tool.\n\
 - **s**: wall-clock seconds. **MB/s**: (original bytes - bytes of failed files) / s, in \
 1,000,000 bytes per second. **peak MiB**: the largest resident set (GNU time).\n\

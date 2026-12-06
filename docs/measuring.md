@@ -573,9 +573,9 @@ tar before per file, so the baseline is the first tool of the first run. The dat
 `machine` that of the first run, and `merged` names every run with its day, its machine and the
 runs taken from it; the report shows them instead of the machine, and compares speeds
 (`vs equally fast`, **tier**) only between runs taken from the same run. The verdict of each
-tool is the worst of its runs taken, as `bench run` gives it. `scripts/ci.sh acceptance` merges the runs
-that every merged `values.json` under `results/` names again, in its order, and is red when
-`values.json` or `report.md` differs from the one kept.
+tool is the worst of its runs taken, as `bench run` gives it.
+`scripts/ci.sh acceptance` merges the runs that every merged `values.json` under `results/` names
+again, in its order, and is red when `values.json` or `report.md` differs from the one kept.
 
 ### The benchmark block of the README
 
