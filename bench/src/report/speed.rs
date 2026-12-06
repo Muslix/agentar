@@ -239,14 +239,12 @@ mod tests {
 
     #[test]
     fn a_time_of_0_has_no_throughput_and_is_as_fast_as_any() {
-        let mut values = values();
-        for run in &mut values.runs {
-            if let Outcome::Measured(measured) = &mut run.outcome {
-                measured.pack_seconds = 0.0;
-                measured.unpack_seconds = 0.0;
-            }
+        let mut json: serde_json::Value = serde_json::from_str(SPEED_VALUES).unwrap();
+        for run in json["runs"].as_array_mut().unwrap() {
+            run["pack_seconds"] = 0.0.into();
+            run["unpack_seconds"] = 0.0.into();
         }
-        let report = markdown(&values);
+        let report = markdown(&serde_json::from_value(json).unwrap());
         let cells = row(&report, "bench proto deltas, zstd -19 per stream");
         assert_eq!(cells[7..13], ["0.95", "0.000", "0.000", "-", "-", "read"]);
     }
