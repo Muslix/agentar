@@ -10,7 +10,7 @@ mod svg;
 
 use std::cmp::Ordering;
 
-use super::render::versus;
+use super::render::{is_prototype, versus};
 use crate::run::packed_original;
 use crate::run::{BitExact, Files, Machine, Measured, Mode, Outcome, Run, ToolInfo, strings};
 use crate::table;
@@ -23,9 +23,6 @@ pub use merge::{Merged, Source};
 pub const START: &str = "<!-- bench:start -->";
 /// The line after the block.
 pub const END: &str = "<!-- bench:end -->";
-
-/// A tool whose pack command starts so is a prototype of agentar (`bench proto`), shown in bold.
-const PROTOTYPE: &str = "bench proto ";
 
 /// The block from the runs on the subset and the run on the whole test set, the markers
 /// included, and the chart files it shows; `command` is the command line that writes it, named
@@ -430,11 +427,6 @@ fn measured<'a, 'b>(
 fn against(row: &Row, numbers: &Measured) -> Option<String> {
     row.base
         .map(|(base, base_numbers)| versus(row.run, numbers, base, base_numbers))
-}
-
-/// Whether a tool is a prototype of agentar.
-fn is_prototype(tool: &ToolInfo) -> bool {
-    tool.pack.starts_with(PROTOTYPE)
 }
 
 /// The name of a tool as a cell, in bold for a prototype.

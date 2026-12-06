@@ -2,6 +2,7 @@
 //! tool names and versions only, never a file name or line content; it describes and does not
 //! rate. Pure.
 
+use super::speed::{equally_fast, throughput, tier};
 use crate::images::Found;
 use crate::proto::KINDS;
 use crate::run::{
@@ -9,6 +10,10 @@ use crate::run::{
     packed_original, ratio, strings,
 };
 use crate::table;
+
+/// A tool whose pack command starts so is a prototype of agentar (`bench proto`); every other
+/// tool is a third-party tool.
+const PROTOTYPE: &str = "bench proto ";
 
 /// The paragraph under the title.
 const INTRO: &str = "Made by `bench report`, which `bench run` also runs at its end, from the \
@@ -23,7 +28,14 @@ const COLUMNS: &str = "\n## Columns\n\n\
 each byte of the files; lower is better.\n\
 - **vs baseline**: the ratio over the ratio of the baseline in the same mode on the same \
 files; 2.00 is half the size of the baseline.\n\
-- **s**: wall-clock seconds. **peak MiB**: the largest resident set (GNU time).\n\
+- **vs equally fast**: the ratio over the ratio of the smallest other third-party tool (not \
+`bench proto`) that packed the same files in the same mode at least as fast, per byte, in the \
+same run, whatever its verdict in **bit-exact**; above 1.00 is smaller than every such tool. \
+`-`: no such tool.\n\
+- **s**: wall-clock seconds. **MB/s**: (original bytes - bytes of failed files) / s, in \
+1,000,000 bytes per second. **peak MiB**: the largest resident set (GNU time).\n\
+- **tier**: `read` when the run takes at most 10 times as long to unpack as the baseline in the \
+same mode on the same files, per byte, in the same run; else `archive`. `-`: no such baseline.\n\
 - **bit-exact**: per run, `yes` when every file came back byte-identical, `json-equal` when \
 every other file came back with the same JSON records, else `no`. `(N failed)`: N files failed \
 to pack or unpack and are left out of the sizes and times. `failed: ...`: the step that failed; \
@@ -200,7 +212,7 @@ fn results(values: &Values, mode: Mode, baselines: &[(Files, &str)]) -> String {
         .runs
         .iter()
         .filter(|run| run.mode == mode)
-        .map(|run| result_row(run, base(&values.runs, baselines, run)))
+        .map(|run| result_row(values, run, base(&values.runs, baselines, run)))
         .collect();
     if rows.is_empty() {
         return String::new();
@@ -213,8 +225,12 @@ fn results(values: &Values, mode: Mode, baselines: &[(Files, &str)]) -> String {
         "ratio",
         "bits/byte",
         "vs baseline",
+        "vs equally fast",
         "pack s",
         "unpack s",
+        "pack MB/s",
+        "unpack MB/s",
+        "tier",
         "pack peak MiB",
         "unpack peak MiB",
         "bit-exact",
@@ -411,7 +427,7 @@ fn outcome(run: &Run) -> String {
     }
 }
 
-fn result_row(run: &Run, base: Option<(&Run, &Measured)>) -> Vec<String> {
+fn result_row(values: &Values, run: &Run, base: Option<(&Run, &Measured)>) -> Vec<String> {
     let mut row = vec![
         table::cell(&run.tool),
         run.files.name().to_owned(),
@@ -425,18 +441,27 @@ fn result_row(run: &Run, base: Option<(&Run, &Measured)>) -> Vec<String> {
             base.map_or_else(String::new, |(base, numbers)| {
                 versus(run, measured, base, numbers)
             }),
+            equally_fast(values, run, measured),
             table::seconds(measured.pack_seconds),
             table::seconds(measured.unpack_seconds),
+            throughput(run, measured, measured.pack_seconds),
+            throughput(run, measured, measured.unpack_seconds),
+            tier(values, run, measured, base),
             table::tenths(measured.pack_peak_kib, 1024),
             table::tenths(measured.unpack_peak_kib, 1024),
             verdict(run.file_count, measured),
         ]),
         Outcome::Failed { error, .. } => {
-            row.extend(std::iter::repeat_n(String::new(), 8));
+            row.extend(std::iter::repeat_n(String::new(), 12));
             row.push(format!("failed: {}", table::cell(error)));
         }
     }
     row
+}
+
+/// Whether a tool is a prototype of agentar.
+pub(super) fn is_prototype(tool: &ToolInfo) -> bool {
+    tool.pack.starts_with(PROTOTYPE)
 }
 
 /// The bits a run spends per byte of its files, three decimals: `total * 8 / original`, the

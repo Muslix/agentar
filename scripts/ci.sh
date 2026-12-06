@@ -885,21 +885,23 @@ check_run_acceptance() {
   echo "acceptance: a changed byte is caught"
 }
 
-# check_report_acceptance <dir>: bench report with the release binary $bin. On a copy of the
-# invented values in $GOLDEN it must print and write exactly the golden report.md. On <dir>, the
-# results of bench run on the fixtures, it must print and write the report.md bench run wrote,
-# compare with both baselines of the built-in list and name no fixture file. Scratch files go
-# to $out.
+# check_report_acceptance <dir>: bench report with the release binary $bin. On a copy of each
+# set of invented values in $GOLDEN (<name>-values.json) it must print and write exactly the
+# golden <name>.md. On <dir>, the results of bench run on the fixtures, it must print and write
+# the report.md bench run wrote, compare with both baselines of the built-in list and name no
+# fixture file. Scratch files go to $out.
 check_report_acceptance() {
-  local dir="$1"
-  step "acceptance: bench report on invented values, compared with ${GOLDEN}/report.md"
-  mkdir -p "$out/report"
-  cp "${GOLDEN}/report-values.json" "$out/report/values.json"
-  expect_output "${GOLDEN}/report.md" report "$out/report"
-  if ! diff -u "${GOLDEN}/report.md" "$out/report/report.md" >&2; then
-    echo "acceptance: bench report did not write the report it printed" >&2
-    exit 1
-  fi
+  local dir="$1" name
+  for name in report report-speed; do
+    step "acceptance: bench report on invented values, compared with ${GOLDEN}/${name}.md"
+    mkdir -p "$out/${name}"
+    cp "${GOLDEN}/${name}-values.json" "$out/${name}/values.json"
+    expect_output "${GOLDEN}/${name}.md" report "$out/${name}"
+    if ! diff -u "${GOLDEN}/${name}.md" "$out/${name}/report.md" >&2; then
+      echo "acceptance: bench report did not write the report it printed" >&2
+      exit 1
+    fi
+  done
 
   step "acceptance: bench report on the results of bench run fixtures"
   # bench run wrote report.md; bench report must print and write the same.

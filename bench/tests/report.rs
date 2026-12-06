@@ -57,16 +57,19 @@ fn golden(name: &str) -> String {
 
 #[test]
 fn invented_values_give_the_golden_report() {
-    let dir = Dir::new("golden", Some(&golden("report-values.json")));
-    let out = dir.report();
-    assert!(out.status.success(), "{out:?}");
-    assert!(out.stderr.is_empty(), "{out:?}");
-    let expected = golden("report.md");
-    assert_eq!(String::from_utf8(out.stdout).unwrap(), expected);
-    assert_eq!(
-        fs::read_to_string(dir.0.join("report.md")).unwrap(),
-        expected
-    );
+    for name in ["report", "report-speed"] {
+        let values = golden(&format!("{name}-values.json"));
+        let dir = Dir::new(&format!("golden-{name}"), Some(&values));
+        let out = dir.report();
+        assert!(out.status.success(), "{out:?}");
+        assert!(out.stderr.is_empty(), "{out:?}");
+        let expected = golden(&format!("{name}.md"));
+        assert_eq!(String::from_utf8(out.stdout).unwrap(), expected);
+        assert_eq!(
+            fs::read_to_string(dir.0.join("report.md")).unwrap(),
+            expected
+        );
+    }
 }
 
 #[test]

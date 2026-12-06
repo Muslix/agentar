@@ -23,13 +23,17 @@
 //! with them (the times of a real run differ every time).
 //!
 //! `report-values.json` is an invented `values.json` with every case the report shows, and
-//! `report.md` the report `bench report` writes for it; `tests/report.rs`, the tests of
-//! `bench/src/report/render.rs` and `scripts/ci.sh acceptance` compare with it. Write it again
-//! with:
+//! `report.md` the report `bench report` writes for it; `report-speed-values.json` is an
+//! invented run with every case of the columns `vs equally fast` and `tier`, and
+//! `report-speed.md` its report. `tests/report.rs`, the tests of `bench/src/report/render.rs`
+//! and `bench/src/report/speed.rs` and `scripts/ci.sh acceptance` compare with them. Write them
+//! again with:
 //!
 //! ```text
-//! dir="$(mktemp -d)" && cp bench/tests/golden/report-values.json "$dir/values.json"
-//! cargo run -q -p bench -- report "$dir" > bench/tests/golden/report.md
+//! for name in report report-speed; do
+//!   dir="$(mktemp -d)" && cp "bench/tests/golden/$name-values.json" "$dir/values.json"
+//!   cargo run -q -p bench -- report "$dir" > "bench/tests/golden/$name.md"
+//! done
 //! ```
 //!
 //! `readme-block.stdout` is the benchmark block `bench report --readme` writes with the same
