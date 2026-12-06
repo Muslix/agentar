@@ -1,6 +1,7 @@
 # 0034: Prototype C: a small language model in integer arithmetic, feasibility
 
-- Status: accepted
+- Status: accepted; the recommendation is superseded by
+  [ADR 0040](0040-prototype-c-stops-after-the-feasibility-spike.md)
 - Date: 2026-12-05
 
 ## Context
@@ -49,19 +50,27 @@ answers whether C can be built at all:
    them would take hours (below). The other tools ran on exactly these bytes
    (`--selected`) and on all text strings, in the benchmark image, each checked bit-exact.
 
-Measured on the agent runner, shared with other jobs (load 6 to 8 on 4 cores during the
-runs), with the commands in [lm-spike/README.md](../../lm-spike/README.md) and the tools of
-the benchmark image (`zstd -19 --long=31`, `xz -9e`, `paq8px -8`):
+Measured on a shared x86-64 machine, an Intel Core i3-12100 with 4 logical cores, under load
+from other jobs (load 6 to 8 during the runs), with the commands in
+[lm-spike/README.md](../../lm-spike/README.md) and the tools of the benchmark image
+(`zstd -19 --long=31`, `xz -9e`, `paq8px -8`). OpenZL (`zli`) and clp-s were not run: clp-s
+takes JSON records, not a text file of strings, and is not bit-exact, and the profiles of
+`zli` that take such text are zstd and a trainable LZ
+([competitors.md](../competitors.md#openzl)), the kind of coder zstd and xz stand for here.
 
 | bytes | tool | size | bits/byte |
 | :--- | :--- | ---: | ---: |
-| 64 windows, 167 502 B | **`SmolLM2-135M`, integer** | 17 518 B (140 137 bits) | **0.837** |
+| 64 windows, 167 502 B | **`SmolLM2-135M`, integer** | 17 518 B ideal code length (140 137 bits) | **0.837** |
 | 64 windows, 167 502 B | `paq8px -8` | 25 793 B | 1.232 |
 | 64 windows, 167 502 B | `xz -9e` | 40 200 B | 1.920 |
 | 64 windows, 167 502 B | `zstd -19 --long=31` | 41 567 B | 1.985 |
 | all strings, 2 573 914 B | `paq8px -8` | 147 362 B | 0.458 |
 | all strings, 2 573 914 B | `xz -9e` | 268 288 B | 0.834 |
 | all strings, 2 573 914 B | `zstd -19 --long=31` | 278 131 B | 0.864 |
+
+The size of the model is its ideal code length, the sum of the bits of every token under the
+model's integer tables; a range coder would add a few bytes per window to end its output. The
+other sizes are packed files, each checked bit-exact.
 
 Speed and size, one thread, one window of 1024 tokens (2.56 bytes per token on average):
 
@@ -71,14 +80,19 @@ Speed and size, one thread, one window of 1024 tokens (2.56 bytes per token on a
 | x86-64-v3 (AVX2) | 34.0 | 87 | 454 MiB |
 | 3 threads, x86-64, the 64 windows (other checks ran meanwhile) | 36.7 | 94 | – |
 
-The model holds 134 719 680 weights, 135 MB as int8 (269 MB as bfloat16 on disk). paq8px
-packed the 64 windows in 36 s (4.7 KB/s) and unpacked them in 25 s, 50 to 110 times as fast
-as the model on one core (AVX2 or SSE2 build); all text strings took it 440 s and 473 s. The
-SSE2 and the AVX2 build give the same frequency tables (digest `ae43989db65b8c5a` for 2
+The model has 134 515 008 parameters, 135 MB as int8 (269 MB as bfloat16 on disk), plus
+204 672 scales, one per row of each int8 matrix; `lm-spike bits` prints the sum, 134 719 680,
+as its parameters. paq8px packed the 64 windows in 36 s (4.7 KB/s) and unpacked them in 25 s,
+50 to 110 times as fast as the model on one core (AVX2 or SSE2 build); all text strings took
+it 440 s and 473 s. The SSE2 and the AVX2 build give the same frequency tables (digest `ae43989db65b8c5a` for 2
 windows of 128 tokens, `1af565d008cdacb2` for one of 1024), as do 1 and 3 threads (the test
 with the tiny model), and the tokens decode back to the text byte for byte. No byte of the
 strings lacked a token of its own (`SmolLM2` has none for 21 bytes that UTF-8 text hardly
 holds; a coder needs an escape for them).
+
+**Superseded by [ADR 0040](0040-prototype-c-stops-after-the-feasibility-spike.md):**
+prototype C stops after this spike, and no coder is built on it. The measurements above stay
+as they are.
 
 **Recommendation: go on ("weiter") with LP-53, as the limit test it is meant to be, not as a
 product path.** On text it has not seen before, the model needs 0.837 bits per byte, 32 % less
@@ -89,15 +103,21 @@ zstd on all text strings already reaches 0.864 and paq8px 0.458.
 
 ## Consequences
 
+[ADR 0040](0040-prototype-c-stops-after-the-feasibility-spike.md) supersedes the first two
+consequences: LP-53, a coder and faster inference are not built, and C has no entry in
+`bench run`. The others still hold.
+
 - LP-53 codes the text strings with a range coder over exactly these integer tables and
   decodes them back. It must take the repeats out first or alongside: code only what the
   store of prototype A leaves (long strings once), or mix the model with a match model as in
   prototype B. Without that, C is no better than zstd on all text strings and far behind
   paq8px, if the 64 windows are typical.
-- All text strings of the sample are 1.01 million tokens: about 3 hours at the speed above on
-  3 threads, more than a measurement run of 60 minutes. LP-53 either batches windows (a
-  decoder can run many independent windows as one matrix product, which reads every weight
-  once per batch instead of once per token) or measures a fixed part of the sample, as here.
+- All text strings of the sample are 1.01 million tokens: about 7.7 hours at the 36.7
+  tokens per second measured on 3 threads (about 2.8 hours only if 3 threads of the AVX2 build
+  reached 3 × 34.0 tokens per second), more than a measurement run of 60 minutes. LP-53
+  either batches windows (a decoder can run many independent windows as one matrix product,
+  which reads every weight once per batch instead of once per token) or measures a fixed part
+  of the sample, as here.
 - Beyond the sample C stays out of reach: the text strings of the 610 MB public set would take
   about two months on one core. The comparison report (LP-54) lists C as the limit, with these
   costs.

@@ -175,7 +175,9 @@ The crate `lm-spike` is the feasibility spike of prototype C: a small language m
 integer arithmetic only, measured on the text strings of the sample
 ([ADR 0034](adr/0034-prototype-c-feasibility-of-a-small-language-model.md)). It is not part of
 `bench` and `bench` does not depend on it; its model weights stay in `testdata/`. How to fetch
-the model and measure is in [lm-spike/README.md](../lm-spike/README.md).
+the model and measure is in [lm-spike/README.md](../lm-spike/README.md). Prototype C ends with
+this spike: no coder and no entry in `bench run` are built on it
+([ADR 0040](adr/0040-prototype-c-stops-after-the-feasibility-spike.md)).
 
 ## Checks of the repository (`xtask`)
 
