@@ -1,27 +1,47 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="430" height="248" viewBox="0 0 430 248" font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" role="img" aria-labelledby="t d">
+<svg xmlns="http://www.w3.org/2000/svg" width="557" height="440" viewBox="0 0 557 440" font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" role="img" aria-labelledby="t d">
   <title id="t">Peak memory while packing 100.0 MB as one tar (lower is better)</title>
-  <desc id="d">zli --profile serial -l 9 212 MiB; zstd -19 --long=31 248 MiB; bench proto, zstd -19 per stream 455 MiB (agentar prototype); xz -9e 674 MiB</desc>
+  <desc id="d">zli --profile serial -l 9 213 MiB; bsc -b1024 -e2 234 MiB; zstd -19 --long=31 248 MiB; 7z -m0=PPMd -mx=9 264 MiB; bench proto, zstd -19 per stream 455 MiB (agentar prototype); bench proto cm, context mixing per kind of stream 523 MiB (agentar prototype); xz -9e 674 MiB; bench proto lz, best of zstd, LZMA2, brotli per stream 715 MiB (agentar prototype); brotli -q 11 --large_window=30 846 MiB; zpaq -m5 874 MiB</desc>
   <text x="0" y="22" font-size="16" font-weight="600" fill="#efefef">Peak memory while packing 100.0 MB as one tar</text>
   <text x="0" y="44" font-size="13" fill="#9c9c9c"><tspan font-weight="600" fill="#efefef">↓ Lower is better</tspan>  ·  MiB</text>
-  <line x1="230.0" y1="66" x2="230.0" y2="198" stroke="#474747" stroke-width="1"/>
-  <text x="230.0" y="216" font-size="12" fill="#9c9c9c" text-anchor="middle">0</text>
-  <line x1="269.2" y1="66" x2="269.2" y2="198" stroke="#303030" stroke-width="1"/>
-  <text x="269.2" y="216" font-size="12" fill="#9c9c9c" text-anchor="middle">200</text>
-  <line x1="308.4" y1="66" x2="308.4" y2="198" stroke="#303030" stroke-width="1"/>
-  <text x="308.4" y="216" font-size="12" fill="#9c9c9c" text-anchor="middle">400</text>
-  <line x1="347.7" y1="66" x2="347.7" y2="198" stroke="#303030" stroke-width="1"/>
-  <text x="347.7" y="216" font-size="12" fill="#9c9c9c" text-anchor="middle">600</text>
-  <text x="218" y="88" font-size="13" fill="#efefef" text-anchor="end">zli --profile serial -l 9</text>
-  <path d="M230.0,74.0H267.6A4.0,4.0 0 0 1 271.6,78.0V90.0A4.0,4.0 0 0 1 267.6,94.0H230.0Z" fill="#6e7681"/>
-  <text x="277.6" y="88" font-size="13" fill="#efefef" stroke="#0d1117" stroke-width="4" stroke-linejoin="round" paint-order="stroke">212 MiB</text>
-  <text x="218" y="120" font-size="13" fill="#efefef" text-anchor="end">zstd -19 --long=31</text>
-  <path d="M230.0,106.0H274.6A4.0,4.0 0 0 1 278.6,110.0V122.0A4.0,4.0 0 0 1 274.6,126.0H230.0Z" fill="#6e7681"/>
-  <text x="284.6" y="120" font-size="13" fill="#efefef" stroke="#0d1117" stroke-width="4" stroke-linejoin="round" paint-order="stroke">248 MiB</text>
-  <text x="218" y="152" font-size="13" font-weight="600" fill="#efefef" text-anchor="end">bench proto, zstd -19 per stream</text>
-  <text x="218" y="165" font-size="11" fill="#9c9c9c" text-anchor="end">agentar prototype</text>
-  <path d="M230.0,138.0H315.2A4.0,4.0 0 0 1 319.2,142.0V154.0A4.0,4.0 0 0 1 315.2,158.0H230.0Z" fill="#338ced"/>
-  <text x="325.2" y="152" font-size="13" font-weight="600" fill="#efefef" stroke="#0d1117" stroke-width="4" stroke-linejoin="round" paint-order="stroke">455 MiB</text>
-  <text x="218" y="184" font-size="13" fill="#efefef" text-anchor="end">xz -9e</text>
-  <path d="M230.0,170.0H358.2A4.0,4.0 0 0 1 362.2,174.0V186.0A4.0,4.0 0 0 1 358.2,190.0H230.0Z" fill="#6e7681"/>
-  <text x="368.2" y="184" font-size="13" fill="#efefef" stroke="#0d1117" stroke-width="4" stroke-linejoin="round" paint-order="stroke">674 MiB</text>
+  <line x1="369.0" y1="66" x2="369.0" y2="390" stroke="#474747" stroke-width="1"/>
+  <text x="369.0" y="408" font-size="12" fill="#9c9c9c" text-anchor="middle">0</text>
+  <line x1="403.4" y1="66" x2="403.4" y2="390" stroke="#303030" stroke-width="1"/>
+  <text x="403.4" y="408" font-size="12" fill="#9c9c9c" text-anchor="middle">250</text>
+  <line x1="437.7" y1="66" x2="437.7" y2="390" stroke="#303030" stroke-width="1"/>
+  <text x="437.7" y="408" font-size="12" fill="#9c9c9c" text-anchor="middle">500</text>
+  <line x1="472.1" y1="66" x2="472.1" y2="390" stroke="#303030" stroke-width="1"/>
+  <text x="472.1" y="408" font-size="12" fill="#9c9c9c" text-anchor="middle">750</text>
+  <text x="357" y="88" font-size="13" fill="#efefef" text-anchor="end">zli --profile serial -l 9</text>
+  <path d="M369.0,74.0H394.2A4.0,4.0 0 0 1 398.2,78.0V90.0A4.0,4.0 0 0 1 394.2,94.0H369.0Z" fill="#6e7681"/>
+  <text x="404.2" y="88" font-size="13" fill="#efefef" stroke="#0d1117" stroke-width="4" stroke-linejoin="round" paint-order="stroke">213 MiB</text>
+  <text x="357" y="120" font-size="13" fill="#efefef" text-anchor="end">bsc -b1024 -e2</text>
+  <path d="M369.0,106.0H397.2A4.0,4.0 0 0 1 401.2,110.0V122.0A4.0,4.0 0 0 1 397.2,126.0H369.0Z" fill="#6e7681"/>
+  <text x="407.2" y="120" font-size="13" fill="#efefef" stroke="#0d1117" stroke-width="4" stroke-linejoin="round" paint-order="stroke">234 MiB</text>
+  <text x="357" y="152" font-size="13" fill="#efefef" text-anchor="end">zstd -19 --long=31</text>
+  <path d="M369.0,138.0H399.0A4.0,4.0 0 0 1 403.0,142.0V154.0A4.0,4.0 0 0 1 399.0,158.0H369.0Z" fill="#6e7681"/>
+  <text x="409.0" y="152" font-size="13" fill="#efefef" stroke="#0d1117" stroke-width="4" stroke-linejoin="round" paint-order="stroke">248 MiB</text>
+  <text x="357" y="184" font-size="13" fill="#efefef" text-anchor="end">7z -m0=PPMd -mx=9</text>
+  <path d="M369.0,170.0H401.2A4.0,4.0 0 0 1 405.2,174.0V186.0A4.0,4.0 0 0 1 401.2,190.0H369.0Z" fill="#6e7681"/>
+  <text x="411.2" y="184" font-size="13" fill="#efefef" stroke="#0d1117" stroke-width="4" stroke-linejoin="round" paint-order="stroke">264 MiB</text>
+  <text x="357" y="216" font-size="13" font-weight="600" fill="#efefef" text-anchor="end">bench proto, zstd -19 per stream</text>
+  <text x="357" y="229" font-size="11" fill="#9c9c9c" text-anchor="end">agentar prototype</text>
+  <path d="M369.0,202.0H427.5A4.0,4.0 0 0 1 431.5,206.0V218.0A4.0,4.0 0 0 1 427.5,222.0H369.0Z" fill="#338ced"/>
+  <text x="437.5" y="216" font-size="13" font-weight="600" fill="#efefef" stroke="#0d1117" stroke-width="4" stroke-linejoin="round" paint-order="stroke">455 MiB</text>
+  <text x="357" y="248" font-size="13" font-weight="600" fill="#efefef" text-anchor="end">bench proto cm, context mixing per kind of stream</text>
+  <text x="357" y="261" font-size="11" fill="#9c9c9c" text-anchor="end">agentar prototype</text>
+  <path d="M369.0,234.0H436.9A4.0,4.0 0 0 1 440.9,238.0V250.0A4.0,4.0 0 0 1 436.9,254.0H369.0Z" fill="#338ced"/>
+  <text x="446.9" y="248" font-size="13" font-weight="600" fill="#efefef" stroke="#0d1117" stroke-width="4" stroke-linejoin="round" paint-order="stroke">523 MiB</text>
+  <text x="357" y="280" font-size="13" fill="#efefef" text-anchor="end">xz -9e</text>
+  <path d="M369.0,266.0H457.6A4.0,4.0 0 0 1 461.6,270.0V282.0A4.0,4.0 0 0 1 457.6,286.0H369.0Z" fill="#6e7681"/>
+  <text x="467.6" y="280" font-size="13" fill="#efefef" stroke="#0d1117" stroke-width="4" stroke-linejoin="round" paint-order="stroke">674 MiB</text>
+  <text x="357" y="312" font-size="13" font-weight="600" fill="#efefef" text-anchor="end">bench proto lz, best of zstd, LZMA2, brotli per stream</text>
+  <text x="357" y="325" font-size="11" fill="#9c9c9c" text-anchor="end">agentar prototype</text>
+  <path d="M369.0,298.0H463.3A4.0,4.0 0 0 1 467.3,302.0V314.0A4.0,4.0 0 0 1 463.3,318.0H369.0Z" fill="#338ced"/>
+  <text x="473.3" y="312" font-size="13" font-weight="600" fill="#efefef" stroke="#0d1117" stroke-width="4" stroke-linejoin="round" paint-order="stroke">715 MiB</text>
+  <text x="357" y="344" font-size="13" fill="#efefef" text-anchor="end">brotli -q 11 --large_window=30</text>
+  <path d="M369.0,330.0H481.3A4.0,4.0 0 0 1 485.3,334.0V346.0A4.0,4.0 0 0 1 481.3,350.0H369.0Z" fill="#6e7681"/>
+  <text x="491.3" y="344" font-size="13" fill="#efefef" stroke="#0d1117" stroke-width="4" stroke-linejoin="round" paint-order="stroke">846 MiB</text>
+  <text x="357" y="376" font-size="13" fill="#efefef" text-anchor="end">zpaq -m5</text>
+  <path d="M369.0,362.0H485.2A4.0,4.0 0 0 1 489.2,366.0V378.0A4.0,4.0 0 0 1 485.2,382.0H369.0Z" fill="#6e7681"/>
+  <text x="495.2" y="376" font-size="13" fill="#efefef" stroke="#0d1117" stroke-width="4" stroke-linejoin="round" paint-order="stroke">874 MiB</text>
 </svg>

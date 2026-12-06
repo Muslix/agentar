@@ -12,9 +12,9 @@ zstd, LZ and context mixing gain only a few percent on them. Tools exist that re
 losslessly and give them back byte for byte: preflate-rs rebuilds the deflate stream of a PNG
 from its data and a little reconstruction information, Lepton and JPEG XL (`cjxl` with JPEG
 reconstruction) code the DCT coefficients of a JPEG better than Huffman coding. Whether that is
-worth building into a packer of its own is a question for the planning of the recompressor
-(phase NP), which needs numbers on the images of real agent logs first. agentar itself does not
-repack images in phase L0.
+worth building into a packer of its own is a question for the planning of a later,
+separate recompressor, which needs numbers on the images of real agent logs first. agentar
+itself does not repack images in phase L0.
 
 ## Decision
 

@@ -19,12 +19,11 @@ use std::io::{self, BufReader, BufWriter, Write};
 use std::path::{Path, PathBuf};
 
 use measure::{Bench, Input};
-use render::SplitInfo;
 /// The layout of `values.json` and the cells `values.md` shares with the report, for
 /// `bench report`.
 pub use render::{
-    BitExact, FORMAT, Images, Machine, Measured, Outcome, Run, Source, ToolInfo, Values, json,
-    machine_table, packed_original, ratio, strings,
+    BitExact, FORMAT, Images, Machine, Measured, Outcome, Run, Source, SplitInfo, ToolInfo, Values,
+    json, machine_table, packed_original, ratio, strings,
 };
 use split::Split;
 use tools::Tool;
