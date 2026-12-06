@@ -28,6 +28,9 @@ rules, and the best result is used:
    binary). Further methods may join under the same rules.
 2. **Criteria fixed before measuring.** The thresholds of ADR 0001, per class of logs (text
    only, with screenshots), stay as they are. No threshold moves after a result is known.
+   *Added 2026-12-06:* criteria for speed and for the archive scenario, which were missing,
+   are fixed in an addendum to ADR 0001 before they are measured, without moving a threshold
+   ([addendum of 2026-12-06](0001-measure-before-building.md#addendum-2026-12-06-speed-read-and-archive-tier-archive-scenario)).
 3. **The same measurement for all.** Every prototype runs through one interface as an entry of
    `bench run`, on the same test sets, as one tar and file by file. Bit-exact round trips are
    required; dictionaries and models count in the size.
@@ -41,7 +44,10 @@ rules, and the best result is used:
 6. **"Best" has several criteria.** First the size against the thresholds, per class; among the
    prototypes that pass, pack and unpack time, peak memory, append and search. The result may
    be a combination: parts of several prototypes in one packer, or two levels (fast and
-   maximal) as zstd has them.
+   maximal) as zstd has them. *Added 2026-12-06:* how speed counts (`vs equally fast`, read
+   tier and archive tier) and when appending and search make up for size (the archive
+   scenario) is fixed in the same
+   [addendum to ADR 0001](0001-measure-before-building.md#addendum-2026-12-06-speed-read-and-archive-tier-archive-scenario).
 7. **Losing methods stay on record.** Every prototype keeps its entry in `bench run`, its
    numbers under `results/` and its section in the comparison report, also when it loses.
 8. ADR 0001 still holds: no code for the packer itself before the go/no-go.
