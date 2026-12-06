@@ -315,6 +315,49 @@ fn give_every_fixture_back(prototype: &str) {
     }
 }
 
+/// `bench proto pack --level` packs the zstd frames of fields-zstd and fields-delta at another
+/// level; `unpack` gives the file back without being told the level. A level outside 1 to 19
+/// is refused before anything is read, and fields-cm, which has no zstd frames, refuses one.
+#[test]
+fn pack_takes_a_zstd_level_that_unpack_does_not_need() {
+    let scratch = Scratch::new("pack-level");
+    let fixture = Path::new(FIXTURES).join("agent-a/session-1.jsonl");
+    let (packed, back) = (scratch.0.join("packed"), scratch.0.join("back"));
+    for prototype in ["fields-zstd", "fields-delta"] {
+        let mut by_level = Vec::new();
+        for level in ["1", "19"] {
+            let options = [Path::new("--level"), Path::new(level), &fixture, &packed];
+            let out = step_of(prototype, "pack", &options);
+            assert!(out.status.success() && out.stdout.is_empty(), "{out:?}");
+            by_level.push(fs::read(&packed).unwrap());
+            let out = step_of(prototype, "unpack", &[&packed, &back]);
+            assert!(out.status.success(), "{out:?}");
+            assert_eq!(fs::read(&back).unwrap(), fs::read(&fixture).unwrap());
+        }
+        let out = step_of(prototype, "pack", &[&fixture, &packed]);
+        assert!(out.status.success(), "{out:?}");
+        assert_eq!(fs::read(&packed).unwrap(), by_level[1], "the default is 19");
+        assert_ne!(by_level[0], by_level[1]);
+    }
+    for level in ["0", "20", "x"] {
+        let options = [Path::new("--level"), Path::new(level), &fixture, &packed];
+        let out = step("pack", &options);
+        assert_eq!(out.status.code(), Some(2), "{out:?}");
+        let stderr = String::from_utf8(out.stderr).unwrap();
+        assert!(stderr.contains("--level"), "{stderr}");
+    }
+    let options = [Path::new("--level"), Path::new("3"), &fixture, &back];
+    let _ = fs::remove_file(&back);
+    let out = step_of("fields-cm", "pack", &options);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    let stderr = String::from_utf8(out.stderr).unwrap();
+    assert!(
+        stderr.contains("prototype B takes no zstd level"),
+        "{stderr}"
+    );
+    assert!(!back.exists());
+}
+
 /// A step needs the name of a known prototype.
 #[test]
 fn steps_name_a_known_prototype() {

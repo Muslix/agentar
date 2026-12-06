@@ -55,7 +55,7 @@ type Named = Vec<(Vec<u8>, Vec<u8>)>;
 /// Codes every stream of `input` that has bytes with both, and counts. Fails when the coder
 /// does not give a stream back byte for byte.
 pub fn bits(input: &[u8]) -> io::Result<Bits> {
-    let mut compressor = pack::compressor(&[])?;
+    let mut compressor = pack::compressor(&[], pack::LEVEL)?;
     let mut bits = Bits::default();
     let mut groups: [(Kind, Named); 7] = ALL.map(|kind| (kind, Vec::new()));
     let counted = pack::each_stream(input, |kind, name, stream| {

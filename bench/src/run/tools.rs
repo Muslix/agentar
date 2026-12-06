@@ -274,8 +274,9 @@ mod tests {
         }
     }
 
-    /// The list of the speed points on the subset (LP-70): zstd at levels 19, 3 and 9, bsc and
-    /// prototype 1, each entry as the built-in list has it, the baseline first.
+    /// The list of the speed points on the subset (LP-70, LP-72): zstd at levels 19, 3 and 9,
+    /// bsc and prototype 1, each entry as the built-in list has it, the baseline first; then
+    /// prototype 1 with its streams at zstd levels 3 and 9, as its entry with `--level`.
     #[test]
     fn the_speed_list_takes_its_entries_from_the_built_in_list() {
         let built_in = parse(BUILT_IN).expect("valid");
@@ -292,10 +293,24 @@ mod tests {
                 "zstd -9 --long=31",
                 "bsc -b1024 -e2",
                 "bench proto, zstd -19 per stream",
+                "bench proto, zstd -3 per stream",
+                "bench proto, zstd -9 per stream",
             ]
         );
-        for tool in &speed {
+        let (listed, levels) = speed.split_at(5);
+        for tool in listed {
             assert!(built_in.contains(tool), "{}", tool.name);
+        }
+        let prototype = &listed[4];
+        for (tool, level) in levels.iter().zip([3, 9]) {
+            let mut expected = prototype.clone();
+            expected.name = format!("bench proto, zstd -{level} per stream");
+            expected.pack = prototype.pack.replace(
+                "--prototype fields-zstd ",
+                &format!("--prototype fields-zstd --level {level} "),
+            );
+            assert_ne!(expected.pack, prototype.pack);
+            assert_eq!(*tool, expected);
         }
     }
 

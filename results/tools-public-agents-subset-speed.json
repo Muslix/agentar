@@ -40,6 +40,22 @@
       "files": "all",
       "pack": "bench proto pack --prototype fields-zstd --streams \"$STREAMS\" \"$IN\" \"$OUT\"",
       "unpack": "bench proto unpack --prototype fields-zstd \"$IN\" \"$OUT\""
+    },
+    {
+      "name": "bench proto, zstd -3 per stream",
+      "version": "bench --version",
+      "threads": 1,
+      "files": "all",
+      "pack": "bench proto pack --prototype fields-zstd --level 3 --streams \"$STREAMS\" \"$IN\" \"$OUT\"",
+      "unpack": "bench proto unpack --prototype fields-zstd \"$IN\" \"$OUT\""
+    },
+    {
+      "name": "bench proto, zstd -9 per stream",
+      "version": "bench --version",
+      "threads": 1,
+      "files": "all",
+      "pack": "bench proto pack --prototype fields-zstd --level 9 --streams \"$STREAMS\" \"$IN\" \"$OUT\"",
+      "unpack": "bench proto unpack --prototype fields-zstd \"$IN\" \"$OUT\""
     }
   ]
 }

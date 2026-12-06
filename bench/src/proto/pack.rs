@@ -11,7 +11,8 @@
 //! it, instead of measuring the input packed unchanged under the name of the prototype.
 //!
 //! zstd runs as `zstd -19 --long=31` of the baseline does: level 19, long-distance matching
-//! and a window of up to 2 GiB (smaller for a smaller stream). Its frames leave out the content
+//! and a window of up to 2 GiB (smaller for a smaller stream). The level is a choice of packing
+//! only ([`pack`]): unpacking reads every level the same way. Its frames leave out the content
 //! size and the dictionary ID: each frame of the prototype states its length, and one
 //! dictionary serves every stream. Prototype A with [`Variant::Lz`] packs each frame also with
 //! LZMA2 and brotli ([`lz`]) and keeps the smallest, and keeps the store by field path with
@@ -36,7 +37,7 @@ use super::prototype::{Kind, Packed, StreamBytes};
 use super::store::Store;
 use super::streams::Streams;
 
-/// The zstd level of every stream.
+/// The zstd level of every stream unless packing is given another.
 pub const LEVEL: i32 = 19;
 /// The largest zstd window, as `--long=31`: 2 GiB.
 const WINDOW_LOG: u32 = 31;
@@ -161,10 +162,10 @@ impl Split {
 }
 
 /// Packs `input`, its long strings kept as `variant` says, each stream compressed with `dict`
-/// (none when empty), and counts the bytes of each frame, its kind byte and lengths included,
-/// for the kind of stream it holds; the magic counts for the index.
-pub fn pack(input: &[u8], dict: &[u8], variant: Variant) -> io::Result<Packed> {
-    let packed = encode(&Split::new(input, variant), dict, variant)?;
+/// (none when empty) by zstd at `level`, and counts the bytes of each frame, its kind byte and
+/// lengths included, for the kind of stream it holds; the magic counts for the index.
+pub fn pack(input: &[u8], dict: &[u8], variant: Variant, level: i32) -> io::Result<Packed> {
+    let packed = encode(&Split::new(input, variant), dict, variant, level)?;
     checked(input, packed, dict, variant)
 }
 
@@ -216,11 +217,11 @@ pub fn train(samples: &[Vec<u8>], variant: Variant) -> Vec<u8> {
     zstd::dict::from_samples(&parts, DICT_BYTES).unwrap_or_default()
 }
 
-/// The packed bytes of `split`, counted by kind of stream.
-fn encode(split: &Split, dict: &[u8], variant: Variant) -> io::Result<Packed> {
+/// The packed bytes of `split`, its zstd frames at `level`, counted by kind of stream.
+fn encode(split: &Split, dict: &[u8], variant: Variant, level: i32) -> io::Result<Packed> {
     let index = index(split);
     let store = variant.encode(&split.store);
-    let mut compressor = compressor(dict)?;
+    let mut compressor = compressor(dict, level)?;
     let mut out = variant.magic().to_vec();
     let mut streams = StreamBytes::default();
     streams.add(Kind::Index, out.len());
@@ -266,10 +267,10 @@ pub fn each_stream(
     Ok(())
 }
 
-/// The zstd compressor of every frame: [`LEVEL`], long-distance matching and a window of up to
+/// The zstd compressor of every frame: `level`, long-distance matching and a window of up to
 /// 2 GiB, `dict` (none when empty), no content size and no dictionary ID in the frame.
-pub fn compressor(dict: &[u8]) -> io::Result<zstd::bulk::Compressor<'static>> {
-    let mut compressor = zstd::bulk::Compressor::with_dictionary(LEVEL, dict)?;
+pub fn compressor(dict: &[u8], level: i32) -> io::Result<zstd::bulk::Compressor<'static>> {
+    let mut compressor = zstd::bulk::Compressor::with_dictionary(level, dict)?;
     for parameter in [
         CParameter::EnableLongDistanceMatching(true),
         CParameter::WindowLog(WINDOW_LOG),
@@ -594,7 +595,7 @@ mod tests {
     fn round_trip(input: &[u8], dict: &[u8]) -> Vec<u8> {
         let mut whole = Vec::new();
         for variant in [Variant::Lz, Variant::Deltas, Variant::Whole] {
-            let packed = pack(input, dict, variant).unwrap();
+            let packed = pack(input, dict, variant, LEVEL).unwrap();
             assert_eq!(unpack(&packed.bytes, dict, variant).unwrap(), input);
             assert_eq!(
                 packed.streams.total(),
@@ -639,10 +640,13 @@ mod tests {
         }
         // Every kind of stream holds bytes of the tar archive; for one file the tar frame is
         // empty, only its kind byte and two lengths.
-        let streams = pack(&archive, &[], Variant::Whole).unwrap().streams;
+        let streams = pack(&archive, &[], Variant::Whole, LEVEL).unwrap().streams;
         assert!(streams.list().iter().all(|&bytes| bytes > 0), "{streams:?}");
         assert_eq!(
-            pack(FIXTURES[0], &[], Variant::Whole).unwrap().streams.tar,
+            pack(FIXTURES[0], &[], Variant::Whole, LEVEL)
+                .unwrap()
+                .streams
+                .tar,
             3
         );
     }
@@ -695,7 +699,7 @@ mod tests {
         let mut out = format!("dictionary {} {}\n", dict.len(), blake3::hash(&dict));
         for (name, dict) in [("none", &[][..]), ("trained", &dict)] {
             for (input, bytes) in &inputs {
-                let packed = prototype.pack(bytes, dict).unwrap();
+                let packed = prototype.pack(bytes, dict, None).unwrap();
                 assert_eq!(prototype.unpack(&packed.bytes, dict).unwrap(), *bytes);
                 let packed = packed.bytes;
                 let hash = blake3::hash(&packed);
@@ -729,8 +733,8 @@ mod tests {
         let order = arrival.store.order(&arrival.streams.groups());
         assert_ne!(order, (0..arrival.store.len()).collect::<Vec<usize>>());
         assert_eq!(ordered.store, arrival.store.reordered(&order).0);
-        let lz = pack(&input, &[], Variant::Lz).unwrap();
-        let deltas = encode(&ordered, &[], Variant::Deltas).unwrap();
+        let lz = pack(&input, &[], Variant::Lz, LEVEL).unwrap();
+        let deltas = encode(&ordered, &[], Variant::Deltas, LEVEL).unwrap();
         assert!(
             lz.bytes.len()
                 <= deltas
@@ -741,6 +745,32 @@ mod tests {
         );
         assert_eq!(unpack(&lz.bytes, &[], Variant::Lz).unwrap(), input);
         assert!(unpack(&lz.bytes, &[], Variant::Deltas).is_err());
+    }
+
+    /// The zstd level changes the packed bytes only: a lower level packs the same frames larger
+    /// (on these inputs; with [`Variant::Lz`] LZMA2 or brotli may win every frame), and
+    /// unpacking gives the input back without knowing the level, with and without a dictionary.
+    #[test]
+    fn the_level_is_a_choice_of_packing_only() {
+        let samples: Vec<Vec<u8>> = (0..40).map(log).collect();
+        let input = tar(&[(b'0', &edits(1)), (b'0', &log(5)), (b'0', &edits(2))]);
+        for variant in [Variant::Whole, Variant::Deltas, Variant::Lz] {
+            let trained = train(&samples, variant);
+            for dict in [&[][..], &trained] {
+                let sizes: Vec<usize> = [1, 3, 9, LEVEL]
+                    .into_iter()
+                    .map(|level| {
+                        let packed = pack(&input, dict, variant, level).unwrap();
+                        assert_eq!(unpack(&packed.bytes, dict, variant).unwrap(), input);
+                        packed.bytes.len()
+                    })
+                    .collect();
+                assert!(sizes.first() >= sizes.last(), "{variant:?} {sizes:?}");
+                if variant != Variant::Lz {
+                    assert!(sizes.first() > sizes.last(), "{variant:?} {sizes:?}");
+                }
+            }
+        }
     }
 
     /// A frame of each method comes back; one that gives fewer or more bytes than it states is
@@ -774,8 +804,8 @@ mod tests {
     #[test]
     fn near_long_strings_are_kept_as_deltas() {
         let input = tar(&[(b'0', &edits(1)), (b'0', &edits(2))]);
-        let whole = pack(&input, &[], Variant::Whole).unwrap();
-        let deltas = pack(&input, &[], Variant::Deltas).unwrap();
+        let whole = pack(&input, &[], Variant::Whole, LEVEL).unwrap();
+        let deltas = pack(&input, &[], Variant::Deltas, LEVEL).unwrap();
         assert_eq!(unpack(&deltas.bytes, &[], Variant::Deltas).unwrap(), input);
         let split = Split::new(&input, Variant::Whole);
         let (text, _) = split.store.encode();
@@ -849,7 +879,7 @@ mod tests {
     #[test]
     fn an_input_that_would_not_come_back_is_an_error() {
         let input = log(3);
-        let wrong = pack(b"other", &[], Variant::Whole).unwrap();
+        let wrong = pack(b"other", &[], Variant::Whole, LEVEL).unwrap();
         let err = checked(&input, wrong, &[], Variant::Whole).unwrap_err();
         assert_eq!(err.kind(), io::ErrorKind::InvalidData);
         assert_eq!(
@@ -874,7 +904,7 @@ mod tests {
     #[test]
     fn broken_packed_files_are_refused() {
         let input = tar(&[(b'0', &log(4))]);
-        let packed = pack(&input, &[], Variant::Whole).unwrap().bytes;
+        let packed = pack(&input, &[], Variant::Whole, LEVEL).unwrap().bytes;
         // The index is stored as it is, the tar frame compressed.
         let zstd_at = INDEX.saturating_add(usize::from(packed[MAGIC.len()..][2]));
         assert_eq!((packed[MAGIC.len()], packed[zstd_at]), (STORED, ZSTD));
@@ -929,14 +959,21 @@ mod tests {
         let mut longer = Split::new(&tar(&[(b'0', &file)]), Variant::Whole);
         longer.members[0].0 = 0;
         for (index, split) in [members, lines, names, fewer, longer].iter().enumerate() {
-            let packed = encode(split, &[], Variant::Whole).unwrap().bytes;
+            let packed = encode(split, &[], Variant::Whole, LEVEL).unwrap().bytes;
             assert!(unpack(&packed, &[], Variant::Whole).is_err(), "{index}");
         }
         for variant in [Variant::Whole, Variant::Deltas, Variant::Lz] {
-            assert!(unpack(&encode(&split, &[], variant).unwrap().bytes, &[], variant).is_ok());
             assert!(
                 unpack(
-                    &encode(&tar_split, &[], variant).unwrap().bytes,
+                    &encode(&split, &[], variant, LEVEL).unwrap().bytes,
+                    &[],
+                    variant
+                )
+                .is_ok()
+            );
+            assert!(
+                unpack(
+                    &encode(&tar_split, &[], variant, LEVEL).unwrap().bytes,
                     &[],
                     variant
                 )
@@ -973,13 +1010,14 @@ mod tests {
             files in prop::collection::vec(prop::collection::vec(prop_oneof![
                 Just(b'{'), Just(b'}'), Just(b'"'), Just(b'\n'), Just(b':'), Just(b','), Just(b'a'), Just(b'1'), Just(0_u8),
             ], 0..80), 0..4),
+            level in 1..=19_i32,
         ) {
             let entries: Vec<(u8, &[u8])> = files.iter().map(|file| (b'0', file.as_slice())).collect();
             let archive = tar(&entries);
             for variant in [Variant::Whole, Variant::Deltas, Variant::Lz] {
-                prop_assert_eq!(&unpack(&pack(&archive, &[], variant).unwrap().bytes, &[], variant).unwrap(), &archive);
+                prop_assert_eq!(&unpack(&pack(&archive, &[], variant, level).unwrap().bytes, &[], variant).unwrap(), &archive);
                 for file in &files {
-                    prop_assert_eq!(&unpack(&pack(file, &[], variant).unwrap().bytes, &[], variant).unwrap(), file);
+                    prop_assert_eq!(&unpack(&pack(file, &[], variant, level).unwrap().bytes, &[], variant).unwrap(), file);
                 }
             }
         }
