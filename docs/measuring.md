@@ -504,7 +504,7 @@ gives [`report.md`](../bench/tests/golden/report.md). The sections:
 | Machine | CPU model, logical cores, memory in GiB |
 | Tools | name, version, threads, files, modes and the verdict `bit_exact` of every tool |
 | Test set | files and bytes of all files, of the measure split and of the train split; the seed; changed inputs |
-| Sizes and times | one table per mode: original and total bytes, ratio, bits per byte, ratio against the baseline, pack and unpack time, peak memory of each, and per run whether every file came back |
+| Sizes and times | one table per mode: original and total bytes, ratio, bits per byte, ratio against the baseline and against the smallest third-party tool as fast (`vs equally fast`), pack and unpack time and throughput, the tier, peak memory of each, and per run whether every file came back |
 | Base64 images | the images of all files and of the measure split: count, bytes, share of all bytes; for each baseline and mode its total bytes with and without images and the share of the images in its output (`(with - without) / with`); one table per mode with the total bytes, the ratio and the ratio against the baseline of every tool, each with and without images, and whether the files without images came back. Without images, a tool is compared with the baseline on the files without images. When the files hold no image, the numbers without images are those with them and the share is 0.0 %; a `values.json` older than the count says so |
 | Training | per tool that trains: training time, its peak memory and the dictionary bytes |
 | Search | per run with a search: its time, peak memory and the matches |
@@ -520,6 +520,34 @@ unpacks with the same commands and trains nothing (`zstd -19 --long=31 (measure 
 tool on the measure split is compared with zstd on the measure split, never with zstd on all
 files. The cell stays empty when the baseline has no measured run in that mode.
 
+Three columns rate speed, by the rules of the addendum of 2026-12-06 to
+[ADR 0001](adr/0001-measure-before-building.md#addendum-2026-12-06-speed-read-and-archive-tier-archive-scenario),
+from the values `values.json` already has:
+
+- **pack MB/s** and **unpack MB/s**: the throughput, `(original bytes - failed bytes) / seconds`
+  in MB per second (1 MB = 1,000,000 bytes), two decimals as Rust's `{:.2}` rounds; `-` for a
+  time of 0.
+- **vs equally fast**: the ratio of the run over the ratio of the smallest *other* third-party
+  tool (any tool whose pack command does not start with `bench proto`) that packed the same
+  files in the same mode at least as fast and gave every file back byte-identical; computed like
+  **vs baseline**, so above 1.00 means smaller than every third-party tool that is as fast. `-`
+  when no such tool is in the run: nothing packs as fast. A tool that gave its files back only
+  as the same JSON, or lost files, is not compared with: it is no substitute for a bit-exact
+  archive.
+- **tier**: `read` when the run took at most 10 times as long to unpack as the baseline in the
+  same mode on the same files, else `archive`; `-` when the baseline has no measured run there.
+
+"As fast" and "as long" compare seconds per byte of the files that came back, so a run with
+failed files is compared by the bytes it did pack; with no failed files, that is comparing
+seconds. The training of a dictionary is not part of the pack time. The cells of a failed run
+stay empty. In merged runs (below), `vs equally fast` and **tier** compare only runs taken from
+the same run, so that times of different machines are never compared; a run with no such tool
+or baseline from its own run gets `-`. The invented values
+[`report-speed-values.json`](../bench/tests/golden/report-speed-values.json) give
+[`report-speed.md`](../bench/tests/golden/report-speed.md): a prototype that packs faster and
+smaller than a third-party tool, one slower than every tool, one beaten in size and speed by a
+third-party tool, and one faster than every tool.
+
 Per run, **bit-exact** is `yes`, `json-equal` or `no` as defined in
 [Bit-exactness](#bit-exactness), computed from the run's counts; `(N failed)` adds the files
 that failed to pack or unpack, which the sizes and times leave out; `failed: <step>: <why>` is a
@@ -527,7 +555,7 @@ run without numbers. Memory is in MiB with one decimal and ratios have two decim
 rounded half up; times are in seconds with three decimals, rounded as Rust's `{:.3}` does.
 
 `scripts/ci.sh tests` and `scripts/ci.sh acceptance` check that the invented values give
-exactly `report.md`, and the acceptance also checks that `bench report` on the results of its
+exactly `report.md` and `report-speed.md`, and the acceptance also checks that `bench report` on the results of its
 `bench run` on the fixtures writes the same `report.md` as `bench run` did.
 
 ### Merged runs: `bench report --merge`
@@ -543,7 +571,8 @@ from the first run that has it, and a later run of it must have been measured wi
 total bytes, else the runs disagree and nothing is written. The runs are ordered as the tools,
 tar before per file, so the baseline is the first tool of the first run. The date is the latest,
 `machine` that of the first run, and `merged` names every run with its day, its machine and the
-runs taken from it; the report shows them instead of the machine. The verdict of each tool is
+runs taken from it; the report shows them instead of the machine, and compares speeds
+(`vs equally fast`, **tier**) only between runs taken from the same run. The verdict of each tool is
 the worst of its runs taken, as `bench run` gives it. `scripts/ci.sh acceptance` merges the runs
 that every merged `values.json` under `results/` names again, in its order, and is red when
 `values.json` or `report.md` differs from the one kept.

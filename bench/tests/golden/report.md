@@ -39,28 +39,28 @@ Baseline of `vs baseline`: `zstd -19 --long=31` (files: all), `zstd -19 --long=3
 
 ### tar
 
-| tool                               |   files | original bytes | total bytes | ratio | bits/byte | vs baseline | pack s | unpack s | pack peak MiB | unpack peak MiB |                                bit-exact |
-| :--------------------------------- | ------: | -------------: | ----------: | ----: | --------: | ----------: | -----: | -------: | ------------: | --------------: | ---------------------------------------: |
-| zstd -19 --long=31                 |     all |        1000000 |      100000 | 10.00 |     0.800 |        1.00 |  2.500 |    0.125 |         100.0 |             8.0 |                                      yes |
-| xz -9e                             |     all |        1000000 |       80000 | 12.50 |     0.640 |        1.25 | 30.000 |    1.500 |          93.8 |            10.0 |                                      yes |
-| zstd -19 --long=31 (measure split) | measure |         200000 |       25000 |  8.00 |     1.000 |        1.00 |  0.500 |    0.031 |          20.0 |             2.0 |                                      yes |
-| zstd -19 --long=31 -D 110 KiB      | measure |         200000 |       20000 | 10.00 |     0.800 |        1.25 |  0.750 |    0.047 |          30.0 |             3.0 |                                      yes |
-| zli --profile serial -l 9          |     all |        1000000 |       90000 | 11.11 |     0.720 |        1.11 |  4.000 |    0.500 |          80.0 |            16.0 |                                      yes |
-| zli --profile lz (trained)         | measure |         200000 |             |       |           |             |        |          |               |                 | failed: train: ended with exit status: 1 |
-| bench proto, zstd -19 per stream   |     all |        1000000 |       90000 | 11.11 |     0.720 |        1.11 |  1.250 |    0.125 |         100.0 |             8.0 |                                      yes |
+| tool                               |   files | original bytes | total bytes | ratio | bits/byte | vs baseline | vs equally fast | pack s | unpack s | pack MB/s | unpack MB/s |    tier | pack peak MiB | unpack peak MiB |                                bit-exact |
+| :--------------------------------- | ------: | -------------: | ----------: | ----: | --------: | ----------: | --------------: | -----: | -------: | --------: | ----------: | ------: | ------------: | --------------: | ---------------------------------------: |
+| zstd -19 --long=31                 |     all |        1000000 |      100000 | 10.00 |     0.800 |        1.00 |               - |  2.500 |    0.125 |      0.40 |        8.00 |    read |         100.0 |             8.0 |                                      yes |
+| xz -9e                             |     all |        1000000 |       80000 | 12.50 |     0.640 |        1.25 |            1.13 | 30.000 |    1.500 |      0.03 |        0.67 | archive |          93.8 |            10.0 |                                      yes |
+| zstd -19 --long=31 (measure split) | measure |         200000 |       25000 |  8.00 |     1.000 |        1.00 |               - |  0.500 |    0.031 |      0.40 |        6.40 |    read |          20.0 |             2.0 |                                      yes |
+| zstd -19 --long=31 -D 110 KiB      | measure |         200000 |       20000 | 10.00 |     0.800 |        1.25 |            1.25 |  0.750 |    0.047 |      0.27 |        4.27 |    read |          30.0 |             3.0 |                                      yes |
+| zli --profile serial -l 9          |     all |        1000000 |       90000 | 11.11 |     0.720 |        1.11 |            1.11 |  4.000 |    0.500 |      0.25 |        2.00 |    read |          80.0 |            16.0 |                                      yes |
+| zli --profile lz (trained)         | measure |         200000 |             |       |           |             |                 |        |          |           |             |         |               |                 | failed: train: ended with exit status: 1 |
+| bench proto, zstd -19 per stream   |     all |        1000000 |       90000 | 11.11 |     0.720 |        1.11 |               - |  1.250 |    0.125 |      0.80 |        8.00 |    read |         100.0 |             8.0 |                                      yes |
 
 ### per-file
 
-| tool                               |   files | original bytes | total bytes | ratio | bits/byte | vs baseline | pack s | unpack s | pack peak MiB | unpack peak MiB |                                bit-exact |
-| :--------------------------------- | ------: | -------------: | ----------: | ----: | --------: | ----------: | -----: | -------: | ------------: | --------------: | ---------------------------------------: |
-| zstd -19 --long=31                 |     all |        1000000 |      120000 |  8.33 |     0.960 |        1.00 |  2.750 |    0.250 |          50.0 |             4.0 |                                      yes |
-| xz -9e                             |     all |        1000000 |       95000 | 10.53 |     0.760 |        1.26 | 31.500 |    1.750 |          46.9 |             5.0 |                                      yes |
-| zstd -19 --long=31 (measure split) | measure |         200000 |       30000 |  6.67 |     1.200 |        1.00 |  0.625 |    0.062 |          10.0 |             1.0 |                                      yes |
-| zstd -19 --long=31 -D 110 KiB      | measure |         200000 |       21000 |  9.52 |     0.840 |        1.43 |  0.875 |    0.078 |          15.0 |             1.5 |                                      yes |
-| zli --profile serial -l 9          |     all |        1000000 |      110000 |  9.09 |     0.880 |        1.09 |  4.500 |    0.625 |          40.0 |             8.0 |                               json-equal |
-| zli --profile lz (trained)         | measure |         200000 |             |       |           |             |        |          |               |                 | failed: train: ended with exit status: 1 |
-| clp-s --compression-level 19       |     all |        1000000 |       60000 | 15.83 |     0.505 |        1.90 |  6.000 |    3.000 |         200.0 |           150.0 |                            no (1 failed) |
-| bench proto, zstd -19 per stream   |     all |        1000000 |      107000 |  9.35 |     0.856 |        1.12 |  1.500 |    0.250 |          50.0 |             4.0 |                                      yes |
+| tool                               |   files | original bytes | total bytes | ratio | bits/byte | vs baseline | vs equally fast | pack s | unpack s | pack MB/s | unpack MB/s |    tier | pack peak MiB | unpack peak MiB |                                bit-exact |
+| :--------------------------------- | ------: | -------------: | ----------: | ----: | --------: | ----------: | --------------: | -----: | -------: | --------: | ----------: | ------: | ------------: | --------------: | ---------------------------------------: |
+| zstd -19 --long=31                 |     all |        1000000 |      120000 |  8.33 |     0.960 |        1.00 |               - |  2.750 |    0.250 |      0.36 |        4.00 |    read |          50.0 |             4.0 |                                      yes |
+| xz -9e                             |     all |        1000000 |       95000 | 10.53 |     0.760 |        1.26 |            1.26 | 31.500 |    1.750 |      0.03 |        0.57 |    read |          46.9 |             5.0 |                                      yes |
+| zstd -19 --long=31 (measure split) | measure |         200000 |       30000 |  6.67 |     1.200 |        1.00 |               - |  0.625 |    0.062 |      0.32 |        3.20 |    read |          10.0 |             1.0 |                                      yes |
+| zstd -19 --long=31 -D 110 KiB      | measure |         200000 |       21000 |  9.52 |     0.840 |        1.43 |            1.43 |  0.875 |    0.078 |      0.23 |        2.56 |    read |          15.0 |             1.5 |                                      yes |
+| zli --profile serial -l 9          |     all |        1000000 |      110000 |  9.09 |     0.880 |        1.09 |            1.09 |  4.500 |    0.625 |      0.22 |        1.60 |    read |          40.0 |             8.0 |                               json-equal |
+| zli --profile lz (trained)         | measure |         200000 |             |       |           |             |                 |        |          |           |             |         |               |                 | failed: train: ended with exit status: 1 |
+| clp-s --compression-level 19       |     all |        1000000 |       60000 | 15.83 |     0.505 |        1.90 |            1.90 |  6.000 |    3.000 |      0.16 |        0.32 | archive |         200.0 |           150.0 |                            no (1 failed) |
+| bench proto, zstd -19 per stream   |     all |        1000000 |      107000 |  9.35 |     0.856 |        1.12 |               - |  1.500 |    0.250 |      0.67 |        4.00 |    read |          50.0 |             4.0 |                                      yes |
 
 ## Base64 images
 
@@ -130,7 +130,9 @@ Every tool was measured again on the files with every image emptied: its base64 
 - **ratio**: (original bytes - bytes of failed files) / total bytes.
 - **bits/byte**: total bytes * 8 / (original bytes - bytes of failed files), the bits spent on each byte of the files; lower is better.
 - **vs baseline**: the ratio over the ratio of the baseline in the same mode on the same files; 2.00 is half the size of the baseline.
-- **s**: wall-clock seconds. **peak MiB**: the largest resident set (GNU time).
+- **vs equally fast**: the ratio over the ratio of the smallest other third-party tool (not `bench proto`) that packed the same files in the same mode at least as fast, per byte, in the same run, and gave every file back byte-identical; above 1.00 is smaller than every such tool. `-`: no such tool.
+- **s**: wall-clock seconds. **MB/s**: (original bytes - bytes of failed files) / s, in 1,000,000 bytes per second. **peak MiB**: the largest resident set (GNU time).
+- **tier**: `read` when the run takes at most 10 times as long to unpack as the baseline in the same mode on the same files, per byte, in the same run; else `archive`. `-`: no such baseline.
 - **bit-exact**: per run, `yes` when every file came back byte-identical, `json-equal` when every other file came back with the same JSON records, else `no`. `(N failed)`: N files failed to pack or unpack and are left out of the sizes and times. `failed: ...`: the step that failed; the run has no numbers.
 - **packed bytes per kind of stream**: what a prototype reports about its packed output: the skeletons of the lines, the value streams, the store of long strings, the code streams, the fallback lines, the tar frame and the index, each with its framing, so they add up to the packed bytes (the dictionary not included); their share of it in parentheses.
 - **matches**: counted by the search of each tool, which counts different things; compare search times within a mode, and counts only between runs of the same tool.

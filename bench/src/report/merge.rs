@@ -144,13 +144,16 @@ fn take(
                 tool.modes.push(pair.0.mode);
                 tool.bit_exact = tool.bit_exact.max(verdict);
             });
-        source
-            .taken
-            .push(format!("{} ({})", pair.0.tool, pair.0.mode.name()));
+        source.taken.push(label(&pair.0));
         pairs.push(pair);
     }
     merged.merged.push(source);
     Ok(())
+}
+
+/// A run as `merged` names it among the runs taken from a run: `<tool> (<mode>)`.
+pub(super) fn label(run: &Run) -> String {
+    format!("{} ({})", run.tool, run.mode.name())
 }
 
 /// The same entry of the list, whatever its modes and its verdict.

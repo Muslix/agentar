@@ -7,6 +7,7 @@
 mod merge;
 mod readme;
 mod render;
+mod speed;
 
 use std::fmt::Display;
 use std::fs;

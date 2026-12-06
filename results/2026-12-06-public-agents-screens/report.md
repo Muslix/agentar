@@ -48,30 +48,30 @@ Baseline of `vs baseline`: `zstd -19 --long=31` (files: all), `zstd -19 --long=3
 
 ### tar
 
-| tool                                                   |   files | original bytes | total bytes | ratio | bits/byte | vs baseline |   pack s | unpack s | pack peak MiB | unpack peak MiB | bit-exact |
-| :----------------------------------------------------- | ------: | -------------: | ----------: | ----: | --------: | ----------: | -------: | -------: | ------------: | --------------: | --------: |
-| zstd -19 --long=31                                     |     all |      603471354 |   244002232 |  2.47 |     3.235 |        1.00 |  180.350 |    0.777 |        1252.2 |           579.7 |       yes |
-| zli --profile serial -l 9                              |     all |      603471354 |   266196885 |  2.27 |     3.529 |        0.92 |    6.908 |    2.077 |        1203.4 |           870.0 |       yes |
-| bench proto, zstd -19 per stream                       |     all |      603471354 |   236719182 |  2.55 |     3.138 |        1.03 |   98.949 |    3.059 |        3123.5 |          2515.5 |       yes |
-| bench proto deltas, zstd -19 per stream                |     all |      603471354 |   236673575 |  2.55 |     3.137 |        1.03 |  103.811 |    2.950 |        3165.6 |          2522.4 |       yes |
-| zstd -19 --long=31 (measure split)                     | measure |      144387621 |    65331069 |  2.21 |     3.620 |        1.00 |   39.917 |    0.168 |         408.9 |           141.9 |       yes |
-| zli --profile lz (trained)                             | measure |      144387621 |    67595747 |  2.14 |     3.745 |        0.97 |    2.703 |    0.432 |         387.3 |           242.1 |       yes |
-| bench proto lz, best of zstd, LZMA2, brotli per stream |     all |      603471354 |   234842001 |  2.57 |     3.113 |        1.04 |  970.264 |    4.042 |        4954.0 |          2535.4 |       yes |
-| bench proto cm, context mixing per kind of stream      |     all |      603471354 |   230937077 |  2.61 |     3.061 |        1.06 | 1439.885 |  729.856 |        3502.0 |          2540.3 |       yes |
+| tool                                                   |   files | original bytes | total bytes | ratio | bits/byte | vs baseline | vs equally fast |   pack s | unpack s | pack MB/s | unpack MB/s | tier | pack peak MiB | unpack peak MiB | bit-exact |
+| :----------------------------------------------------- | ------: | -------------: | ----------: | ----: | --------: | ----------: | --------------: | -------: | -------: | --------: | ----------: | ---: | ------------: | --------------: | --------: |
+| zstd -19 --long=31                                     |     all |      603471354 |   244002232 |  2.47 |     3.235 |        1.00 |            1.09 |  180.350 |    0.777 |      3.35 |      776.97 | read |        1252.2 |           579.7 |       yes |
+| zli --profile serial -l 9                              |     all |      603471354 |   266196885 |  2.27 |     3.529 |        0.92 |               - |    6.908 |    2.077 |     87.36 |      290.51 | read |        1203.4 |           870.0 |       yes |
+| bench proto, zstd -19 per stream                       |     all |      603471354 |   236719182 |  2.55 |     3.138 |        1.03 |            1.12 |   98.949 |    3.059 |      6.10 |      197.25 | read |        3123.5 |          2515.5 |       yes |
+| bench proto deltas, zstd -19 per stream                |     all |      603471354 |   236673575 |  2.55 |     3.137 |        1.03 |               - |  103.811 |    2.950 |      5.81 |      204.56 |    - |        3165.6 |          2522.4 |       yes |
+| zstd -19 --long=31 (measure split)                     | measure |      144387621 |    65331069 |  2.21 |     3.620 |        1.00 |            1.03 |   39.917 |    0.168 |      3.62 |      859.95 | read |         408.9 |           141.9 |       yes |
+| zli --profile lz (trained)                             | measure |      144387621 |    67595747 |  2.14 |     3.745 |        0.97 |               - |    2.703 |    0.432 |     53.43 |      334.27 | read |         387.3 |           242.1 |       yes |
+| bench proto lz, best of zstd, LZMA2, brotli per stream |     all |      603471354 |   234842001 |  2.57 |     3.113 |        1.04 |               - |  970.264 |    4.042 |      0.62 |      149.30 |    - |        4954.0 |          2535.4 |       yes |
+| bench proto cm, context mixing per kind of stream      |     all |      603471354 |   230937077 |  2.61 |     3.061 |        1.06 |               - | 1439.885 |  729.856 |      0.42 |        0.83 |    - |        3502.0 |          2540.3 |       yes |
 
 ### per-file
 
-| tool                                                   |   files | original bytes | total bytes | ratio | bits/byte | vs baseline |   pack s | unpack s | pack peak MiB | unpack peak MiB |  bit-exact |
-| :----------------------------------------------------- | ------: | -------------: | ----------: | ----: | --------: | ----------: | -------: | -------: | ------------: | --------------: | ---------: |
-| zstd -19 --long=31                                     |     all |      603471354 |   255801988 |  2.36 |     3.391 |        1.00 |  128.501 |    1.170 |         262.1 |            71.0 |        yes |
-| zli --profile serial -l 9                              |     all |      603471354 |   267337886 |  2.26 |     3.544 |        0.96 |    7.743 |    2.109 |         188.2 |           156.0 |        yes |
-| bench proto, zstd -19 per stream                       |     all |      603471354 |   249527622 |  2.42 |     3.308 |        1.03 |   76.761 |    3.041 |         416.2 |           310.0 |        yes |
-| bench proto deltas, zstd -19 per stream                |     all |      603471354 |   249500536 |  2.42 |     3.308 |        1.03 |   81.266 |    3.002 |         417.2 |           310.1 |        yes |
-| clp-s --compression-level 19                           |     all |      603471354 |   284669900 |  2.12 |     3.774 |        0.90 |  202.245 |    3.893 |         618.2 |           193.0 | json-equal |
-| zstd -19 --long=31 (measure split)                     | measure |      144387621 |    66027119 |  2.19 |     3.658 |        1.00 |   27.433 |    0.275 |         143.7 |            34.1 |        yes |
-| zli --profile lz (trained)                             | measure |      144387621 |    67317761 |  2.14 |     3.730 |        0.98 |    2.930 |    0.504 |         155.4 |            84.0 |        yes |
-| bench proto lz, best of zstd, LZMA2, brotli per stream |     all |      603471354 |   247157363 |  2.44 |     3.276 |        1.03 |  584.116 |    5.424 |        1025.9 |           347.7 |        yes |
-| bench proto cm, context mixing per kind of stream      |     all |      603471354 |   241077081 |  2.50 |     3.196 |        1.06 | 1547.698 |  779.793 |         440.4 |           339.3 |        yes |
+| tool                                                   |   files | original bytes | total bytes | ratio | bits/byte | vs baseline | vs equally fast |   pack s | unpack s | pack MB/s | unpack MB/s | tier | pack peak MiB | unpack peak MiB |  bit-exact |
+| :----------------------------------------------------- | ------: | -------------: | ----------: | ----: | --------: | ----------: | --------------: | -------: | -------: | --------: | ----------: | ---: | ------------: | --------------: | ---------: |
+| zstd -19 --long=31                                     |     all |      603471354 |   255801988 |  2.36 |     3.391 |        1.00 |            1.05 |  128.501 |    1.170 |      4.70 |      516.00 | read |         262.1 |            71.0 |        yes |
+| zli --profile serial -l 9                              |     all |      603471354 |   267337886 |  2.26 |     3.544 |        0.96 |               - |    7.743 |    2.109 |     77.94 |      286.09 | read |         188.2 |           156.0 |        yes |
+| bench proto, zstd -19 per stream                       |     all |      603471354 |   249527622 |  2.42 |     3.308 |        1.03 |            1.07 |   76.761 |    3.041 |      7.86 |      198.46 | read |         416.2 |           310.0 |        yes |
+| bench proto deltas, zstd -19 per stream                |     all |      603471354 |   249500536 |  2.42 |     3.308 |        1.03 |               - |   81.266 |    3.002 |      7.43 |      201.04 |    - |         417.2 |           310.1 |        yes |
+| clp-s --compression-level 19                           |     all |      603471354 |   284669900 |  2.12 |     3.774 |        0.90 |               - |  202.245 |    3.893 |      2.98 |      155.00 |    - |         618.2 |           193.0 | json-equal |
+| zstd -19 --long=31 (measure split)                     | measure |      144387621 |    66027119 |  2.19 |     3.658 |        1.00 |            1.02 |   27.433 |    0.275 |      5.26 |      524.49 | read |         143.7 |            34.1 |        yes |
+| zli --profile lz (trained)                             | measure |      144387621 |    67317761 |  2.14 |     3.730 |        0.98 |               - |    2.930 |    0.504 |     49.28 |      286.42 | read |         155.4 |            84.0 |        yes |
+| bench proto lz, best of zstd, LZMA2, brotli per stream |     all |      603471354 |   247157363 |  2.44 |     3.276 |        1.03 |               - |  584.116 |    5.424 |      1.03 |      111.25 |    - |        1025.9 |           347.7 |        yes |
+| bench proto cm, context mixing per kind of stream      |     all |      603471354 |   241077081 |  2.50 |     3.196 |        1.06 |               - | 1547.698 |  779.793 |      0.39 |        0.77 |    - |         440.4 |           339.3 |        yes |
 
 ## Base64 images
 
@@ -149,7 +149,9 @@ Every tool was measured again on the files with every image emptied: its base64 
 - **ratio**: (original bytes - bytes of failed files) / total bytes.
 - **bits/byte**: total bytes * 8 / (original bytes - bytes of failed files), the bits spent on each byte of the files; lower is better.
 - **vs baseline**: the ratio over the ratio of the baseline in the same mode on the same files; 2.00 is half the size of the baseline.
-- **s**: wall-clock seconds. **peak MiB**: the largest resident set (GNU time).
+- **vs equally fast**: the ratio over the ratio of the smallest other third-party tool (not `bench proto`) that packed the same files in the same mode at least as fast, per byte, in the same run, and gave every file back byte-identical; above 1.00 is smaller than every such tool. `-`: no such tool.
+- **s**: wall-clock seconds. **MB/s**: (original bytes - bytes of failed files) / s, in 1,000,000 bytes per second. **peak MiB**: the largest resident set (GNU time).
+- **tier**: `read` when the run takes at most 10 times as long to unpack as the baseline in the same mode on the same files, per byte, in the same run; else `archive`. `-`: no such baseline.
 - **bit-exact**: per run, `yes` when every file came back byte-identical, `json-equal` when every other file came back with the same JSON records, else `no`. `(N failed)`: N files failed to pack or unpack and are left out of the sizes and times. `failed: ...`: the step that failed; the run has no numbers.
 - **packed bytes per kind of stream**: what a prototype reports about its packed output: the skeletons of the lines, the value streams, the store of long strings, the code streams, the fallback lines, the tar frame and the index, each with its framing, so they add up to the packed bytes (the dictionary not included); their share of it in parentheses.
 - **matches**: counted by the search of each tool, which counts different things; compare search times within a mode, and counts only between runs of the same tool.
