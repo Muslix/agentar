@@ -261,3 +261,92 @@ fn readme_and_the_whole_test_set_need_each_other() {
     }
     assert_eq!(fs::read_to_string(dir.0.join("README.md")).unwrap(), README);
 }
+
+/// Two runs: the golden values as one, and the same values with only the first run of zstd.
+fn merge_dirs(name: &str) -> (Dir, Dir, Dir) {
+    let whole = golden("report-values.json");
+    let mut values: serde_json::Value = serde_json::from_str(&whole).unwrap();
+    values["tools"] = serde_json::json!([values["tools"][0].clone()]);
+    values["tools"][0]["modes"] = serde_json::json!(["tar"]);
+    values["runs"] = serde_json::json!([values["runs"][0].clone()]);
+    values["runs_without_images"] = serde_json::json!([values["runs_without_images"][0].clone()]);
+    let part = Dir::new(&format!("{name}-zstd"), Some(&values.to_string()));
+    let all = Dir::new(&format!("{name}-all"), Some(&whole));
+    let out = Dir::new(&format!("{name}-out"), None);
+    (part, all, out)
+}
+
+#[test]
+fn merged_runs_give_one_values_json_and_its_report() {
+    let (part, all, out) = merge_dirs("merge");
+    let target = out.0.join("merged");
+    let result = report_in(
+        &out,
+        &[
+            target.to_str().unwrap(),
+            "--merge",
+            part.0.to_str().unwrap(),
+            all.0.to_str().unwrap(),
+        ],
+    );
+    assert!(result.status.success(), "{result:?}");
+    let report = String::from_utf8(result.stdout).unwrap();
+    assert_eq!(
+        fs::read_to_string(target.join("report.md")).unwrap(),
+        report
+    );
+    let values: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(target.join("values.json")).unwrap()).unwrap();
+    let taken = &values["merged"][0]["taken"];
+    assert_eq!(taken, &serde_json::json!(["zstd -19 --long=31 (tar)"]));
+    assert_eq!(values["runs"].as_array().unwrap().len(), 15);
+    assert!(
+        report.contains("Merged by `bench report --merge`"),
+        "{report}"
+    );
+}
+
+#[test]
+fn runs_that_cannot_be_merged_are_an_error() {
+    let (part, all, out) = merge_dirs("unmerged");
+    let result = report_in(
+        &out,
+        &[
+            out.0.to_str().unwrap(),
+            "--merge",
+            part.0.to_str().unwrap(),
+            out.0.to_str().unwrap(),
+        ],
+    );
+    assert_eq!(result.status.code(), Some(1), "{result:?}");
+    let expected = format!(
+        "bench report: {}: No such file or directory (os error 2)\n",
+        out.0.join("values.json").display()
+    );
+    assert_eq!(String::from_utf8(result.stderr).unwrap(), expected);
+    fs::write(all.0.join("values.json"), golden("run-values.json")).unwrap();
+    let result = report_in(
+        &out,
+        &[
+            out.0.to_str().unwrap(),
+            "--merge",
+            part.0.to_str().unwrap(),
+            all.0.to_str().unwrap(),
+        ],
+    );
+    assert_eq!(result.status.code(), Some(1), "{result:?}");
+    let stderr = String::from_utf8(result.stderr).unwrap();
+    assert!(stderr.contains("another test set than"), "{stderr}");
+    let file = out.0.join("file");
+    fs::write(&file, "").unwrap();
+    let result = report_in(
+        &out,
+        &[
+            file.join("merged").to_str().unwrap(),
+            "--merge",
+            part.0.to_str().unwrap(),
+            part.0.to_str().unwrap(),
+        ],
+    );
+    assert_eq!(result.status.code(), Some(1), "{result:?}");
+}

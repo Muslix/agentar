@@ -39,6 +39,20 @@ pub struct Values {
     /// without images are then the files themselves.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub runs_without_images: Vec<Run>,
+    /// The runs these values were merged from by `bench report --merge`, in the order given.
+    /// Empty, and absent from `values.json`, for the values of one `bench run`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub merged: Vec<Source>,
+}
+
+/// One run that merged values come from: its directory, its day, its machine and the runs taken
+/// from it, as `<tool> (<mode>)`.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+pub struct Source {
+    pub run: String,
+    pub date: String,
+    pub machine: Machine,
+    pub taken: Vec<String>,
 }
 
 /// The base64 images of the test set: of all files and of the measure split.
@@ -60,7 +74,7 @@ pub struct Machine {
 }
 
 /// How the test set was split for training.
-#[derive(Debug, Deserialize, Serialize)]
+#[derive(Debug, PartialEq, Eq, Deserialize, Serialize)]
 pub struct SplitInfo {
     pub seed: String,
     pub measure_percent: usize,
@@ -530,11 +544,7 @@ mod tests {
             format: FORMAT,
             testset: "demo|set".to_owned(),
             date: "2026-12-04".to_owned(),
-            machine: Machine {
-                cpu: Some("Invented CPU".to_owned()),
-                logical_cores: 4,
-                memory_kib: Some(8_000_000),
-            },
+            machine: machine(),
             split: SplitInfo::of(&[10, 20], &[30]),
             inputs_changed: 0,
             tools: vec![ToolInfo {
@@ -585,6 +595,15 @@ mod tests {
             }),
             images: Some(images()),
             runs_without_images: vec![run_without_images()],
+            merged: Vec::new(),
+        }
+    }
+
+    fn machine() -> Machine {
+        Machine {
+            cpu: Some("Invented CPU".to_owned()),
+            logical_cores: 4,
+            memory_kib: Some(8_000_000),
         }
     }
 

@@ -1,24 +1,28 @@
 //! `bench report`: reads the `values.json` of one `bench run` and writes the report next to it,
 //! `report.md`; with `--readme`, reads the `values.json` of the run on the subset and of the run
-//! on the whole test set and writes the benchmark block of the README and its charts instead.
-//! Every number in them is from `values.json`.
+//! on the whole test set and writes the benchmark block of the README and its charts instead;
+//! with `--merge`, merges the `values.json` of several runs into one and writes it with its
+//! report. Every number in them is from `values.json`.
 
+mod merge;
 mod readme;
 mod render;
 
 use std::fmt::Display;
 use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 
-use crate::run::{FORMAT, Values};
+use crate::run::{FORMAT, Values, json};
 
 /// Arguments of `bench report`.
 #[derive(Debug, Clone, PartialEq, Eq, clap::Args)]
 pub struct Args {
     /// Directory of one run, results/<DATE>-<TESTSET>/: holds the values.json of bench run;
-    /// with --readme, the run on the subset
+    /// with --readme, the run on the subset; with --merge, where the merged values.json and its
+    /// report.md go
     dir: PathBuf,
     /// With --readme: directory of the run on the whole test set
     #[arg(requires = "readme")]
@@ -28,6 +32,11 @@ pub struct Args {
     /// WHOLE, instead of report.md
     #[arg(long, value_name = "FILE", requires = "whole")]
     readme: Option<PathBuf>,
+    /// Merge the values.json of these runs on the same test set, in this order, into
+    /// DIR/values.json and write its report.md: each tool and mode from the first run that
+    /// has it, every run named with its machine
+    #[arg(long, value_name = "RUN", num_args = 2.., conflicts_with = "readme")]
+    merge: Vec<PathBuf>,
 }
 
 /// Reads `values.json` in the directory, writes `report.md` next to it and returns the report
@@ -36,6 +45,7 @@ pub struct Args {
 pub fn run(args: &Args) -> Result<String, String> {
     match (&args.readme, &args.whole) {
         (Some(file), Some(whole)) => readme(file, &args.dir, whole),
+        _ if !args.merge.is_empty() => merged(&args.dir, &args.merge),
         _ => write(&args.dir, &load(&args.dir)?),
     }
 }
@@ -84,6 +94,27 @@ fn readme(file: &Path, subset: &Path, whole: &Path) -> Result<String, String> {
     }
     at(file, fs::write(file, spliced))?;
     Ok(format!("{block}\n"))
+}
+
+/// Merges the values of the runs into `dir`/values.json, writes its report and returns it. A run
+/// is named by the name of its directory.
+fn merged(dir: &Path, runs: &[PathBuf]) -> Result<String, String> {
+    let mut parts = Vec::new();
+    for run in runs {
+        let name = run.file_name().unwrap_or(run.as_os_str());
+        parts.push((name.to_string_lossy().into_owned(), load(run)?));
+    }
+    let first = parts.remove(0);
+    let values = merge::merge(first, parts)?;
+    at(dir, save(dir, &values))?;
+    write(dir, &values)
+}
+
+/// Writes `values` to `dir`/values.json, making `dir` if needed.
+fn save(dir: &Path, values: &Values) -> io::Result<()> {
+    let text = json(values)?;
+    fs::create_dir_all(dir)?;
+    fs::write(dir.join("values.json"), text)
 }
 
 /// The values in `dir`/values.json.
