@@ -1,0 +1,163 @@
+{
+  "format": 1,
+  "testset": "public-agents-screens-png",
+  "date": "2026-12-06",
+  "machine": {
+    "cpu": "12th Gen Intel(R) Core(TM) i3-12100",
+    "logical_cores": 6,
+    "memory_kib": 32665952
+  },
+  "split": {
+    "seed": "agentar-split-1",
+    "measure_percent": 20,
+    "train_files": 431,
+    "train_bytes": 169517473,
+    "measure_files": 108,
+    "measure_bytes": 32937058
+  },
+  "inputs_changed": 0,
+  "tools": [
+    {
+      "name": "zstd -19 --long=31",
+      "version": "1.6.0",
+      "bit_exact": "yes",
+      "threads": 1,
+      "files": "all",
+      "modes": [
+        "tar",
+        "per-file"
+      ],
+      "train": null,
+      "pack": "zstd -q -19 --long=31 -T\"$THREADS\" \"$IN\" -o \"$OUT\"",
+      "unpack": "zstd -q -d --long=31 \"$IN\" -o \"$OUT\"",
+      "search": "rm -f \"$OUT.failed\"; { zstd -q -d -c --long=31 \"$IN\" || : > \"$OUT.failed\"; } | { grep -F -c error; test $? -le 1; } > \"$OUT\" && test ! -e \"$OUT.failed\""
+    },
+    {
+      "name": "preflate-container",
+      "version": "preflate-rs 0.8.0 4c1c8332eac4dd2b19fbd083907cab080cb017de",
+      "bit_exact": "yes",
+      "threads": 1,
+      "files": "all",
+      "modes": [
+        "per-file"
+      ],
+      "train": null,
+      "pack": "preflate-container pack \"$IN\" \"$OUT\"",
+      "unpack": "preflate-container unpack \"$IN\" \"$OUT\"",
+      "search": null
+    }
+  ],
+  "runs": [
+    {
+      "tool": "zstd -19 --long=31",
+      "mode": "tar",
+      "files": "all",
+      "file_count": 539,
+      "original_bytes": 202454531,
+      "threads": 1,
+      "packed_bytes": 185564213,
+      "dictionary_bytes": 0,
+      "total_bytes": 185564213,
+      "train_seconds": null,
+      "train_peak_kib": null,
+      "pack_seconds": 59.807947629,
+      "pack_peak_kib": 534508,
+      "unpack_seconds": 0.297118616,
+      "unpack_peak_kib": 202720,
+      "search_seconds": 0.255188051,
+      "search_peak_kib": 202720,
+      "search_count": 0,
+      "files_identical": 539,
+      "files_json_equal": 0,
+      "files_failed": 0,
+      "failed_bytes": 0,
+      "failure": null
+    },
+    {
+      "tool": "zstd -19 --long=31",
+      "mode": "per-file",
+      "files": "all",
+      "file_count": 539,
+      "original_bytes": 202454531,
+      "threads": 1,
+      "packed_bytes": 190100730,
+      "dictionary_bytes": 0,
+      "total_bytes": 190100730,
+      "train_seconds": null,
+      "train_peak_kib": null,
+      "pack_seconds": 26.206174038,
+      "pack_peak_kib": 99188,
+      "unpack_seconds": 1.348019726,
+      "unpack_peak_kib": 8932,
+      "search_seconds": 1.803908364,
+      "search_peak_kib": 9700,
+      "search_count": 0,
+      "files_identical": 539,
+      "files_json_equal": 0,
+      "files_failed": 0,
+      "failed_bytes": 0,
+      "failure": null
+    },
+    {
+      "tool": "preflate-container",
+      "mode": "per-file",
+      "files": "all",
+      "file_count": 539,
+      "original_bytes": 202454531,
+      "threads": 1,
+      "packed_bytes": 119102297,
+      "dictionary_bytes": 0,
+      "total_bytes": 119102297,
+      "train_seconds": null,
+      "train_peak_kib": null,
+      "pack_seconds": 133.186066511,
+      "pack_peak_kib": 137192,
+      "unpack_seconds": 19.368680687,
+      "unpack_peak_kib": 84040,
+      "search_seconds": null,
+      "search_peak_kib": null,
+      "search_count": null,
+      "files_identical": 539,
+      "files_json_equal": 0,
+      "files_failed": 0,
+      "failed_bytes": 0,
+      "failure": null
+    }
+  ],
+  "proto": {
+    "files": 539,
+    "files_bit_exact": 539,
+    "lines": 670235,
+    "fallback_lines": 670110,
+    "value_streams": 88,
+    "bytes": 202454531,
+    "skeleton_bytes": 670364,
+    "value_bytes": 270,
+    "fallback_bytes": 202454796,
+    "timestamps": 0,
+    "uuids": 0,
+    "code_bytes": 0,
+    "code_saved_bytes": 0,
+    "long_strings": 0,
+    "stored_strings": 0,
+    "store_bytes": 0,
+    "dedup_saved_bytes": 0,
+    "base64_strings": 0,
+    "base64_bytes": 0,
+    "base64_binary_bytes": 0,
+    "base64_png": 0,
+    "base64_jpeg": 0,
+    "base64_gif": 0,
+    "base64_webp": 0
+  },
+  "images": {
+    "all": {
+      "strings": 0,
+      "bytes": 0
+    },
+    "measure": {
+      "strings": 0,
+      "bytes": 0
+    }
+  }
+}

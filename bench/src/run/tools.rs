@@ -244,6 +244,36 @@ mod tests {
         }
     }
 
+    /// The lists of the images of the screens set (ADR 0039) start with the baseline as the
+    /// built-in list has it, and measure the image tools one file at a time: they take one
+    /// image, not a tar archive.
+    #[test]
+    fn the_lists_of_the_images_start_with_the_baseline_and_repack_per_file() {
+        let built_in = parse(BUILT_IN).expect("valid");
+        let lists = [
+            (
+                include_str!("../../../results/tools-public-agents-screens-png.json"),
+                vec!["preflate-container"],
+            ),
+            (
+                include_str!("../../../results/tools-public-agents-screens-jpeg.json"),
+                vec![
+                    "lepton_jpeg_util",
+                    "cjxl --lossless_jpeg=1",
+                    "preflate-container",
+                ],
+            ),
+        ];
+        for (list, repackers) in lists {
+            let tools = parse(list).expect("valid");
+            let (baseline, rest) = tools.split_first().expect("a baseline");
+            assert_eq!(*baseline, built_in[0]);
+            let names: Vec<&str> = rest.iter().map(|tool| tool.name.as_str()).collect();
+            assert_eq!(names, repackers);
+            assert!(rest.iter().all(|tool| tool.modes == [Mode::PerFile]));
+        }
+    }
+
     #[test]
     fn the_built_in_list_is_valid() {
         let tools = parse(BUILT_IN).expect("valid");
