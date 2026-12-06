@@ -79,6 +79,8 @@ prototypes with the two zstd baselines (about 30 minutes).
 | Tool | Files | What it is |
 | --- | --- | --- |
 | `zstd -19 --long=31` | all | the bar to beat; also searched (`zstd -d` piped into `grep`) |
+| `zstd -3 --long=31` | all | zstd's default level with the same window: packs many times faster |
+| `zstd -9 --long=31` | all | a middle level with the same window, between the two in speed and size |
 | `xz -9e` | all | the strongest common byte compressor |
 | `brotli -q 11 --large_window=30` | all | LZ77 with context-modelled literals, window of 1 GiB |
 | `bsc -b1024 -e2` | all | block sorting (BWT), blocks up to 1 GiB, adaptive coder |
@@ -100,6 +102,13 @@ prototypes with the two zstd baselines (about 30 minutes).
 | `bench proto lz, best of zstd, LZMA2, brotli per stream (measure split)` | measure | the same, on the files the dictionary is measured on |
 | `bench proto lz, best of zstd, LZMA2, brotli per stream -D 110 KiB` | measure | the same, zstd with one dictionary of at most 110 KiB trained on its streams |
 | `bench proto cm, context mixing per kind of stream` | all | prototype B: the streams of the prototype, those of a kind coded together by context mixing; no dictionary |
+
+zstd at levels 3 and 9 are points of comparison for speed: level 19 packs only a few MB/s, and
+each prototype is also compared with the smallest tool of the bar that packs at least as fast
+([ADR 0001](adr/0001-measure-before-building.md#addendum-2026-12-06-speed-read-and-archive-tier-archive-scenario),
+rule 2). On the subset they are measured with bsc and prototype 1 as
+[`results/tools-public-agents-subset-speed.json`](../results/tools-public-agents-subset-speed.json)
+(about 2 minutes, [report](../results/2026-12-06-public-agents-subset-speed/report.md)).
 
 OpenZL's trained compressor (`$DICT.zli`) is only needed to pack, so the `lz` entry writes an
 empty `$DICT` and its dictionary counts 0 bytes. Its training runs on one thread for at most

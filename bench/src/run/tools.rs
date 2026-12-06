@@ -274,6 +274,31 @@ mod tests {
         }
     }
 
+    /// The list of the speed points on the subset (LP-70): zstd at levels 19, 3 and 9, bsc and
+    /// prototype 1, each entry as the built-in list has it, the baseline first.
+    #[test]
+    fn the_speed_list_takes_its_entries_from_the_built_in_list() {
+        let built_in = parse(BUILT_IN).expect("valid");
+        let speed = parse(include_str!(
+            "../../../results/tools-public-agents-subset-speed.json"
+        ))
+        .expect("valid");
+        let names: Vec<&str> = speed.iter().map(|tool| tool.name.as_str()).collect();
+        assert_eq!(
+            names,
+            [
+                "zstd -19 --long=31",
+                "zstd -3 --long=31",
+                "zstd -9 --long=31",
+                "bsc -b1024 -e2",
+                "bench proto, zstd -19 per stream",
+            ]
+        );
+        for tool in &speed {
+            assert!(built_in.contains(tool), "{}", tool.name);
+        }
+    }
+
     #[test]
     fn the_built_in_list_is_valid() {
         let tools = parse(BUILT_IN).expect("valid");
@@ -282,6 +307,8 @@ mod tests {
             names,
             [
                 "zstd -19 --long=31",
+                "zstd -3 --long=31",
+                "zstd -9 --long=31",
                 "xz -9e",
                 "brotli -q 11 --large_window=30",
                 "bsc -b1024 -e2",
@@ -316,7 +343,7 @@ mod tests {
             ["zstd -19 --long=31", "clp-s --compression-level 19"]
         );
         // clp-s writes the records of all files into one file, so it runs file by file only.
-        let clp = tools.get(11).expect("clp-s");
+        let clp = tools.get(13).expect("clp-s");
         assert_eq!(clp.modes, [Mode::PerFile]);
         assert_eq!(tools[0].modes, Mode::both());
     }
