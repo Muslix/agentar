@@ -2,7 +2,7 @@
 //! `bench report --merge`: a list that takes longer than one run is measured as several shorter
 //! lists, perhaps on other machines, and read as one again. Pure.
 
-use std::mem;
+use std::{mem, slice};
 
 use crate::run::{BitExact, Mode, Outcome, Run, Source, ToolInfo, Values};
 
@@ -18,9 +18,9 @@ type Pair = (Run, Option<Run>);
 /// for its modes. Each tool and mode takes its run, with and without images, from the first
 /// run that has it; a later one must have been measured with the same total bytes, with and
 /// without images, else the runs disagree. The runs are ordered as the tools, tar before per
-/// file; the verdict of each tool is the worst of the runs its runs were taken from. The date is the latest, the
-/// machine that of the first run, and `merged` names every run with its day, its machine and
-/// the runs taken from it.
+/// file; the verdict of each tool is the worst of its runs taken, as `bench run` gives it. The
+/// date is the latest, the machine that of the first run, and `merged` names every run with
+/// its day, its machine and the runs taken from it.
 pub fn merge(first: Part, rest: Vec<Part>) -> Result<Values, String> {
     let (first_name, mut merged) = first;
     usable(&first_name, &merged)?;
@@ -103,10 +103,6 @@ fn take(
     pairs: &mut Vec<Pair>,
     (mut source, tools, runs, without): (Source, Vec<ToolInfo>, Vec<Run>, Vec<Run>),
 ) -> Result<(), String> {
-    let verdicts: Vec<(String, Option<BitExact>)> = tools
-        .iter()
-        .map(|tool| (tool.name.clone(), tool.bit_exact))
-        .collect();
     for tool in tools {
         match merged.tools.iter().find(|known| known.name == tool.name) {
             Some(known) if !same_entry(known, &tool) => {
@@ -140,10 +136,7 @@ fn take(
             }
             continue;
         }
-        let verdict = verdicts
-            .iter()
-            .find(|(name, _)| *name == pair.0.tool)
-            .and_then(|(_, verdict)| *verdict);
+        let verdict = BitExact::of(slice::from_ref(&pair.0));
         let tools = merged.tools.iter_mut();
         tools
             .filter(|tool| tool.name == pair.0.tool)

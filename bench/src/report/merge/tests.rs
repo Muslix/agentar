@@ -175,3 +175,30 @@ fn a_failed_run_twice_does_not_agree() {
          earlier run"
     );
 }
+
+#[test]
+fn the_verdict_is_that_of_the_runs_taken() {
+    // The tar run of zstd comes from the first list; the second one agrees in its bytes but
+    // gave a file back only as the same JSON, which its own verdict counts.
+    let (first, mut rest) = parts();
+    let later = &mut rest[0].1;
+    if let Outcome::Measured(measured) = &mut later.runs[0].outcome {
+        measured.files_identical -= 1;
+        measured.files_json_equal += 1;
+    }
+    later.tools[0].bit_exact = Some(BitExact::JsonEqual);
+    // xz failed to pack file by file in the second list.
+    let xz = later.runs.iter_mut().find(|run| run.tool == "xz -9e");
+    xz.expect("xz per file").outcome = Outcome::Failed {
+        error: "pack: ended with exit status: 1".to_owned(),
+        lost: true,
+    };
+    let merged = merge(first, rest).expect("merged");
+    let verdict = |name: &str| {
+        let tool = merged.tools.iter().find(|tool| tool.name == name);
+        tool.expect(name).bit_exact
+    };
+    assert_eq!(verdict("zstd -19 --long=31"), Some(BitExact::Yes));
+    assert_eq!(verdict("xz -9e"), Some(BitExact::No));
+    assert_eq!(verdict("zli --profile lz (trained)"), None);
+}
