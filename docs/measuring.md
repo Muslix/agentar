@@ -339,11 +339,12 @@ out of these logs with `bench proto images`: [analysis.md](analysis.md#lossless-
 
 Every prototype packs through one interface
 ([ADR 0025](adr/0025-one-interface-for-the-prototypes-and-their-bytes-per-stream.md)):
-`bench proto pack --prototype NAME [--dict FILE] [--level N] [--streams FILE] IN OUT`, `bench proto unpack
---prototype NAME [--dict FILE] IN OUT` and `bench proto train --prototype NAME SAMPLES DICT`;
-`bench proto pack --help` lists the names. With `--streams`, pack writes its packed bytes per
-kind of stream as JSON; the built-in entries pass `$STREAMS`, so their runs in `values.json`
-have them (see `streams` below).
+`bench proto pack --prototype NAME [--dict FILE] [--level N] [--streams FILE] [--timings FILE] IN
+OUT`, `bench proto unpack --prototype NAME [--dict FILE] [--timings FILE] IN OUT` and
+`bench proto train --prototype NAME SAMPLES DICT`; `bench proto pack --help` lists the names.
+With `--streams`, pack writes its packed bytes per kind of stream as JSON; the built-in entries
+pass `$STREAMS`, so their runs in `values.json` have them (see `streams` below). `--timings`
+writes the time of each step, for prototype 1 only (see [Time per step](#time-per-step)).
 
 Prototype 1, `fields-zstd`, splits its input as `bench proto <dir>` does
 ([ADR 0019](adr/0019-field-streams-on-bytes.md),
@@ -409,6 +410,88 @@ the built-in list has it only on all files; the measure split and the two varian
 [`results/tools-public-agents-subset-cm.json`](../results/tools-public-agents-subset-cm.json),
 the list of its measurement. Packing codes, then decodes again to compare, so it
 takes about twice as long as unpacking.
+
+### Time per step
+
+`bench proto pack --timings FILE` and `bench proto unpack --timings FILE` write the time each
+step of prototype 1 takes as JSON, numbers only: per step its `seconds` and its `share` of the
+total, then `total_seconds`, `clock_reads` and `clock_seconds`. Other prototypes refuse
+`--timings`. The steps of packing:
+
+| step | what it times |
+| :--- | :--- |
+| `read` | reading the input and the dictionary |
+| `split` | the tar members joined to one text; every line split into skeleton and values and filled again to check that it comes back (the line check); every value put into the stream of its path |
+| `codes` | every value that is no long string tried as a UUID or timestamp, and coded when it is one |
+| `store` | every long string found again by its BLAKE3 and replaced by a reference |
+| `checksum` | the BLAKE3 of the whole text |
+| `base64` | the store written as its streams: every entry searched for base64, which is decoded |
+| `compress` | the index built and every frame compressed with zstd |
+| `check` | the packed bytes unpacked again in memory and compared with the input |
+| `write` | writing the packed file (and `--streams`) |
+
+Unpacking has the counterparts: `read`, `decompress` (every zstd frame), `base64` (the entries
+of the store read back, base64 encoded again), `store` (every entry hashed with BLAKE3 into the
+lookup of the store, and every value that is no code taken from the store or as written), `join` (the index read, every skeleton
+filled, the files cut out and the tar put together), `codes` (every UUID and timestamp decoded),
+`checksum` and `write`. Prototype 1 keeps no checksum in its packed file: with `--timings`,
+unpack takes the BLAKE3 of the unpacked file only to time what checking one would cost.
+
+Split, codes and store take turns value by value, so the timer reads the clock two or three
+times per value: about 1.7 million times on the subset. Before it starts, it reads the clock
+1000 times to estimate what one read costs; `clock_seconds` is that estimate times the reads,
+spread over the steps they timed. The clock is the one `bench run` measures with; the pure
+code gets it passed in.
+
+Measured on the subset as one tar, at zstd level 3 and 19, two runs each (the four `timed`
+entries of
+[`results/tools-public-agents-subset-timings.json`](../results/tools-public-agents-subset-timings.json),
+under a minute):
+
+```sh
+scripts/bench-image.sh --run public-agents-subset results/tools-public-agents-subset-timings.json
+```
+
+The entries write their JSON to `results/timings/`; they are kept next to the
+[report](../results/2026-12-06-public-agents-subset-timings/report.md) of the run, in
+[`timings/`](../results/2026-12-06-public-agents-subset-timings/timings/). The times of a
+shared machine vary, so only shares are compared here. Share of each step in packing:
+
+| step | level 3, run 1 | level 3, run 2 | level 19, run 1 | level 19, run 2 |
+| :--- | ---: | ---: | ---: | ---: |
+| read | 2.4 % | 2.2 % | 0.4 % | 0.3 % |
+| split | 27.0 % | 27.3 % | 3.2 % | 3.2 % |
+| codes | 5.5 % | 5.5 % | 0.6 % | 0.7 % |
+| store | 4.8 % | 5.0 % | 0.6 % | 0.6 % |
+| checksum | 2.0 % | 2.0 % | 0.2 % | 0.2 % |
+| base64 | 18.6 % | 17.3 % | 2.1 % | 2.0 % |
+| compress | 13.5 % | 13.5 % | 90.0 % | 90.2 % |
+| check | 25.7 % | 27.0 % | 2.9 % | 2.8 % |
+| write | 0.4 % | 0.3 % | 0.0 % | 0.0 % |
+
+In unpacking (the level does not matter; each column is the unpack of the pack before it):
+
+| step | level 3, run 1 | level 3, run 2 | level 19, run 1 | level 19, run 2 |
+| :--- | ---: | ---: | ---: | ---: |
+| read | 0.4 % | 0.4 % | 0.3 % | 0.3 % |
+| decompress | 10.0 % | 8.2 % | 8.5 % | 8.4 % |
+| base64 | 6.5 % | 7.0 % | 7.6 % | 6.5 % |
+| store | 10.6 % | 11.3 % | 11.5 % | 11.1 % |
+| join | 53.9 % | 54.2 % | 53.1 % | 51.0 % |
+| codes | 5.7 % | 6.1 % | 7.1 % | 5.6 % |
+| checksum | 7.6 % | 7.9 % | 7.1 % | 11.0 % |
+| write | 5.2 % | 4.8 % | 4.8 % | 6.1 % |
+
+The shares are the `share` of the JSON files in percent, rounded to one decimal. By its own
+estimate (`clock_seconds` of `total_seconds`) the timer's reads of the clock are about 2 to 3 %
+of packing at level 3, 0.2 to 0.3 % at level 19 and about 6 to 9 % of unpacking, mostly counted
+in split, codes and store, and in join, store and codes.
+
+At level 19, zstd is about 90 % of packing. At level 3 it is about 13 %: the own code is the
+rest, led by the split with its line check and the check after packing (each about a quarter),
+then writing the store with its search for base64 (about a sixth, although the subset holds no
+base64). The check is a whole unpack in memory, so it costs what unpacking costs, where filling
+the skeletons (`join`) is about half and hashing every entry of the store about a ninth.
 
 ## `values.json`
 
