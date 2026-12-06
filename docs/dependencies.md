@@ -62,3 +62,13 @@ Command line tools that `scripts/ci.sh` installs at a fixed version, and `curl`,
 | `cargo-llvm-cov` 0.9.2 | `scripts/ci.sh tests` | line coverage and its 100 % gate ([ADR 0002](adr/0002-line-coverage-gate.md)) | Apache-2.0 OR MIT | <https://crates.io/crates/cargo-llvm-cov> |
 | `cargo-deny` 0.22.3 | `scripts/ci.sh static` | licenses, advisories, duplicate versions and sources of all crates ([ADR 0004](adr/0004-dependency-gate-with-cargo-deny.md)) | MIT OR Apache-2.0 | <https://crates.io/crates/cargo-deny> |
 | `curl` | `bench fetch` | downloads the files of a test set; any version with `--retry` and `--proto` ([ADR 0011](adr/0011-bench-fetch-with-curl-and-a-lock-file.md)) | curl (MIT-style) | <https://curl.se> |
+
+## Models
+
+Model weights used only for measuring. They are fetched by hand into `testdata/` (git-ignored),
+checked against the SHA-256 sums in [lm-spike/model.sha256](../lm-spike/model.sha256), and never
+committed, vendored or linked into agentar; the tests use an invented tiny model instead.
+
+| Model | Used by | Purpose | License | Source |
+| --- | --- | --- | --- | --- |
+| `SmolLM2-135M`, revision `93efa2f097d58c2a74874c7e644dbc9b0cee75a2` (`config.json`, `vocab.json`, `merges.txt`, `model.safetensors`) | `lm-spike` | the language model of the prototype C spike ([ADR 0034](adr/0034-prototype-c-feasibility-of-a-small-language-model.md), [ADR 0040](adr/0040-prototype-c-stops-after-the-feasibility-spike.md)); how to fetch it is in [lm-spike/README.md](../lm-spike/README.md#model) | Apache-2.0 | <https://huggingface.co/HuggingFaceTB/SmolLM2-135M> |

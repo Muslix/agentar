@@ -3,8 +3,10 @@
 A feasibility spike for prototype C (LP-52), kept apart from `bench`: its own crate, no
 dependency in either direction. It answers whether a small language model, run on the CPU in
 integer arithmetic only, predicts the text strings of agent logs well enough and fast enough
-to be worth building a coder on. The result and the recommendation are in
-[ADR 0034](../docs/adr/0034-prototype-c-feasibility-of-a-small-language-model.md).
+to be worth building a coder on. The result is in
+[ADR 0034](../docs/adr/0034-prototype-c-feasibility-of-a-small-language-model.md). Prototype C
+ends with this spike: no coder is built on it, and its numbers are those of ADR 0034
+([ADR 0040](../docs/adr/0040-prototype-c-stops-after-the-feasibility-spike.md)).
 
 What it does:
 
