@@ -359,14 +359,16 @@ fn pack_takes_a_zstd_level_that_unpack_does_not_need() {
 }
 
 /// `--timings FILE` writes the time of each step of `pack` and `unpack` as JSON, numbers only,
-/// every step in a fixed order and their shares adding up to 1. Only fields-zstd times its
-/// steps: another prototype is refused before anything is read or written.
+/// every step in a fixed order and their shares adding up to 1, into a directory it creates.
 #[test]
 fn pack_and_unpack_write_the_time_of_each_step() {
     let scratch = Scratch::new("timings");
     let fixture = Path::new(FIXTURES).join("agent-c/timestamps-and-uuids.jsonl");
     let (packed, back) = (scratch.0.join("packed"), scratch.0.join("back"));
-    let (flag, timings) = (Path::new("--timings"), scratch.0.join("timings"));
+    let (flag, timings) = (
+        Path::new("--timings"),
+        scratch.0.join("raw/timings/step.json"),
+    );
     let pack: &[&str] = &[
         "read", "split", "codes", "store", "checksum", "base64", "compress", "check", "write",
     ];
@@ -405,7 +407,16 @@ fn pack_and_unpack_write_the_time_of_each_step() {
         assert!(written["clock_seconds"].as_f64().is_some(), "{written}");
     }
     assert_eq!(fs::read(&back).unwrap(), fs::read(&fixture).unwrap());
-    let (other, timings) = (scratch.0.join("other"), scratch.0.join("refused"));
+}
+
+/// Only fields-zstd times its steps: another prototype is refused before anything is read or
+/// written.
+#[test]
+fn only_prototype_1_times_its_steps() {
+    let scratch = Scratch::new("timings-refused");
+    let fixture = Path::new(FIXTURES).join("agent-c/timestamps-and-uuids.jsonl");
+    let (packed, other) = (scratch.0.join("packed"), scratch.0.join("other"));
+    let (flag, timings) = (Path::new("--timings"), scratch.0.join("refused"));
     for prototype in ["fields-delta", "fields-cm"] {
         for (name, args) in [
             ("pack", [flag, &timings, &fixture, &other]),

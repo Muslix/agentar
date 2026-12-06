@@ -106,8 +106,9 @@ struct Pack {
     /// Write the packed bytes per kind of stream to FILE, as JSON
     #[arg(long, value_name = "FILE")]
     streams: Option<PathBuf>,
-    /// Write the time of each step to FILE, as JSON: read, split, codes, store, checksum,
-    /// base64, compress, check (unpack again and compare), write; fields-zstd only
+    /// Write the time of each step to FILE, as JSON, creating its directory: read, split, codes,
+    /// store, checksum, base64, compress, check (unpack again and compare), write; fields-zstd
+    /// only
     #[arg(long, value_name = "FILE")]
     timings: Option<PathBuf>,
 }
@@ -117,9 +118,9 @@ struct Pack {
 struct Unpack {
     #[command(flatten)]
     files: Files,
-    /// Write the time of each step to FILE, as JSON: read, decompress, base64, store, join,
-    /// codes, checksum (BLAKE3 over the unpacked file, which fields-zstd keeps none of), write;
-    /// fields-zstd only
+    /// Write the time of each step to FILE, as JSON, creating its directory: read, decompress,
+    /// base64, store, join, codes, checksum (BLAKE3 over the unpacked file, which fields-zstd
+    /// keeps none of), write; fields-zstd only
     #[arg(long, value_name = "FILE")]
     timings: Option<PathBuf>,
 }
@@ -282,10 +283,13 @@ fn timer(prototype: Name, clock: Option<Clock<'_>>) -> io::Result<Timer<'_>> {
     }
 }
 
-/// Writes the time of each of `steps` to `path`, as one line of JSON, if there is one.
+/// Writes the time of each of `steps` to `path`, as one line of JSON, if there is one, and
+/// creates its directory first, so a list of `bench run` can start the command with
+/// `bench proto` and still be counted as a prototype.
 fn write_timings(path: Option<&Path>, timer: &Timer, steps: &[timings::Step]) -> io::Result<()> {
     path.map_or(Ok(()), |path| {
         let json = serde_json::to_string(&timer.timings(steps))?;
+        path.parent().map_or(Ok(()), fs::create_dir_all)?;
         fs::write(path, format!("{json}\n"))
     })
 }

@@ -19,7 +19,7 @@
       "modes": [
         "tar"
       ],
-      "pack": "mkdir -p results/raw/timings && bench proto pack --prototype fields-zstd --level 3 --timings results/raw/timings/level-3-run-1-pack.json \"$IN\" \"$OUT\"",
+      "pack": "bench proto pack --prototype fields-zstd --level 3 --timings results/raw/timings/level-3-run-1-pack.json \"$IN\" \"$OUT\"",
       "unpack": "bench proto unpack --prototype fields-zstd --timings results/raw/timings/level-3-run-1-unpack.json \"$IN\" \"$OUT\""
     },
     {
@@ -30,7 +30,7 @@
       "modes": [
         "tar"
       ],
-      "pack": "mkdir -p results/raw/timings && bench proto pack --prototype fields-zstd --level 3 --timings results/raw/timings/level-3-run-2-pack.json \"$IN\" \"$OUT\"",
+      "pack": "bench proto pack --prototype fields-zstd --level 3 --timings results/raw/timings/level-3-run-2-pack.json \"$IN\" \"$OUT\"",
       "unpack": "bench proto unpack --prototype fields-zstd --timings results/raw/timings/level-3-run-2-unpack.json \"$IN\" \"$OUT\""
     },
     {
@@ -41,7 +41,7 @@
       "modes": [
         "tar"
       ],
-      "pack": "mkdir -p results/raw/timings && bench proto pack --prototype fields-zstd --level 19 --timings results/raw/timings/level-19-run-1-pack.json \"$IN\" \"$OUT\"",
+      "pack": "bench proto pack --prototype fields-zstd --level 19 --timings results/raw/timings/level-19-run-1-pack.json \"$IN\" \"$OUT\"",
       "unpack": "bench proto unpack --prototype fields-zstd --timings results/raw/timings/level-19-run-1-unpack.json \"$IN\" \"$OUT\""
     },
     {
@@ -52,7 +52,7 @@
       "modes": [
         "tar"
       ],
-      "pack": "mkdir -p results/raw/timings && bench proto pack --prototype fields-zstd --level 19 --timings results/raw/timings/level-19-run-2-pack.json \"$IN\" \"$OUT\"",
+      "pack": "bench proto pack --prototype fields-zstd --level 19 --timings results/raw/timings/level-19-run-2-pack.json \"$IN\" \"$OUT\"",
       "unpack": "bench proto unpack --prototype fields-zstd --timings results/raw/timings/level-19-run-2-unpack.json \"$IN\" \"$OUT\""
     }
   ]
