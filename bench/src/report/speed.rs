@@ -7,15 +7,16 @@ use std::cmp::Ordering;
 
 use super::merge::label;
 use super::render::{is_prototype, versus};
-use crate::run::{BitExact, Measured, Outcome, Run, ToolInfo, Values, packed_original};
+use crate::run::{Measured, Outcome, Run, ToolInfo, Values, packed_original};
 
 /// A run is of the read tier when it unpacks at most this many times as long as its baseline.
 const READ_TIER: f64 = 10.0;
 
 /// `vs equally fast` (ADR 0001, addendum of 2026-12-06): the ratio of a run over the ratio of
 /// the smallest other third-party tool that packed the same files in the same mode at least as
-/// fast, per byte, in the same run, and gave every file back byte-identical; `-` when there is
-/// none.
+/// fast, per byte, in the same run; `-` when there is none. Like the rule, it takes every
+/// third-party tool, also one that gave files back only as the same JSON or lost some: so it
+/// never favours a prototype, and the column `bit-exact` shows the verdict of each.
 pub(super) fn equally_fast(values: &Values, run: &Run, measured: &Measured) -> String {
     let speed = (packed_original(run, measured), measured.pack_seconds);
     values
@@ -30,12 +31,11 @@ pub(super) fn equally_fast(values: &Values, run: &Run, measured: &Measured) -> S
         })
         .filter_map(|other| match &other.outcome {
             Outcome::Measured(numbers)
-                if BitExact::of_run(other.file_count, numbers) == BitExact::Yes
-                    && at_least(
-                        (packed_original(other, numbers), numbers.pack_seconds),
-                        1.0,
-                        speed,
-                    ) =>
+                if at_least(
+                    (packed_original(other, numbers), numbers.pack_seconds),
+                    1.0,
+                    speed,
+                ) =>
             {
                 Some((other, numbers))
             }
@@ -140,8 +140,9 @@ mod tests {
     /// packs faster than a third-party tool and smaller (`bench proto deltas`), one slower than
     /// every tool (`bench proto cm`), one that a third-party tool beats in size and speed
     /// (`bench proto lz`); and one faster than every tool, a third-party tool that gave the files
-    /// back only as the same JSON, and the report made from them. When the report changes on
-    /// purpose, write `report-speed.md` again (see `tests/golden.rs`) and review the diff.
+    /// back only as the same JSON (it counts like any other), and the report made from them. When
+    /// the report changes on purpose, write `report-speed.md` again (see `tests/golden.rs`) and
+    /// review the diff.
     const SPEED_VALUES: &str = include_str!("../../tests/golden/report-speed-values.json");
     const SPEED_REPORT: &str = include_str!("../../tests/golden/report-speed.md");
 
@@ -175,12 +176,13 @@ mod tests {
         let faster_and_smaller = rated(&report, "bench proto deltas, zstd -19 per stream");
         assert_eq!(faster_and_smaller, ("1.26", "read"));
         let slower_than_all = rated(&report, "bench proto cm, context mixing per kind of stream");
-        assert_eq!(slower_than_all, ("1.50", "archive"));
+        // Against the JSON-equal `zli`, 80000 bytes: it counts like any other tool.
+        assert_eq!(slower_than_all, ("1.33", "archive"));
         let beaten = rated(
             &report,
             "bench proto lz, best of zstd, LZMA2, brotli per stream",
         );
-        assert_eq!(beaten, ("0.82", "read"));
+        assert_eq!(beaten, ("0.73", "read"));
         let fastest = rated(&report, "bench proto, zstd -19 per stream");
         assert_eq!(fastest, ("-", "read"));
     }
@@ -225,10 +227,10 @@ mod tests {
                 ("1.67", "archive"),
             ),
             ("zstd -9 --long=31", ("-", "-")),
-            ("bsc -b1024 -e2", ("1.33", "-")),
+            ("bsc -b1024 -e2", ("0.89", "-")),
             (
                 "bench proto lz, best of zstd, LZMA2, brotli per stream",
-                ("0.82", "-"),
+                ("0.73", "-"),
             ),
             ("bench proto, zstd -19 per stream", ("-", "-")),
         ];
@@ -246,7 +248,7 @@ mod tests {
         }
         let report = markdown(&serde_json::from_value(json).unwrap());
         let cells = row(&report, "bench proto deltas, zstd -19 per stream");
-        assert_eq!(cells[7..13], ["0.95", "0.000", "0.000", "-", "-", "read"]);
+        assert_eq!(cells[7..13], ["0.84", "0.000", "0.000", "-", "-", "read"]);
     }
 
     #[test]

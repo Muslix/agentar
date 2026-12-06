@@ -529,11 +529,11 @@ from the values `values.json` already has:
   time of 0.
 - **vs equally fast**: the ratio of the run over the ratio of the smallest *other* third-party
   tool (any tool whose pack command does not start with `bench proto`) that packed the same
-  files in the same mode at least as fast and gave every file back byte-identical; computed like
-  **vs baseline**, so above 1.00 means smaller than every third-party tool that is as fast. `-`
-  when no such tool is in the run: nothing packs as fast. A tool that gave its files back only
-  as the same JSON, or lost files, is not compared with: it is no substitute for a bit-exact
-  archive.
+  files in the same mode at least as fast; computed like **vs baseline**, so above 1.00 means
+  smaller than every third-party tool that is as fast. `-` when no such tool is in the run:
+  nothing packs as fast. As rule 2 says, every third-party tool counts, also one that gave its
+  files back only as the same JSON or lost some: the column never favours a prototype, and
+  **bit-exact** shows the verdict of each tool.
 - **tier**: `read` when the run took at most 10 times as long to unpack as the baseline in the
   same mode on the same files, else `archive`; `-` when the baseline has no measured run there.
 
@@ -555,8 +555,8 @@ run without numbers. Memory is in MiB with one decimal and ratios have two decim
 rounded half up; times are in seconds with three decimals, rounded as Rust's `{:.3}` does.
 
 `scripts/ci.sh tests` and `scripts/ci.sh acceptance` check that the invented values give
-exactly `report.md` and `report-speed.md`, and the acceptance also checks that `bench report` on the results of its
-`bench run` on the fixtures writes the same `report.md` as `bench run` did.
+exactly `report.md` and `report-speed.md`, and the acceptance also checks that `bench report` on
+the results of its `bench run` on the fixtures writes the same `report.md` as `bench run` did.
 
 ### Merged runs: `bench report --merge`
 
@@ -572,8 +572,8 @@ total bytes, else the runs disagree and nothing is written. The runs are ordered
 tar before per file, so the baseline is the first tool of the first run. The date is the latest,
 `machine` that of the first run, and `merged` names every run with its day, its machine and the
 runs taken from it; the report shows them instead of the machine, and compares speeds
-(`vs equally fast`, **tier**) only between runs taken from the same run. The verdict of each tool is
-the worst of its runs taken, as `bench run` gives it. `scripts/ci.sh acceptance` merges the runs
+(`vs equally fast`, **tier**) only between runs taken from the same run. The verdict of each
+tool is the worst of its runs taken, as `bench run` gives it. `scripts/ci.sh acceptance` merges the runs
 that every merged `values.json` under `results/` names again, in its order, and is red when
 `values.json` or `report.md` differs from the one kept.
 

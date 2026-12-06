@@ -257,7 +257,7 @@
       "total_bytes": 80000,
       "train_seconds": null,
       "train_peak_kib": null,
-      "pack_seconds": 1.5,
+      "pack_seconds": 1.75,
       "pack_peak_kib": 102400,
       "unpack_seconds": 0.5,
       "unpack_peak_kib": 8192,
