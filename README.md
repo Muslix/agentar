@@ -42,6 +42,10 @@ command line has no JSON support yet, so on these logs it packs like a weaker zs
 - **Much smaller than `zstd -19 --long`.** Go on at 2× or more; stop below 1.3× unless append
   and search make up for it. The thresholds were fixed before measuring:
   [ADR 0001](docs/adr/0001-measure-before-building.md).
+- **As fast as possible, as slow as necessary.** A result counts only if every existing tool
+  that packs at least as fast is larger, and appending, reading one file and search count only
+  for formats that unpack in at most 10 times the time of `zstd -19 --long=31`
+  ([addendum to ADR 0001](docs/adr/0001-measure-before-building.md#addendum-2026-12-06-speed-read-and-archive-tier-archive-scenario)).
 - **Append** new lines and sessions without repacking the archive.
 - **Search** the archive without unpacking it.
 - **Screenshots** count apart: base64 images are found by their file signature
