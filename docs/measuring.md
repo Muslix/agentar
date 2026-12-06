@@ -308,6 +308,9 @@ are packed. The first four lists ran on one machine and the other five on a seco
 merged report names the machine of every run, and the report of each list has zstd measured on
 the same machine as its tools, for comparing their times.
 
+How much smaller the images get when tools repack them losslessly, measured on the images taken
+out of these logs with `bench proto images`: [analysis.md](analysis.md#lossless-image-recompression).
+
 ## What is measured
 
 | Value | How |
