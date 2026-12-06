@@ -386,8 +386,12 @@ fn pack_and_unpack_write_the_time_of_each_step() {
     ] {
         let out = step(name, &args);
         assert!(out.status.success() && out.stdout.is_empty(), "{out:?}");
-        let written: serde_json::Value =
-            serde_json::from_slice(&fs::read(&timings).unwrap()).unwrap();
+        let line = fs::read(&timings).unwrap();
+        assert_eq!(
+            line.iter().position(|&byte| byte == b'\n'),
+            Some(line.len() - 1)
+        );
+        let written: serde_json::Value = serde_json::from_slice(&line).unwrap();
         let steps = written["steps"].as_array().unwrap();
         let listed: Vec<&str> = steps.iter().map(|s| s["step"].as_str().unwrap()).collect();
         assert_eq!(listed, names);

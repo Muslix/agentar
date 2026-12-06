@@ -275,10 +275,11 @@ fn timer<'a>(prototype: Name, timings: Option<&Path>, clock: Clock<'a>) -> io::R
     }
 }
 
-/// Writes the time of each of `steps` to `path`, as JSON, if there is one.
+/// Writes the time of each of `steps` to `path`, as one line of JSON, if there is one.
 fn write_timings(path: Option<&Path>, timer: &Timer, steps: &[timings::Step]) -> io::Result<()> {
     path.map_or(Ok(()), |path| {
-        fs::write(path, serde_json::to_string(&timer.timings(steps))?)
+        let json = serde_json::to_string(&timer.timings(steps))?;
+        fs::write(path, format!("{json}\n"))
     })
 }
 
