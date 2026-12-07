@@ -273,6 +273,30 @@ mod tests {
         assert!(parse(&nested(100_000, "{\"k\":", "}")).is_none());
     }
 
+    #[test]
+    fn numbers_beyond_f64_are_kept_as_written() {
+        assert_eq!(parse(b"1e310"), Some(Value::Number(b"1e310")));
+        assert_eq!(parse(b"-1e400"), Some(Value::Number(b"-1e400")));
+    }
+
+    /// Whether `serde_json` reads `line` as a JSON value, or `None` when it rejects a number
+    /// outside the range of `f64`: RFC 8259 allows those and this parser keeps them as
+    /// written, so `serde_json` is no oracle for such a line.
+    fn serde_json_reads(line: &[u8]) -> Option<bool> {
+        match serde_json::from_slice::<serde_json::Value>(line) {
+            Ok(_) => Some(true),
+            Err(error) => (!error.to_string().starts_with("number out of range")).then_some(false),
+        }
+    }
+
+    #[test]
+    fn serde_json_is_no_oracle_for_numbers_beyond_f64() {
+        assert_eq!(serde_json_reads(b"1e310"), None);
+        assert_eq!(serde_json_reads(b"[-1e400]"), None);
+        assert_eq!(serde_json_reads(b"[1e308, 1e-400]"), Some(true));
+        assert_eq!(serde_json_reads(b"[1e308"), Some(false));
+    }
+
     /// A byte of JSON text, now and then any byte.
     fn json_byte() -> impl Strategy<Value = u8> {
         let alphabet = b"{}[]\":, \t\r\n\\/0123456789.eE+-truefalsnbu\x01\xc3\xa9".to_vec();
@@ -285,10 +309,12 @@ mod tests {
         /// Whatever serde_json reads as a JSON value from a line, this parser reads too, and
         /// the other way round. The bytes come from the characters of JSON, without `d` and
         /// `D`, so no lone surrogate escape (`\ud800`) is generated: serde_json rejects those.
+        /// Lines where serde_json rejects a number outside the range of `f64` (`1e310`) are
+        /// not compared, see [`serde_json_reads`].
         #[test]
         fn agrees_with_serde_json(line in prop::collection::vec(json_byte(), 0..40)) {
             let ours = parse(&line).is_some();
-            let theirs = serde_json::from_slice::<serde_json::Value>(&line).is_ok();
+            let theirs = serde_json_reads(&line).unwrap_or(ours);
             prop_assert_eq!(ours, theirs);
         }
 
