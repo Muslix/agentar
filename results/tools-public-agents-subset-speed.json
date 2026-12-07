@@ -72,6 +72,22 @@
       "files": "all",
       "pack": "bench proto pack --prototype fields-zstd --level 9 --transforms line-numbers --streams \"$STREAMS\" \"$IN\" \"$OUT\"",
       "unpack": "bench proto unpack --prototype fields-zstd \"$IN\" \"$OUT\""
+    },
+    {
+      "name": "bench proto, zstd -9 per stream, store bsc",
+      "version": "bench --version",
+      "threads": 1,
+      "files": "all",
+      "pack": "bench proto pack --prototype fields-zstd --level 9 --store-coder bsc --streams \"$STREAMS\" \"$IN\" \"$OUT\"",
+      "unpack": "bench proto unpack --prototype fields-zstd \"$IN\" \"$OUT\""
+    },
+    {
+      "name": "bench proto, zstd -9 per stream, line numbers out, store bsc",
+      "version": "bench --version",
+      "threads": 1,
+      "files": "all",
+      "pack": "bench proto pack --prototype fields-zstd --level 9 --transforms line-numbers --store-coder bsc --streams \"$STREAMS\" \"$IN\" \"$OUT\"",
+      "unpack": "bench proto unpack --prototype fields-zstd \"$IN\" \"$OUT\""
     }
   ]
 }
