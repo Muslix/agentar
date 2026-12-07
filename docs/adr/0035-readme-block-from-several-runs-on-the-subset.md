@@ -1,6 +1,6 @@
 # 0035: README block from several runs on the subset
 
-- Status: accepted
+- Status: accepted; the runs are grouped by test set, each test set with its own tables, and the last directory is no longer the run on the whole test set, since [0044](0044-readme-block-per-test-set-with-speed-and-the-archive-scenario.md)
 - Date: 2026-12-05
 
 ## Context

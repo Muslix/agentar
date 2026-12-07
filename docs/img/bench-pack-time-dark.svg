@@ -1,45 +1,51 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="552" height="440" viewBox="0 0 552 440" font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" role="img" aria-labelledby="t d">
-  <title id="t">Time to pack 100.0 MB as one tar (lower is better)</title>
-  <desc id="d">zli --profile serial -l 9 1.9 s; bsc -b1024 -e2 3.3 s; 7z -m0=PPMd -mx=9 11.3 s; bench proto, zstd -19 per stream 18.7 s (agentar prototype); zstd -19 --long=31 41.7 s; xz -9e 66.3 s; brotli -q 11 --large_window=30 128.8 s; bench proto lz, best of zstd, LZMA2, brotli per stream 136.0 s (agentar prototype); bench proto cm, context mixing per kind of stream 215.8 s (agentar prototype); zpaq -m5 285.3 s</desc>
-  <text x="0" y="22" font-size="16" font-weight="600" fill="#efefef">Time to pack 100.0 MB as one tar</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="560" height="472" viewBox="0 0 560 472" font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" role="img" aria-labelledby="t d">
+  <title id="t">Time to pack 509.8 MB as one tar (lower is better)</title>
+  <desc id="d">zstd -3 --long=31 2.3 s; zstd -9 --long=31 7.0 s; bsc -b1024 -e2 19.0 s; bench proto, zstd -19 per stream 183.7 s (agentar prototype); bench proto deltas, zstd -19 per stream 206.8 s (agentar prototype); zstd -19 --long=31 223.5 s; xz -9e 372.2 s; brotli -q 11 --large_window=30 664.5 s; bench proto lz, best of zstd, LZMA2, brotli per stream 1143.6 s (agentar prototype); zpaq -m5 1154.8 s; bench proto cm, context mixing per kind of stream 1776.3 s (agentar prototype)</desc>
+  <text x="0" y="22" font-size="16" font-weight="600" fill="#efefef">Time to pack 509.8 MB as one tar</text>
   <text x="0" y="44" font-size="13" fill="#9c9c9c"><tspan font-weight="600" fill="#efefef">↓ Lower is better</tspan>  ·  seconds, one thread per tool</text>
-  <line x1="369.0" y1="66" x2="369.0" y2="390" stroke="#474747" stroke-width="1"/>
-  <text x="369.0" y="408" font-size="12" fill="#9c9c9c" text-anchor="middle">0 s</text>
-  <line x1="411.2" y1="66" x2="411.2" y2="390" stroke="#303030" stroke-width="1"/>
-  <text x="411.2" y="408" font-size="12" fill="#9c9c9c" text-anchor="middle">100 s</text>
-  <line x1="453.4" y1="66" x2="453.4" y2="390" stroke="#303030" stroke-width="1"/>
-  <text x="453.4" y="408" font-size="12" fill="#9c9c9c" text-anchor="middle">200 s</text>
-  <text x="357" y="88" font-size="13" fill="#efefef" text-anchor="end">zli --profile serial -l 9</text>
-  <path d="M369.0,74.0H369.4A0.4,0.4 0 0 1 369.8,74.4V93.6A0.4,0.4 0 0 1 369.4,94.0H369.0Z" fill="#6e7681"/>
-  <text x="375.8" y="88" font-size="13" fill="#efefef" stroke="#0d1117" stroke-width="4" stroke-linejoin="round" paint-order="stroke">1.9 s</text>
-  <text x="357" y="120" font-size="13" fill="#efefef" text-anchor="end">bsc -b1024 -e2</text>
-  <path d="M369.0,106.0H369.7A0.7,0.7 0 0 1 370.4,106.7V125.3A0.7,0.7 0 0 1 369.7,126.0H369.0Z" fill="#6e7681"/>
-  <text x="376.4" y="120" font-size="13" fill="#efefef" stroke="#0d1117" stroke-width="4" stroke-linejoin="round" paint-order="stroke">3.3 s</text>
-  <text x="357" y="152" font-size="13" fill="#efefef" text-anchor="end">7z -m0=PPMd -mx=9</text>
-  <path d="M369.0,138.0H371.4A2.4,2.4 0 0 1 373.8,140.4V155.6A2.4,2.4 0 0 1 371.4,158.0H369.0Z" fill="#6e7681"/>
-  <text x="379.8" y="152" font-size="13" fill="#efefef" stroke="#0d1117" stroke-width="4" stroke-linejoin="round" paint-order="stroke">11.3 s</text>
+  <line x1="369.0" y1="66" x2="369.0" y2="422" stroke="#474747" stroke-width="1"/>
+  <text x="369.0" y="440" font-size="12" fill="#9c9c9c" text-anchor="middle">0 s</text>
+  <line x1="402.9" y1="66" x2="402.9" y2="422" stroke="#303030" stroke-width="1"/>
+  <text x="402.9" y="440" font-size="12" fill="#9c9c9c" text-anchor="middle">500 s</text>
+  <line x1="436.8" y1="66" x2="436.8" y2="422" stroke="#303030" stroke-width="1"/>
+  <text x="436.8" y="440" font-size="12" fill="#9c9c9c" text-anchor="middle">1000 s</text>
+  <line x1="470.7" y1="66" x2="470.7" y2="422" stroke="#303030" stroke-width="1"/>
+  <text x="470.7" y="440" font-size="12" fill="#9c9c9c" text-anchor="middle">1500 s</text>
+  <text x="357" y="88" font-size="13" fill="#efefef" text-anchor="end">zstd -3 --long=31</text>
+  <path d="M369.0,74.0H369.1A0.1,0.1 0 0 1 369.2,74.1V93.9A0.1,0.1 0 0 1 369.1,94.0H369.0Z" fill="#6e7681"/>
+  <text x="375.2" y="88" font-size="13" fill="#efefef" stroke="#0d1117" stroke-width="4" stroke-linejoin="round" paint-order="stroke">2.3 s</text>
+  <text x="357" y="120" font-size="13" fill="#efefef" text-anchor="end">zstd -9 --long=31</text>
+  <path d="M369.0,106.0H369.2A0.2,0.2 0 0 1 369.5,106.2V125.8A0.2,0.2 0 0 1 369.2,126.0H369.0Z" fill="#6e7681"/>
+  <text x="375.5" y="120" font-size="13" fill="#efefef" stroke="#0d1117" stroke-width="4" stroke-linejoin="round" paint-order="stroke">7.0 s</text>
+  <text x="357" y="152" font-size="13" fill="#efefef" text-anchor="end">bsc -b1024 -e2</text>
+  <path d="M369.0,138.0H369.6A0.6,0.6 0 0 1 370.3,138.6V157.4A0.6,0.6 0 0 1 369.6,158.0H369.0Z" fill="#6e7681"/>
+  <text x="376.3" y="152" font-size="13" fill="#efefef" stroke="#0d1117" stroke-width="4" stroke-linejoin="round" paint-order="stroke">19.0 s</text>
   <text x="357" y="184" font-size="13" font-weight="600" fill="#efefef" text-anchor="end">bench proto, zstd -19 per stream</text>
   <text x="357" y="197" font-size="11" fill="#9c9c9c" text-anchor="end">agentar prototype</text>
-  <path d="M369.0,170.0H372.9A3.9,3.9 0 0 1 376.9,173.9V186.1A3.9,3.9 0 0 1 372.9,190.0H369.0Z" fill="#338ced"/>
-  <text x="382.9" y="184" font-size="13" font-weight="600" fill="#efefef" stroke="#0d1117" stroke-width="4" stroke-linejoin="round" paint-order="stroke">18.7 s</text>
-  <text x="357" y="216" font-size="13" fill="#efefef" text-anchor="end">zstd -19 --long=31</text>
-  <path d="M369.0,202.0H382.6A4.0,4.0 0 0 1 386.6,206.0V218.0A4.0,4.0 0 0 1 382.6,222.0H369.0Z" fill="#6e7681"/>
-  <text x="392.6" y="216" font-size="13" fill="#efefef" stroke="#0d1117" stroke-width="4" stroke-linejoin="round" paint-order="stroke">41.7 s</text>
-  <text x="357" y="248" font-size="13" fill="#efefef" text-anchor="end">xz -9e</text>
-  <path d="M369.0,234.0H393.0A4.0,4.0 0 0 1 397.0,238.0V250.0A4.0,4.0 0 0 1 393.0,254.0H369.0Z" fill="#6e7681"/>
-  <text x="403.0" y="248" font-size="13" fill="#efefef" stroke="#0d1117" stroke-width="4" stroke-linejoin="round" paint-order="stroke">66.3 s</text>
-  <text x="357" y="280" font-size="13" fill="#efefef" text-anchor="end">brotli -q 11 --large_window=30</text>
-  <path d="M369.0,266.0H419.4A4.0,4.0 0 0 1 423.4,270.0V282.0A4.0,4.0 0 0 1 419.4,286.0H369.0Z" fill="#6e7681"/>
-  <text x="429.4" y="280" font-size="13" fill="#efefef" stroke="#0d1117" stroke-width="4" stroke-linejoin="round" paint-order="stroke">128.8 s</text>
-  <text x="357" y="312" font-size="13" font-weight="600" fill="#efefef" text-anchor="end">bench proto lz, best of zstd, LZMA2, brotli per stream</text>
-  <text x="357" y="325" font-size="11" fill="#9c9c9c" text-anchor="end">agentar prototype</text>
-  <path d="M369.0,298.0H422.4A4.0,4.0 0 0 1 426.4,302.0V314.0A4.0,4.0 0 0 1 422.4,318.0H369.0Z" fill="#338ced"/>
-  <text x="432.4" y="312" font-size="13" font-weight="600" fill="#efefef" stroke="#0d1117" stroke-width="4" stroke-linejoin="round" paint-order="stroke">136.0 s</text>
-  <text x="357" y="344" font-size="13" font-weight="600" fill="#efefef" text-anchor="end">bench proto cm, context mixing per kind of stream</text>
+  <path d="M369.0,170.0H377.4A4.0,4.0 0 0 1 381.4,174.0V186.0A4.0,4.0 0 0 1 377.4,190.0H369.0Z" fill="#338ced"/>
+  <text x="387.4" y="184" font-size="13" font-weight="600" fill="#efefef" stroke="#0d1117" stroke-width="4" stroke-linejoin="round" paint-order="stroke">183.7 s</text>
+  <text x="357" y="216" font-size="13" font-weight="600" fill="#efefef" text-anchor="end">bench proto deltas, zstd -19 per stream</text>
+  <text x="357" y="229" font-size="11" fill="#9c9c9c" text-anchor="end">agentar prototype</text>
+  <path d="M369.0,202.0H379.0A4.0,4.0 0 0 1 383.0,206.0V218.0A4.0,4.0 0 0 1 379.0,222.0H369.0Z" fill="#338ced"/>
+  <text x="389.0" y="216" font-size="13" font-weight="600" fill="#efefef" stroke="#0d1117" stroke-width="4" stroke-linejoin="round" paint-order="stroke">206.8 s</text>
+  <text x="357" y="248" font-size="13" fill="#efefef" text-anchor="end">zstd -19 --long=31</text>
+  <path d="M369.0,234.0H380.1A4.0,4.0 0 0 1 384.1,238.0V250.0A4.0,4.0 0 0 1 380.1,254.0H369.0Z" fill="#6e7681"/>
+  <text x="390.1" y="248" font-size="13" fill="#efefef" stroke="#0d1117" stroke-width="4" stroke-linejoin="round" paint-order="stroke">223.5 s</text>
+  <text x="357" y="280" font-size="13" fill="#efefef" text-anchor="end">xz -9e</text>
+  <path d="M369.0,266.0H390.2A4.0,4.0 0 0 1 394.2,270.0V282.0A4.0,4.0 0 0 1 390.2,286.0H369.0Z" fill="#6e7681"/>
+  <text x="400.2" y="280" font-size="13" fill="#efefef" stroke="#0d1117" stroke-width="4" stroke-linejoin="round" paint-order="stroke">372.2 s</text>
+  <text x="357" y="312" font-size="13" fill="#efefef" text-anchor="end">brotli -q 11 --large_window=30</text>
+  <path d="M369.0,298.0H410.0A4.0,4.0 0 0 1 414.0,302.0V314.0A4.0,4.0 0 0 1 410.0,318.0H369.0Z" fill="#6e7681"/>
+  <text x="420.0" y="312" font-size="13" fill="#efefef" stroke="#0d1117" stroke-width="4" stroke-linejoin="round" paint-order="stroke">664.5 s</text>
+  <text x="357" y="344" font-size="13" font-weight="600" fill="#efefef" text-anchor="end">bench proto lz, best of zstd, LZMA2, brotli per stream</text>
   <text x="357" y="357" font-size="11" fill="#9c9c9c" text-anchor="end">agentar prototype</text>
-  <path d="M369.0,330.0H456.1A4.0,4.0 0 0 1 460.1,334.0V346.0A4.0,4.0 0 0 1 456.1,350.0H369.0Z" fill="#338ced"/>
-  <text x="466.1" y="344" font-size="13" font-weight="600" fill="#efefef" stroke="#0d1117" stroke-width="4" stroke-linejoin="round" paint-order="stroke">215.8 s</text>
+  <path d="M369.0,330.0H442.5A4.0,4.0 0 0 1 446.5,334.0V346.0A4.0,4.0 0 0 1 442.5,350.0H369.0Z" fill="#338ced"/>
+  <text x="452.5" y="344" font-size="13" font-weight="600" fill="#efefef" stroke="#0d1117" stroke-width="4" stroke-linejoin="round" paint-order="stroke">1143.6 s</text>
   <text x="357" y="376" font-size="13" fill="#efefef" text-anchor="end">zpaq -m5</text>
-  <path d="M369.0,362.0H485.5A4.0,4.0 0 0 1 489.5,366.0V378.0A4.0,4.0 0 0 1 485.5,382.0H369.0Z" fill="#6e7681"/>
-  <text x="495.5" y="376" font-size="13" fill="#efefef" stroke="#0d1117" stroke-width="4" stroke-linejoin="round" paint-order="stroke">285.3 s</text>
+  <path d="M369.0,362.0H443.3A4.0,4.0 0 0 1 447.3,366.0V378.0A4.0,4.0 0 0 1 443.3,382.0H369.0Z" fill="#6e7681"/>
+  <text x="453.3" y="376" font-size="13" fill="#efefef" stroke="#0d1117" stroke-width="4" stroke-linejoin="round" paint-order="stroke">1154.8 s</text>
+  <text x="357" y="408" font-size="13" font-weight="600" fill="#efefef" text-anchor="end">bench proto cm, context mixing per kind of stream</text>
+  <text x="357" y="421" font-size="11" fill="#9c9c9c" text-anchor="end">agentar prototype</text>
+  <path d="M369.0,394.0H485.4A4.0,4.0 0 0 1 489.4,398.0V410.0A4.0,4.0 0 0 1 485.4,414.0H369.0Z" fill="#338ced"/>
+  <text x="495.4" y="408" font-size="13" font-weight="600" fill="#efefef" stroke="#0d1117" stroke-width="4" stroke-linejoin="round" paint-order="stroke">1776.3 s</text>
 </svg>

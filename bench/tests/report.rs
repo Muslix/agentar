@@ -122,23 +122,28 @@ fn a_report_that_cannot_be_written_is_an_error() {
 /// The README of the `--readme` tests, the block in the middle.
 const README: &str = "# Demo\n\n<!-- bench:start -->\nold\n<!-- bench:end -->\n\nAfter.\n";
 
-/// A scratch directory with `readme` as its `README.md` (none for `None`) and the runs `subset`
-/// and `whole` below it, each with the invented values unless left out.
+/// A scratch directory with `readme` as its `README.md` (none for `None`) and the `runs` below
+/// it: `appended` with the invented values of the archive scenario, `speed` with those of the
+/// speed columns, every other run with the invented values of the golden report.
 fn readme_dir(name: &str, readme: Option<&str>, runs: &[&str]) -> Dir {
     let dir = Dir::new(name, None);
     if let Some(readme) = readme {
         fs::write(dir.0.join("README.md"), readme).unwrap();
     }
-    for run in runs {
+    for &run in runs {
+        let values = match run {
+            "appended" => "report-appended-values.json",
+            "speed" => "report-speed-values.json",
+            _ => "report-values.json",
+        };
         fs::create_dir(dir.0.join(run)).unwrap();
-        fs::write(
-            dir.0.join(run).join("values.json"),
-            golden("report-values.json"),
-        )
-        .unwrap();
+        fs::write(dir.0.join(run).join("values.json"), golden(values)).unwrap();
     }
     dir
 }
+
+/// The runs of the golden block, each on its own test set.
+const RUNS: [&str; 3] = ["subset", "appended", "speed"];
 
 /// Runs `bench report` with `args` from `dir`.
 fn report_in(dir: &Dir, args: &[&str]) -> Output {
@@ -150,11 +155,11 @@ fn report_in(dir: &Dir, args: &[&str]) -> Output {
         .expect("the bench binary starts")
 }
 
-const README_ARGS: [&str; 4] = ["--readme", "README.md", "subset", "whole"];
+const README_ARGS: [&str; 5] = ["--readme", "README.md", "subset", "appended", "speed"];
 
 #[test]
 fn invented_values_give_the_golden_readme_block() {
-    let dir = readme_dir("readme", Some(README), &["subset", "whole"]);
+    let dir = readme_dir("readme", Some(README), &RUNS);
     let out = report_in(&dir, &README_ARGS);
     assert!(out.status.success(), "{out:?}");
     assert!(out.stderr.is_empty(), "{out:?}");
@@ -168,7 +173,7 @@ fn invented_values_give_the_golden_readme_block() {
     assert_golden_charts(&dir);
     // The reports of the runs stay as they are.
     assert!(!dir.0.join("subset/report.md").exists());
-    assert!(!dir.0.join("whole/report.md").exists());
+    assert!(!dir.0.join("appended/report.md").exists());
     // Written again, the README stays the same.
     assert!(report_in(&dir, &README_ARGS).status.success());
     assert_eq!(
@@ -203,13 +208,13 @@ fn assert_golden_charts(dir: &Dir) {
 
 #[test]
 fn charts_that_cannot_be_written_are_an_error_and_the_readme_stays() {
-    let dir = readme_dir("readme-charts", Some(README), &["subset", "whole"]);
+    let dir = readme_dir("readme-charts", Some(README), &RUNS);
     fs::write(dir.0.join("docs"), "not a directory").unwrap();
     readme_fails(&dir, "docs/img: Not a directory (os error 20)");
     assert_eq!(fs::read_to_string(dir.0.join("README.md")).unwrap(), README);
 }
 
-/// Runs `bench report --readme README.md subset whole` in `dir`, which must fail with exactly
+/// Runs `bench report --readme README.md subset appended speed` in `dir`, which must fail with exactly
 /// `message`.
 fn readme_fails(dir: &Dir, message: &str) {
     let out = report_in(dir, &README_ARGS);
@@ -223,7 +228,7 @@ fn readme_fails(dir: &Dir, message: &str) {
 
 #[test]
 fn a_readme_without_the_markers_is_an_error_and_stays() {
-    let dir = readme_dir("readme-markers", Some("# Demo\n"), &["subset", "whole"]);
+    let dir = readme_dir("readme-markers", Some("# Demo\n"), &RUNS);
     readme_fails(&dir, "README.md: no line <!-- bench:start -->");
     assert_eq!(
         fs::read_to_string(dir.0.join("README.md")).unwrap(),
@@ -233,27 +238,24 @@ fn a_readme_without_the_markers_is_an_error_and_stays() {
 
 #[test]
 fn a_missing_readme_is_an_error() {
-    let dir = readme_dir("readme-missing", None, &["subset", "whole"]);
+    let dir = readme_dir("readme-missing", None, &RUNS);
     readme_fails(&dir, "README.md: No such file or directory (os error 2)");
 }
 
 #[test]
-fn missing_values_of_the_whole_test_set_are_an_error() {
-    let dir = readme_dir("readme-whole", Some(README), &["subset"]);
+fn missing_values_of_a_run_are_an_error() {
+    let dir = readme_dir("readme-missing-run", Some(README), &["subset", "appended"]);
     readme_fails(
         &dir,
-        "whole/values.json: No such file or directory (os error 2)",
+        "speed/values.json: No such file or directory (os error 2)",
     );
     assert_eq!(fs::read_to_string(dir.0.join("README.md")).unwrap(), README);
 }
 
 #[test]
-fn readme_and_the_whole_test_set_need_each_other() {
-    let dir = readme_dir("readme-args", Some(README), &["subset", "whole"]);
-    for args in [
-        &["--readme", "README.md", "subset"][..],
-        &["subset", "whole"],
-    ] {
+fn more_runs_need_readme_and_readme_needs_a_run() {
+    let dir = readme_dir("readme-args", Some(README), &RUNS);
+    for args in [&["--readme", "README.md"][..], &["subset", "appended"]] {
         let out = report_in(&dir, args);
         assert_eq!(out.status.code(), Some(2), "{args:?}: {out:?}");
         let stderr = String::from_utf8(out.stderr).unwrap();
@@ -330,21 +332,21 @@ fn without_command(dir: &Dir) -> String {
 }
 
 #[test]
-fn runs_on_the_subset_are_merged_and_the_newest_wins_whatever_the_order() {
-    let dir = readme_dir("readme-merged", Some(README), &["subset", "whole"]);
+fn runs_on_one_test_set_are_merged_and_the_newest_wins_whatever_the_order() {
+    let dir = readme_dir("readme-merged", Some(README), &["subset"]);
     later_run(&dir, "later");
-    let out = report_in(&dir, &["--readme", "README.md", "subset", "later", "whole"]);
+    let out = report_in(&dir, &["--readme", "README.md", "subset", "later"]);
     assert!(out.status.success(), "{out:?}");
     assert!(out.stderr.is_empty(), "{out:?}");
     let block = golden("readme-block-merged.stdout");
     assert_eq!(String::from_utf8(out.stdout).unwrap(), block);
     let merged = without_command(&dir);
     // The later run named first: the same block but for the command.
-    let out = report_in(&dir, &["--readme", "README.md", "later", "subset", "whole"]);
+    let out = report_in(&dir, &["--readme", "README.md", "later", "subset"]);
     assert!(out.status.success(), "{out:?}");
     let stdout = String::from_utf8(out.stdout).unwrap();
     assert!(
-        stdout.contains("`bench report --readme README.md later subset whole`"),
+        stdout.contains("`bench report --readme README.md later subset`"),
         "{stdout}"
     );
     assert_eq!(without_command(&dir), merged);
@@ -357,12 +359,12 @@ fn runs_on_the_subset_are_merged_and_the_newest_wins_whatever_the_order() {
 
 #[test]
 fn runs_on_another_machine_are_not_merged_and_the_readme_stays() {
-    let dir = readme_dir("readme-machine", Some(README), &["subset", "whole"]);
+    let dir = readme_dir("readme-machine", Some(README), &["subset"]);
     later_run(&dir, "later");
     let values =
         golden("report-values-later.json").replace("\"logical_cores\": 4", "\"logical_cores\": 8");
     fs::write(dir.0.join("later/values.json"), values).unwrap();
-    let out = report_in(&dir, &["--readme", "README.md", "subset", "later", "whole"]);
+    let out = report_in(&dir, &["--readme", "README.md", "subset", "later"]);
     assert_eq!(out.status.code(), Some(1), "{out:?}");
     assert!(out.stdout.is_empty(), "{out:?}");
     assert_eq!(
@@ -375,9 +377,9 @@ fn runs_on_another_machine_are_not_merged_and_the_readme_stays() {
 }
 
 #[test]
-fn missing_values_of_a_further_run_on_the_subset_are_an_error() {
-    let dir = readme_dir("readme-further", Some(README), &["subset", "whole"]);
-    let out = report_in(&dir, &["--readme", "README.md", "subset", "gone", "whole"]);
+fn missing_values_of_a_further_run_on_a_test_set_are_an_error() {
+    let dir = readme_dir("readme-further", Some(README), &["subset"]);
+    let out = report_in(&dir, &["--readme", "README.md", "subset", "gone"]);
     assert_eq!(out.status.code(), Some(1), "{out:?}");
     assert_eq!(
         String::from_utf8(out.stderr).unwrap(),
@@ -388,12 +390,8 @@ fn missing_values_of_a_further_run_on_the_subset_are_an_error() {
 
 #[test]
 fn runs_of_the_same_day_are_not_merged_and_the_readme_stays() {
-    let dir = readme_dir(
-        "readme-same-day",
-        Some(README),
-        &["subset", "again", "whole"],
-    );
-    let out = report_in(&dir, &["--readme", "README.md", "subset", "again", "whole"]);
+    let dir = readme_dir("readme-same-day", Some(README), &["subset", "again"]);
+    let out = report_in(&dir, &["--readme", "README.md", "subset", "again"]);
     assert_eq!(out.status.code(), Some(1), "{out:?}");
     assert!(out.stdout.is_empty(), "{out:?}");
     assert_eq!(

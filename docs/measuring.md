@@ -935,25 +935,26 @@ again, in its order, and is red when `values.json` or `report.md` differs from t
 
 ### The benchmark block of the README
 
-`bench report --readme README.md <dir>... <whole>` writes no `report.md`. It reads the
-`values.json` of one or more runs on the subset (`<dir>...`) and of the run on the whole test
-set (`<whole>`, always last) and replaces the lines from `<!-- bench:start -->` to
-`<!-- bench:end -->` of the README with a block made from them
-([ADR 0027](adr/0027-readme-benchmark-block-from-checked-in-results.md)). Runs on the subset are
-merged only when they share the test set, the machine and the split, no input changed and each
-is of another day; a tool in several of them counts from the newest run, whatever the order they
-are named in, and every run is compared with the baseline of its own run
+`bench report --readme README.md <dir>...` writes no `report.md`. It reads the `values.json` of
+one or more runs, often runs merged by `bench report --merge`, and replaces the lines from
+`<!-- bench:start -->` to `<!-- bench:end -->` of the README with a block made from them
+([ADR 0027](adr/0027-readme-benchmark-block-from-checked-in-results.md)). The runs are grouped
+by test set, and each test set gets its own tables, in the order its first run is named in
+([ADR 0044](adr/0044-readme-block-per-test-set-with-speed-and-the-archive-scenario.md)). Runs on
+one test set are merged only when they share the machine and the split, no input changed and
+each is of another day; a tool in several of them counts from the newest run, whatever the
+order they are named in, and every run is compared with the baseline of its own run
 ([ADR 0035](adr/0035-readme-block-from-several-runs-on-the-subset.md)):
 
 | Part | What it shows |
 | --- | --- |
-| Charts | for the subset, bars of the packed size against the baseline as one tar and file by file (best first, lines at the thresholds 1.3× and 2×), and of the pack time and peak memory as one tar (lowest first); prototypes highlighted, a note under a name for a prototype, the baseline, a tool that is not bit-exact and failed files; variants of a prototype (its name before the first comma is that of a prototype listed before it in its run) only in the tables |
-| Intro | CPU, logical cores and threads of the runs on the subset, the baseline, and the command that wrote the block |
-| In short | per prototype (a tool that packs with `bench proto`), variants left out, its ratio against the baseline in each mode, on the subset and on the whole test set |
-| Subset, one tar and file by file | every run on all files in that mode, best ratio first, failed runs last: packed size in MB, ratio, ratio against the baseline, pack and unpack time, peak memory while packing, and whether every file came back (✅, ❌ same JSON only, ❌, with the failed files) |
-| Trained dictionaries | the split, then per tool on the measure split its ratio and ratio against the baseline in each mode and its training time |
-| Whole test set | per tool on all files its ratio and ratio against the baseline in each mode |
-| Search | per tool with a search on all files of the subset its search time in each mode |
+| Charts | for the first test set, bars of the packed size against the baseline as one tar and file by file (best first, lines at the thresholds 1.3× and 2×), and of the pack time and peak memory as one tar (lowest first); prototypes highlighted, a note under a name for a prototype, the baseline, a tool that is not bit-exact and failed files; variants of a prototype (its name before the first comma is that of a prototype listed before it in its run) only in the tables |
+| Intro | CPU and logical cores of the first test set and of every test set on another machine, the threads, the baseline, what the columns mean, and the command that wrote the block |
+| In short | per prototype (a tool that packs with `bench proto`), variants left out, its ratio against the baseline in each mode, on each test set |
+| Per test set, one tar and file by file | every run on all files in that mode, best ratio first, failed runs last: packed size in MB, ratio, ratio against the baseline, `vs equally fast`, pack and unpack throughput in MB/s, tier, peak memory while packing, and whether every file came back (✅, ❌ same JSON only, ❌, with the failed files); `vs equally fast`, throughput and tier as in the report ([Report](#report-bench-report)), within the run each row comes from |
+| Per test set, appended | with runs in mode appended: the baseline file by file of their run, then each appended run: packed size, ratio against that baseline, throughput, one search, the files fetched one at a time (smallest, median, largest), the tier against that baseline and whether every file came back |
+| Trained dictionaries | per test set with runs on the measure split: the split, then per tool its ratio and ratio against the baseline in each mode and its training time |
+| Search | per tool with a search on all files of the test set its search time in each mode |
 
 Ratios are rounded to one decimal and the ratio against the baseline to two, sizes are in MB
 (10^6 bytes) and memory in whole MiB, times in seconds with two decimals below one second and
@@ -967,5 +968,5 @@ reports and charts work. An example from invented values:
 [`readme-img/`](../bench/tests/golden/readme-img/), and with a later run merged,
 [`readme-block-merged.stdout`](../bench/tests/golden/readme-block-merged.stdout).
 `scripts/ci.sh acceptance` runs the command the block of `README.md` names on a copy and
-compares the block and the charts byte for byte, also with the runs on the subset in reverse
+compares the block and the charts byte for byte, also with the runs of each test set in reverse
 order; a changed number or chart and a run from another machine are red.

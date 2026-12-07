@@ -1,6 +1,6 @@
 # 0028: README charts drawn by bench report
 
-- Status: accepted; the charts show several runs on the subset, without variants of a prototype, since [0035](0035-readme-block-from-several-runs-on-the-subset.md)
+- Status: accepted; the charts show several runs on the subset, without variants of a prototype, since [0035](0035-readme-block-from-several-runs-on-the-subset.md); they show the first test set of the block since [0044](0044-readme-block-per-test-set-with-speed-and-the-archive-scenario.md)
 - Date: 2026-12-05
 
 ## Context

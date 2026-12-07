@@ -1,4 +1,4 @@
-//! The charts of the benchmark block (ADR 0028): from the runs on the subset, the packed size
+//! The charts of the benchmark block (ADR 0028): from the runs on one test set, the packed size
 //! against the baseline as one tar and file by file, and the time and peak memory to pack it
 //! as one tar; each as an SVG file for a light and for a dark page, shown by a `<picture>`
 //! element whose alternative text holds the same numbers. Every number is from the values, as
@@ -29,7 +29,7 @@ pub struct Image {
     pub svg: String,
 }
 
-/// The charts of the runs on the subset: the Markdown that shows them, a sentence and the
+/// The charts of the runs on one test set: the Markdown that shows them, a sentence and the
 /// `<picture>` elements, and their files. A chart without bars is left out; both are empty
 /// when no chart has any.
 pub fn charts(merged: &Merged) -> (String, Vec<Image>) {
@@ -77,8 +77,8 @@ pub fn charts(merged: &Merged) -> (String, Vec<Image>) {
         ""
     };
     let markdown = format!(
-        "The charts show the subset `{}` from the tables below, agentar's prototypes \
-         highlighted{variants}.\n\n{}\n\n",
+        "The charts show the test set `{}`, the first in the tables below, agentar's \
+         prototypes highlighted{variants}.\n\n{}\n\n",
         table::cell(merged.testset),
         groups.join("\n\n")
     );

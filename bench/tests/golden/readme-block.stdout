@@ -1,5 +1,5 @@
 <!-- bench:start -->
-The charts show the subset `invented` from the tables below, agentar's prototypes highlighted.
+The charts show the test set `invented`, the first in the tables below, agentar's prototypes highlighted.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/img/bench-size-tar-dark.svg">
@@ -20,35 +20,35 @@ The charts show the subset `invented` from the tables below, agentar's prototype
   <img alt="Peak memory while packing 1.0 MB as one tar, lower is better: zli --profile serial -l 9 80 MiB; xz -9e 94 MiB; zstd -19 --long=31 100 MiB; bench proto, zstd -19 per stream 100 MiB (agentar prototype)" src="docs/img/bench-pack-memory-light.svg" width="49%">
 </picture>
 
-Measured with `bench run` on Invented CPU @ 2.0 GHz (4 logical cores), one thread per tool. **Ratio** is original size over packed size; **vs zstd** is the ratio over the ratio of `zstd -19 --long=31` on the same files in the same run, so above 1.00 means smaller than zstd. agentar's prototypes (`bench proto`) are in bold. This block is written by `bench report --readme README.md subset whole` from the `values.json` of these runs; `scripts/ci.sh` fails when it differs.
+Measured with `bench run` on Invented CPU @ 2.0 GHz (4 logical cores), one thread per tool. **Ratio** is original size over packed size; **vs zstd** is the ratio over the ratio of `zstd -19 --long=31` on the same files in the same run, so above 1.00 means smaller than zstd. **vs equally fast** is the ratio over the ratio of the smallest tool other than a prototype that packed the same files in the same mode at least as fast on the same machine, `-` when none did: above 1.00, no such tool is as small. **MB/s** is 1,000,000 bytes of the files that came back per second. **Tier** is `read` when a tool unpacks at most 10 times as long as the baseline of its run on the same machine, else `archive`. agentar's prototypes (`bench proto`) are in bold. This block is written by `bench report --readme README.md subset appended speed` from the `values.json` of these runs; `scripts/ci.sh` fails when it differs.
 
-In short, against `zstd -19 --long=31` on the same files: **bench proto, zstd -19 per stream** 1.11 as one tar and 1.12 file by file on the subset, 1.11 as one tar and 1.12 file by file on the whole test set.
+In short, against `zstd -19 --long=31` on the same files: **bench proto, zstd -19 per stream** 1.11 as one tar and 1.12 file by file on `invented`, 0.67 as one tar on `invented-speed`; **bench proto deltas, zstd -19 per stream** 1.05 as one tar on `invented-speed`; **bench proto cm, context mixing per kind of stream** 1.67 as one tar on `invented-speed`; **bench proto lz, best of zstd, LZMA2, brotli per stream** 0.91 as one tar on `invented-speed`.
 
 <details>
 <summary>All numbers as tables</summary>
 
-**Subset `invented` (2026-12-04): 10 files, 1.0 MB, packed as one tar**
+**`invented` (2026-12-04): 10 files, 1.0 MB, packed as one tar**
 
-| Tool                                 |  Packed | Ratio | vs zstd |   Pack | Unpack | Peak memory | Same bytes |
-| :----------------------------------- | ------: | ----: | ------: | -----: | -----: | ----------: | ---------: |
-| xz -9e                               | 0.08 MB | 12.5× |    1.25 | 30.0 s |  1.5 s |      94 MiB |          ✅ |
-| zli --profile serial -l 9            | 0.09 MB | 11.1× |    1.11 |  4.0 s | 0.50 s |      80 MiB |          ✅ |
-| **bench proto, zstd -19 per stream** | 0.09 MB | 11.1× |    1.11 |  1.2 s | 0.12 s |     100 MiB |          ✅ |
-| zstd -19 --long=31                   | 0.10 MB | 10.0× |    1.00 |  2.5 s | 0.12 s |     100 MiB |          ✅ |
+| Tool                                 |  Packed | Ratio | vs zstd | vs equally fast | Pack MB/s | Unpack MB/s |    Tier | Peak memory | Same bytes |
+| :----------------------------------- | ------: | ----: | ------: | --------------: | --------: | ----------: | ------: | ----------: | ---------: |
+| xz -9e                               | 0.08 MB | 12.5× |    1.25 |            1.13 |      0.03 |        0.67 | archive |      94 MiB |          ✅ |
+| zli --profile serial -l 9            | 0.09 MB | 11.1× |    1.11 |            1.11 |      0.25 |        2.00 |    read |      80 MiB |          ✅ |
+| **bench proto, zstd -19 per stream** | 0.09 MB | 11.1× |    1.11 |               - |      0.80 |        8.00 |    read |     100 MiB |          ✅ |
+| zstd -19 --long=31                   | 0.10 MB | 10.0× |    1.00 |               - |      0.40 |        8.00 |    read |     100 MiB |          ✅ |
 
-**Subset, file by file**
+**`invented`, file by file**
 
-| Tool                                 |  Packed | Ratio | vs zstd |   Pack | Unpack | Peak memory |       Same bytes |
-| :----------------------------------- | ------: | ----: | ------: | -----: | -----: | ----------: | ---------------: |
-| clp-s --compression-level 19         | 0.06 MB | 15.8× |    1.90 |  6.0 s |  3.0 s |     200 MiB |     ❌ (1 failed) |
-| xz -9e                               | 0.10 MB | 10.5× |    1.26 | 31.5 s |  1.8 s |      47 MiB |                ✅ |
-| **bench proto, zstd -19 per stream** | 0.11 MB |  9.3× |    1.12 |  1.5 s | 0.25 s |      50 MiB |                ✅ |
-| zli --profile serial -l 9            | 0.11 MB |  9.1× |    1.09 |  4.5 s | 0.62 s |      40 MiB | ❌ same JSON only |
-| zstd -19 --long=31                   | 0.12 MB |  8.3× |    1.00 |  2.8 s | 0.25 s |      50 MiB |                ✅ |
+| Tool                                 |  Packed | Ratio | vs zstd | vs equally fast | Pack MB/s | Unpack MB/s |    Tier | Peak memory |       Same bytes |
+| :----------------------------------- | ------: | ----: | ------: | --------------: | --------: | ----------: | ------: | ----------: | ---------------: |
+| clp-s --compression-level 19         | 0.06 MB | 15.8× |    1.90 |            1.74 |      0.16 |        0.32 | archive |     200 MiB |     ❌ (1 failed) |
+| xz -9e                               | 0.10 MB | 10.5× |    1.26 |            0.66 |      0.03 |        0.57 |    read |      47 MiB |                ✅ |
+| **bench proto, zstd -19 per stream** | 0.11 MB |  9.3× |    1.12 |               - |      0.67 |        4.00 |    read |      50 MiB |                ✅ |
+| zli --profile serial -l 9            | 0.11 MB |  9.1× |    1.09 |            1.09 |      0.22 |        1.60 |    read |      40 MiB | ❌ same JSON only |
+| zstd -19 --long=31                   | 0.12 MB |  8.3× |    1.00 |               - |      0.36 |        4.00 |    read |      50 MiB |                ✅ |
 
-**Trained dictionaries (measure split of the subset)**
+**Trained dictionaries (measure split of `invented`)**
 
-Tools that train are trained on 8 files of the subset (0.8 MB) and measured on the other 2 files (0.2 MB); the dictionary counts in the size.
+Tools that train are trained on 8 files of `invented` (0.8 MB) and measured on the other 2 files (0.2 MB); the dictionary counts in the size.
 
 | Tool                               | One tar | vs zstd | File by file | vs zstd | Training |
 | :--------------------------------- | ------: | ------: | -----------: | ------: | -------: |
@@ -56,24 +56,64 @@ Tools that train are trained on 8 files of the subset (0.8 MB) and measured on t
 | zstd -19 --long=31 (measure split) |    8.0× |    1.00 |         6.7× |    1.00 |          |
 | zli --profile lz (trained)         |  failed |         |       failed |         |          |
 
-**Whole test set `invented` (2026-12-04): 10 files, 1.0 MB**
-
-| Tool                                 | One tar | vs zstd | File by file | vs zstd |
-| :----------------------------------- | ------: | ------: | -----------: | ------: |
-| xz -9e                               |   12.5× |    1.25 |        10.5× |    1.26 |
-| zli --profile serial -l 9            |   11.1× |    1.11 |         9.1× |    1.09 |
-| **bench proto, zstd -19 per stream** |   11.1× |    1.11 |         9.3× |    1.12 |
-| zstd -19 --long=31                   |   10.0× |    1.00 |         8.3× |    1.00 |
-| clp-s --compression-level 19         |         |         |        15.8× |    1.90 |
-
-</details>
-
-Search on the packed subset, the same pattern with every tool that searches (its command is in the report):
+Search on the packed `invented`, the same pattern with every tool that searches (its command is in the report):
 
 | Tool                         | One tar | File by file |
 | :--------------------------- | ------: | -----------: |
 | zstd -19 --long=31           |  0.25 s |       0.38 s |
 | clp-s --compression-level 19 |         |       0.12 s |
 
-Full reports with versions, training times and every column: subset [subset](subset/report.md); whole set [whole](whole/report.md).
+**`invented-appended` (2026-12-07): 10 files, 1.0 MB, packed as one tar**
+
+| Tool               |  Packed | Ratio | vs zstd | vs equally fast | Pack MB/s | Unpack MB/s | Tier | Peak memory | Same bytes |
+| :----------------- | ------: | ----: | ------: | --------------: | --------: | ----------: | ---: | ----------: | ---------: |
+| zstd -19 --long=31 | 0.10 MB | 10.0× |    1.00 |               - |      0.50 |       20.00 | read |     100 MiB |          ✅ |
+
+**`invented-appended`, file by file**
+
+| Tool               |  Packed | Ratio | vs zstd | vs equally fast | Pack MB/s | Unpack MB/s | Tier | Peak memory | Same bytes |
+| :----------------- | ------: | ----: | ------: | --------------: | --------: | ----------: | ---: | ----------: | ---------: |
+| zstd -19 --long=31 | 0.13 MB |  7.7× |    1.00 |               - |      0.44 |        2.50 | read |     100 MiB |          ✅ |
+
+**`invented-appended`, appended to an archive one file at a time, against `zstd -19 --long=31` file by file**
+
+| Tool                                         |     Mode |  Packed | vs zstd file by file | Pack MB/s | Unpack MB/s | Search | Fetch one file: smallest, median, largest |    Tier |                                                     Same bytes |
+| :------------------------------------------- | -------: | ------: | -------------------: | --------: | ----------: | -----: | ----------------------------------------: | ------: | -------------------------------------------------------------: |
+| zstd -19 --long=31                           | per-file | 0.13 MB |                 1.00 |      0.44 |        2.50 | 0.50 s |                                           |    read |                                                              ✅ |
+| **bench proto archive, zstd -19 per stream** | appended | 0.10 MB |                 1.33 |      0.33 |        3.33 | 0.25 s |                    0.01 s, 0.02 s, 0.25 s |    read |                                                              ✅ |
+| **bench proto archive, zstd -9 per stream**  | appended | 0.14 MB |                 0.95 |      1.00 |        3.20 | 0.25 s |                    0.01 s, 0.02 s, 0.25 s |    read |                                                              ✅ |
+| **bench proto archive, cm per stream**       | appended | 0.08 MB |                 1.63 |      0.03 |        0.22 |  3.0 s |                     0.12 s, 0.50 s, 1.8 s | archive |                                                              ✅ |
+| **bench proto archive, zstd -3 per stream**  | appended |         |                      |           |             |        |                                           |         | failed: fetch: the median file did not come back byte for byte |
+
+**Trained dictionaries (measure split of `invented-appended`)**
+
+Tools that train are trained on 8 files of `invented-appended` (0.8 MB) and measured on the other 2 files (0.2 MB); the dictionary counts in the size.
+
+| Tool                               | One tar | vs zstd | File by file | vs zstd |
+| :--------------------------------- | ------: | ------: | -----------: | ------: |
+| zstd -19 --long=31 (measure split) |    9.1× |    1.00 |         7.4× |    1.00 |
+
+Search on the packed `invented-appended`, the same pattern with every tool that searches (its command is in the report):
+
+| Tool               | One tar | File by file |
+| :----------------- | ------: | -----------: |
+| zstd -19 --long=31 |  0.04 s |       0.50 s |
+
+**`invented-speed` (2026-12-04): 10 files, 1.0 MB, packed as one tar**
+
+| Tool                                                       |  Packed | Ratio | vs zstd | vs equally fast | Pack MB/s | Unpack MB/s |    Tier | Peak memory |       Same bytes |
+| :--------------------------------------------------------- | ------: | ----: | ------: | --------------: | --------: | ----------: | ------: | ----------: | ---------------: |
+| **bench proto cm, context mixing per kind of stream**      | 0.06 MB | 16.7× |    1.67 |            1.33 |      0.01 |        0.03 | archive |     100 MiB |                ✅ |
+| zli --profile serial -l 9                                  | 0.08 MB | 12.5× |    1.25 |            1.50 |      0.57 |        2.00 |    read |     100 MiB | ❌ same JSON only |
+| bsc -b1024 -e2                                             | 0.09 MB | 11.1× |    1.11 |            0.89 |      0.50 |        0.67 | archive |     100 MiB |                ✅ |
+| **bench proto deltas, zstd -19 per stream**                | 0.10 MB | 10.5× |    1.05 |            1.26 |      0.67 |        3.33 |    read |     100 MiB |                ✅ |
+| zstd -19 --long=31                                         | 0.10 MB | 10.0× |    1.00 |            0.80 |      0.05 |        8.00 |    read |     100 MiB |                ✅ |
+| **bench proto lz, best of zstd, LZMA2, brotli per stream** | 0.11 MB |  9.1× |    0.91 |            0.73 |      0.33 |        2.00 |    read |     100 MiB |                ✅ |
+| zstd -9 --long=31                                          | 0.12 MB |  8.3× |    0.83 |            1.17 |      1.00 |        8.00 |    read |     100 MiB |                ✅ |
+| zstd -3 --long=31                                          | 0.14 MB |  7.1× |    0.71 |               - |      2.00 |        6.67 |    read |     100 MiB |                ✅ |
+| **bench proto, zstd -19 per stream**                       | 0.15 MB |  6.7× |    0.67 |               - |      4.00 |        0.80 |    read |     100 MiB |                ✅ |
+
+</details>
+
+Full reports with versions, training times and every column: `invented` [subset](subset/report.md); `invented-appended` [appended](appended/report.md); `invented-speed` [speed](speed/report.md).
 <!-- bench:end -->

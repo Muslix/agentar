@@ -613,9 +613,16 @@ fn result_row(values: &Values, run: &Run, base: Option<(&Run, &Measured)>) -> Ve
     row
 }
 
-/// Whether a tool is a prototype of agentar.
+/// Whether a tool is a prototype of agentar: it packs with `bench proto`, or, in mode appended,
+/// appends with it, as the last command of its `append` (`cd "$ROOT" && bench proto append …`).
 pub(super) fn is_prototype(tool: &ToolInfo) -> bool {
-    tool.pack.starts_with(PROTOTYPE)
+    let appends = tool.append.as_deref().is_some_and(|append| {
+        append
+            .rsplit("&& ")
+            .next()
+            .is_some_and(|last| last.starts_with(PROTOTYPE))
+    });
+    tool.pack.starts_with(PROTOTYPE) || appends
 }
 
 /// The bits a run spends per byte of its files, three decimals: `total * 8 / original`, the
@@ -772,6 +779,21 @@ mod tests {
     #[test]
     fn the_report_holds_every_number() {
         assert_eq!(markdown(&values()), GOLDEN_REPORT);
+    }
+
+    #[test]
+    fn a_tool_that_packs_or_appends_with_bench_proto_is_a_prototype() {
+        let mut tool = values().tools.remove(0);
+        assert!(!is_prototype(&tool), "{}", tool.pack);
+        tool.append = Some("cd \"$ROOT\" && zstd -q \"$NAME\"".to_owned());
+        assert!(!is_prototype(&tool));
+        tool.append = Some("cd \"$ROOT\" && bench proto append \"$ARCHIVE\" \"$NAME\"".to_owned());
+        assert!(is_prototype(&tool));
+        tool.append = Some("bench proto append \"$ARCHIVE\" \"$NAME\"".to_owned());
+        assert!(is_prototype(&tool));
+        tool.append = None;
+        tool.pack = "bench proto pack \"$IN\" \"$OUT\"".to_owned();
+        assert!(is_prototype(&tool));
     }
 
     #[test]

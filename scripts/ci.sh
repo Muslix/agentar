@@ -30,9 +30,9 @@
 #               ADR 0016); runs bench report on invented values, compared with its golden
 #               file, and on the results of that run (ADR 0015); checks that the benchmark
 #               block of README.md and its charts in docs/img/ are what bench report --readme
-#               writes from the results it names, also with the runs on the subset in reverse
-#               order, and that a changed number or chart and a run on another machine are red
-#               (ADR 0027, ADR 0028, ADR 0035)
+#               writes from the results it names, also with the runs of each test set in
+#               reverse order, and that a changed number or chart and a run on another machine
+#               are red (ADR 0027, ADR 0028, ADR 0035, ADR 0044)
 #   changes     path filter for the `changes` job (xtask changes, ADR 0008): prints only the
 #               line code=false when nothing but documentation changed since <base> (LICENSE-*,
 #               Markdown below docs/ except docs/img/bench-*; README.md and results/ are code,
@@ -926,7 +926,7 @@ check_report_acceptance() {
 # The benchmark block of README.md and its charts (ADR 0027, ADR 0028, ADR 0035): bench report
 # --readme with the release binary $bin, run on a copy of README.md with the directories the
 # block names, must give README.md and docs/img/bench-* byte for byte, and the same with the
-# runs on the subset named in reverse order. Then the check is checked: a README with one
+# runs of each test set named in reverse order. Then the check is checked: a README with one
 # number changed in the block, one whose block names no command, one that names a run on
 # another machine too, a chart with one value changed and a chart missing must each be red.
 # Scratch files go to $out.
@@ -935,7 +935,7 @@ check_readme_acceptance() {
   check_readme README.md || exit 1
   check_readme_order
 
-  step "acceptance: a run on the subset from another machine is not merged"
+  step "acceptance: a run on the first test set from another machine is not merged"
   local first
   first="$(sed -n 's/.*`bench report --readme README\.md \([^ `]*\) .*/\1/p' README.md)"
   mkdir -p "$out/probe/machine"
@@ -1068,33 +1068,44 @@ expect_readme_red() {
   echo "acceptance: red as expected: $1"
 }
 
-# check_readme_order: bench report --readme with the runs on the subset that the block of
-# README.md names in reverse order gives the same README but for the command, and the same
-# charts: a tool in several runs counts from the newest run, not from the one named last.
+# check_readme_order: bench report --readme with the runs of each test set that the block of
+# README.md names in reverse order, the test sets in their order, gives the same README but for
+# the command, and the same charts: a tool in several runs counts from the newest run, not from
+# the one named last.
 check_readme_order() {
-  local runs dir reversed=""
+  local runs dir testset reordered="" sets=()
+  local -A of=()
   runs="$(sed -n 's/.*`bench report --readme README\.md \([^`]*\)`.*/\1/p' README.md)"
-  for dir in ${runs% *}; do reversed="${dir} ${reversed}"; done
+  for dir in $runs; do
+    testset="$(sed -n 's/^  "testset": "\(.*\)",$/\1/p' "${dir}/values.json")"
+    if [ -z "${of[$testset]+named}" ]; then
+      sets+=("$testset")
+      of[$testset]="$dir"
+    else
+      of[$testset]="${dir} ${of[$testset]}"
+    fi
+  done
+  for testset in "${sets[@]}"; do reordered="${reordered}${of[$testset]} "; done
   rm -rf "$out/order"
   mkdir -p "$out/order"
   cp README.md "$out/order/README.md"
-  # Word splitting on purpose: the directories, the run on the whole test set last.
+  # Word splitting on purpose: the directories.
   # shellcheck disable=SC2086
-  "$bin" report --readme "$out/order/README.md" $reversed ${runs##* } >/dev/null || exit 1
+  "$bin" report --readme "$out/order/README.md" $reordered >/dev/null || exit 1
   if ! diff -u <(grep -v 'This block is written by' README.md) \
     <(grep -v 'This block is written by' "$out/order/README.md") >&2; then
-    echo "acceptance: the runs on the subset in reverse order give another block" \
+    echo "acceptance: the runs of each test set in reverse order give another block" \
       "(-README.md +reverse order); the newest run must win" >&2
     exit 1
   fi
   for dir in $(charts "$out/order"); do
     cmp "$dir" "$out/order/$dir" || exit 1
   done
-  echo "acceptance: the runs on the subset in reverse order (${reversed% }) give the same block"
+  echo "acceptance: the runs of each test set in reverse order (${reordered% }) give the same block"
 }
 
 # check_readme <file>: the benchmark block of <file> names the command that writes it,
-# `bench report --readme README.md <subset>... <whole set>`; that command, run with $bin on a copy
+# `bench report --readme README.md <run>...`; that command, run with $bin on a copy
 # named README.md in an empty directory, must succeed without a word on standard error and leave
 # the copy equal to <file>, and the charts it writes there, docs/img/bench-*, equal to those
 # next to <file>, no more and no fewer. Prints the result, what differs to standard error;
@@ -1105,7 +1116,7 @@ check_readme() {
   runs="$(sed -n 's/.*`bench report --readme README\.md \([^`]*\)`.*/\1/p' "$readme")"
   if [ -z "$runs" ] || [ "$(wc -l <<<"$runs")" -ne 1 ]; then
     echo "acceptance: ${readme}: the benchmark block must name its command once:" \
-      "\`bench report --readme README.md <subset>... <whole set>\`" >&2
+      "\`bench report --readme README.md <run>...\`" >&2
     return 1
   fi
   rm -rf "$out/readme"

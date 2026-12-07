@@ -87,7 +87,7 @@ pub(super) fn table(values: &Values, baselines: &[(Files, &str)]) -> String {
 }
 
 /// The baseline of `run` file by file: in mode per-file, on the same files.
-fn file_by_file<'a>(
+pub(super) fn file_by_file<'a>(
     runs: &'a [Run],
     baselines: &[(Files, &str)],
     run: &Run,
