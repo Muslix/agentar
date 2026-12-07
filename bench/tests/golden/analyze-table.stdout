@@ -17,3 +17,6 @@
 | **base64 images**                         |       0 |       0 |       0 |      0 |
 | **base64 image bytes**                    |       0 |       0 |       0 |      0 |
 | **base64 image share**                    |   0.0 % |   0.0 % |   0.0 % |  0.0 % |
+| **opaque base64 strings**                 |       1 |       0 |       0 |      1 |
+| **opaque base64 bytes**                   |     120 |       0 |       0 |    120 |
+| **opaque base64 share**                   |   2.7 % |   0.0 % |   0.0 % |  1.4 % |

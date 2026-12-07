@@ -6,8 +6,8 @@ use super::speed::{equally_fast, throughput, tier};
 use crate::images::Found;
 use crate::proto::KINDS;
 use crate::run::{
-    BitExact, Files, Images, Measured, Mode, Outcome, Run, Source, ToolInfo, Values, machine_table,
-    packed_original, ratio, strings,
+    BitExact, Files, Images, Measured, Mode, Opaque, Outcome, Run, Source, ToolInfo, Values,
+    machine_table, packed_original, ratio, strings,
 };
 use crate::table;
 
@@ -52,6 +52,13 @@ key, that decode to the start of a PNG, JPEG, GIF or WebP file) over all bytes o
 baseline. **without images**: the same tool on the files with every image emptied (its base64 \
 characters left out), compared with the baseline on those files.\n";
 
+/// What the columns on opaque base64 mean, for values that count it.
+const OPAQUE_COLUMNS: &str = "- **opaque base64**: JSON string values of at least 64 base64 \
+characters that are not images (signatures of thinking blocks, for example), as the class base64 \
+of `bench analyze` takes them. **opaque base64 in the output**: (total bytes without images - \
+total bytes without images or opaque base64) / total bytes of the baseline, measured on the \
+baseline only.\n";
+
 /// The section on images of a `values.json` written before they were counted.
 const NOT_COUNTED: &str = "\n## Base64 images\n\nNot counted: this `values.json` is older than \
                            the count of images.\n";
@@ -81,6 +88,9 @@ pub fn markdown(values: &Values) -> String {
     out.push_str(&training(values));
     out.push_str(&search(&values.runs));
     out.push_str(COLUMNS);
+    if values.opaque_base64.is_some() {
+        out.push_str(OPAQUE_COLUMNS);
+    }
     out
 }
 
@@ -127,7 +137,7 @@ fn merged_row(source: &Source) -> Vec<String> {
 /// The baseline of each set of files: of the tools that train nothing and pack and unpack with
 /// the commands of the first tool of the list (`zstd -19 --long=31` in the built-in list), the
 /// first one measured on that set.
-pub(super) fn baselines(tools: &[ToolInfo]) -> Vec<(Files, &str)> {
+pub fn baselines(tools: &[ToolInfo]) -> Vec<(Files, &str)> {
     tools.first().map_or_else(Vec::new, |first| {
         [Files::All, Files::Measure]
             .into_iter()
@@ -302,37 +312,95 @@ fn images(values: &Values, images: Images, baselines: &[(Files, &str)]) -> Strin
         "\n## Base64 images\n\n{}\n{how}\n",
         table::markdown(&header, &rows)
     );
-    out.push_str(&in_the_output(&values.runs, without, baselines));
+    let opaque = values.opaque_base64.as_ref();
+    out.push_str(&opaque.map_or_else(String::new, |opaque| opaque_base64(values, opaque)));
+    // Without opaque base64, the files without images or opaque base64 are those without images.
+    let least = opaque.map(|opaque| {
+        if opaque.all.bytes == 0 {
+            without
+        } else {
+            opaque.runs.as_slice()
+        }
+    });
+    out.push_str(&in_the_output(&values.runs, without, least, baselines));
     for mode in Mode::both() {
         out.push_str(&with_and_without(&values.runs, without, mode, baselines));
     }
     out
 }
 
+/// The opaque base64 of all files and of the measure split, and how the baseline was measured
+/// without it.
+fn opaque_base64(values: &Values, opaque: &Opaque) -> String {
+    let split = &values.split;
+    let row = |name: &str, found: Found, bytes: u64| {
+        vec![
+            name.to_owned(),
+            found.strings.to_string(),
+            found.bytes.to_string(),
+            bytes.to_string(),
+            table::percent(found.bytes, bytes),
+        ]
+    };
+    let rows = [
+        row(
+            "all",
+            opaque.all,
+            split.train_bytes.saturating_add(split.measure_bytes),
+        ),
+        row("measure", opaque.measure, split.measure_bytes),
+    ];
+    let header = strings([
+        "files",
+        "opaque base64 strings",
+        "opaque base64 bytes",
+        "bytes",
+        "opaque base64 share",
+    ]);
+    let how = if opaque.all.bytes == 0 {
+        "The files hold no opaque base64, so without images or opaque base64 they are the files \
+         without images: opaque base64 is none of the output."
+    } else {
+        "The baseline was measured again on the files with every image and every opaque base64 \
+         string emptied, so `\"signature\":\"...\"` became `\"signature\":\"\"`."
+    };
+    format!("\n{}\n{how}\n", table::markdown(&header, &rows))
+}
+
 /// What the images are of the output of each baseline, per mode: its total bytes with and
-/// without them. Empty without a baseline measured both ways.
-fn in_the_output(runs: &[Run], without: &[Run], baselines: &[(Files, &str)]) -> String {
+/// without them; with `opaque`, the runs without images and opaque base64, also what the opaque
+/// base64 is of it. Empty without a baseline measured both ways.
+fn in_the_output(
+    runs: &[Run],
+    without: &[Run],
+    opaque: Option<&[Run]>,
+    baselines: &[(Files, &str)],
+) -> String {
     let rows: Vec<Vec<String>> = Mode::both()
         .into_iter()
         .flat_map(|mode| {
             baselines.iter().filter_map(move |&(files, name)| {
                 let (_, with) = measured(runs, name, mode)?;
                 let (_, less) = measured(without, name, mode)?;
-                Some(vec![
+                let mut row = vec![
                     table::cell(name),
                     mode.name().to_owned(),
                     files.name().to_owned(),
                     with.total_bytes.to_string(),
                     less.total_bytes.to_string(),
-                    output_share(with.total_bytes, less.total_bytes),
-                ])
+                    output_share(with.total_bytes, less.total_bytes, with.total_bytes),
+                ];
+                if let Some(opaque) = opaque {
+                    row.extend(opaque_cells(opaque, name, mode, with, less));
+                }
+                Some(row)
             })
         })
         .collect();
     if rows.is_empty() {
         return String::new();
     }
-    let header = strings([
+    let mut header = strings([
         "baseline",
         "mode",
         "files",
@@ -340,14 +408,37 @@ fn in_the_output(runs: &[Run], without: &[Run], baselines: &[(Files, &str)]) -> 
         "total bytes without images",
         "images in the output",
     ]);
+    if opaque.is_some() {
+        header.extend(strings([
+            "total bytes without images or opaque base64",
+            "opaque base64 in the output",
+        ]));
+    }
     format!("\n{}", table::markdown(&header, &rows))
 }
 
-/// `with - without` over `with` in percent; negative when the output without images is larger.
-fn output_share(with: u64, without: u64) -> String {
+/// The total bytes of the baseline `name` in `mode` without images and opaque base64, and what
+/// the opaque base64 is of its output `with`; empty when it was not measured so.
+fn opaque_cells(
+    opaque: &[Run],
+    name: &str,
+    mode: Mode,
+    with: &Measured,
+    less: &Measured,
+) -> [String; 2] {
+    measured(opaque, name, mode).map_or_else(Default::default, |(_, least)| {
+        [
+            least.total_bytes.to_string(),
+            output_share(less.total_bytes, least.total_bytes, with.total_bytes),
+        ]
+    })
+}
+
+/// `with - without` over `of` in percent; negative when the output without is larger.
+fn output_share(with: u64, without: u64, of: u64) -> String {
     with.checked_sub(without).map_or_else(
-        || format!("-{}", table::percent(without.saturating_sub(with), with)),
-        |less| table::percent(less, with),
+        || format!("-{}", table::percent(without.saturating_sub(with), of)),
+        |less| table::percent(less, of),
     )
 }
 
@@ -664,6 +755,8 @@ mod tests {
             "100000",
             "100000",
             "0.0 %",
+            "47000",
+            "53.0 %",
         ];
         assert!(row(&zstd), "{report}");
         let xz = [
@@ -727,9 +820,10 @@ mod tests {
 
     #[test]
     fn images_in_the_output_of_the_baseline() {
-        assert_eq!(output_share(1000, 400), "60.0 %");
-        assert_eq!(output_share(1000, 1100), "-10.0 %");
-        assert_eq!(output_share(0, 0), "-");
+        assert_eq!(output_share(1000, 400, 1000), "60.0 %");
+        assert_eq!(output_share(1000, 1100, 1000), "-10.0 %");
+        assert_eq!(output_share(0, 0, 0), "-");
+        assert_eq!(output_share(400, 300, 1000), "10.0 %");
     }
 
     #[test]

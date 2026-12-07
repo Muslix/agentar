@@ -356,6 +356,7 @@ fn fixtures_with_the_built_in_tools() {
     check_fixture_tools(&values);
     check_fixture_proto(&values);
     check_fixture_images(&values, &results);
+    check_fixture_opaque(&values, &results);
     let runs = runs(&values);
     assert_eq!(runs.len(), BUILT_IN_RUNS);
     for (tool, mode, run) in &runs {
@@ -380,6 +381,49 @@ fn check_fixture_images(values: &Value, results: &Path) {
     let report = fs::read_to_string(results.join("report.md")).unwrap();
     assert!(report.contains("| all     |      0 |           0 |  8822 |       0.0 % |"));
     assert!(report.contains("The files hold no image"), "{report}");
+}
+
+/// The fixtures hold one opaque base64 string, 120 characters in the file of the measure split:
+/// both baselines are measured again in both modes on the files without it, every file back,
+/// and the report shows its share of their output.
+fn check_fixture_opaque(values: &Value, results: &Path) {
+    let one = serde_json::json!({"strings": 1, "bytes": 120});
+    let opaque = &values["opaque_base64"];
+    assert_eq!((&opaque["all"], &opaque["measure"]), (&one, &one));
+    let again = opaque["runs"].as_array().unwrap();
+    let named: Vec<(&str, &str, u64)> = again
+        .iter()
+        .map(|run| {
+            let name = |key: &str| run[key].as_str().unwrap();
+            (
+                name("tool"),
+                name("mode"),
+                run["original_bytes"].as_u64().unwrap(),
+            )
+        })
+        .collect();
+    let all = "zstd -19 --long=31";
+    let measure = "zstd -19 --long=31 (measure split)";
+    assert_eq!(
+        named,
+        [
+            (all, "tar", 8702),
+            (all, "per-file", 8702),
+            (measure, "tar", 3227),
+            (measure, "per-file", 3227),
+        ]
+    );
+    for run in again {
+        assert_eq!(run["files_identical"], run["file_count"], "{run}");
+    }
+    let report = fs::read_to_string(results.join("report.md")).unwrap();
+    let share =
+        "| all     |                     1 |                 120 |  8822 |               1.4 % |";
+    assert!(report.contains(share), "{report}");
+    assert!(
+        report.contains("| opaque base64 in the output |"),
+        "{report}"
+    );
 }
 
 /// The prototype numbers of a run on the fixtures: the `total` row of `bench proto --json`.
@@ -462,8 +506,10 @@ fn a_failing_tool_fails_the_run_and_the_results_stay() {
     assert_eq!(out.status.code(), Some(1));
     let stderr = text(&out.stderr);
     let results = root.results("fixtures");
+    // Each zstd run, and the runs of both baselines without opaque base64.
     let summary = format!(
-        "bench run: 12 of {BUILT_IN_RUNS} runs failed, see {}\n",
+        "bench run: 16 of {} runs failed, see {}\n",
+        BUILT_IN_RUNS + 4,
         Path::new("results")
             .join(results.file_name().unwrap())
             .join("values.json")
@@ -964,6 +1010,98 @@ fn runs_again_without_the_images() {
     let table = fs::read_to_string(results.join("values.md")).unwrap();
     assert!(table.contains("## Runs without images"), "{table}");
     assert_numbers_only(&results);
+}
+
+/// A line of an invented session with a thinking block signed with `count` invented base64
+/// characters.
+fn thinking(count: usize) -> String {
+    let signature: String = "EqQBCkYIBRgCKkBm9n+Zx3/0aT7Lw1Q"
+        .chars()
+        .cycle()
+        .take(count)
+        .collect();
+    format!(
+        r#"{{"type":"assistant","message":{{"content":[{{"type":"thinking","thinking":"Sum the cart.","signature":"{signature}"}}]}}}}"#
+    )
+}
+
+/// A file with a thinking block signed with `sizes[0]` characters (none when `None`), a
+/// screenshot of `sizes[1]` characters and text.
+fn signed(sizes: [Option<usize>; 2]) -> String {
+    let block = sizes[0].map_or_else(|| thinking(0), thinking);
+    format!("{block}\n{}\n{{\"text\":\"done\"}}\n", screenshot(sizes[1]))
+}
+
+/// The test set `opaque`: `a.jsonl` with a signed thinking block, a screenshot and text, and
+/// `b.jsonl` with another signed thinking block. A copy tool that keeps what it packs, the
+/// baseline, and one that packs otherwise: only the baseline is measured again on the files
+/// without images and opaque base64, and only those strings are emptied.
+#[test]
+fn runs_the_baseline_again_without_opaque_base64() {
+    let root = Root::new("opaque");
+    let set = root.0.join("testdata/opaque");
+    fs::create_dir_all(&set).unwrap();
+    let a = signed([Some(400), Some(1500)]);
+    let b = format!("{}\n", thinking(200));
+    fs::write(set.join("a.jsonl"), &a).unwrap();
+    fs::write(set.join("b.jsonl"), &b).unwrap();
+    let keep = root.0.join("keep");
+    fs::create_dir_all(&keep).unwrap();
+    let pack = "cp \"$IN\" \"$OUT\" && cp \"$IN\" \"$KEEP/$(ls \"$KEEP\" | wc -l)\"";
+    let other = "cat \"$IN\" > \"$OUT\"";
+    let list = root.write_tools(&tools(&[
+        copy_tool("copy", "all", false, Some(("pack", pack))),
+        copy_tool("other", "all", false, Some(("pack", other))),
+    ]));
+    let keep_var = keep.display().to_string();
+    let out = root.run(
+        &root.fake_path(),
+        &[("KEEP", &keep_var)],
+        &["opaque", "--tools", &list],
+    );
+    assert!(out.status.success(), "{out:?}");
+
+    // tar, a and b; the same without images; the same without images and opaque base64.
+    let kept = |call: usize| fs::read_to_string(keep.join(call.to_string())).unwrap();
+    assert_eq!(kept(4), signed([Some(400), Some(0)]));
+    assert_eq!(kept(7), signed([None, Some(0)]));
+    assert_eq!(kept(8), format!("{}\n", thinking(0)));
+    assert!(!keep.join("9").exists());
+
+    let total = a.len().saturating_add(b.len());
+    check_opaque_values(&root.values("opaque"), total.saturating_sub(1500 + 600));
+    let results = root.results("opaque");
+    let report = fs::read_to_string(results.join("report.md")).unwrap();
+    for part in [
+        "| opaque base64 in the output |",
+        "every opaque base64 string emptied",
+    ] {
+        assert!(report.contains(part), "{report}");
+    }
+    let table = fs::read_to_string(results.join("values.md")).unwrap();
+    assert!(table.contains("## Runs of the baseline without images and opaque base64"));
+    assert_numbers_only(&results);
+}
+
+/// The opaque base64 of the test set `opaque` and the runs of the baseline `copy` without it, on
+/// `left` bytes; the runs of both tools without images.
+fn check_opaque_values(values: &Value, left: usize) {
+    let opaque = &values["opaque_base64"];
+    assert_eq!(
+        opaque["all"],
+        serde_json::json!({"strings": 2, "bytes": 600})
+    );
+    let again = opaque["runs"].as_array().unwrap();
+    let tools: Vec<(&str, &str)> = again
+        .iter()
+        .map(|run| (run["tool"].as_str().unwrap(), run["mode"].as_str().unwrap()))
+        .collect();
+    assert_eq!(tools, [("copy", "tar"), ("copy", "per-file")]);
+    for run in again {
+        assert_eq!(run["original_bytes"], left);
+        assert_eq!(run["files_identical"], 2);
+    }
+    assert_eq!(values["runs_without_images"].as_array().unwrap().len(), 4);
 }
 
 /// A pack that writes its bytes per kind of stream to `$STREAMS` gets them in `values.json`,

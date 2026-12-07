@@ -140,5 +140,42 @@
       "failed_bytes": 0,
       "failure": null
     }
-  ]
+  ],
+  "opaque_base64": {
+    "all": {
+      "strings": 2,
+      "bytes": 18
+    },
+    "measure": {
+      "strings": 1,
+      "bytes": 9
+    },
+    "runs": [
+      {
+        "tool": "zstd -D",
+        "mode": "tar",
+        "files": "measure",
+        "file_count": 3,
+        "original_bytes": 2676,
+        "threads": 1,
+        "packed_bytes": 330,
+        "dictionary_bytes": 100,
+        "total_bytes": 430,
+        "train_seconds": 0.5,
+        "train_peak_kib": 2048,
+        "pack_seconds": 1.25,
+        "pack_peak_kib": 1536,
+        "unpack_seconds": 0.0625,
+        "unpack_peak_kib": 1024,
+        "search_seconds": 0.25,
+        "search_peak_kib": 512,
+        "search_count": 7,
+        "files_identical": 3,
+        "files_json_equal": 0,
+        "files_failed": 0,
+        "failed_bytes": 0,
+        "failure": null
+      }
+    ]
+  }
 }

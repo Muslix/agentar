@@ -21,6 +21,10 @@
       "base64_images": {
         "strings": 0,
         "bytes": 0
+      },
+      "opaque_base64": {
+        "strings": 1,
+        "bytes": 120
       }
     },
     {
@@ -42,6 +46,10 @@
         "not_json": 71
       },
       "base64_images": {
+        "strings": 0,
+        "bytes": 0
+      },
+      "opaque_base64": {
         "strings": 0,
         "bytes": 0
       }
@@ -67,6 +75,10 @@
       "base64_images": {
         "strings": 0,
         "bytes": 0
+      },
+      "opaque_base64": {
+        "strings": 0,
+        "bytes": 0
       }
     }
   ],
@@ -90,6 +102,10 @@
     "base64_images": {
       "strings": 0,
       "bytes": 0
+    },
+    "opaque_base64": {
+      "strings": 1,
+      "bytes": 120
     }
   }
 }

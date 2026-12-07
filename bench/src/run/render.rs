@@ -39,6 +39,11 @@ pub struct Values {
     /// without images are then the files themselves.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub runs_without_images: Vec<Run>,
+    /// The opaque base64 in the files (base64 that is not an image, see `analyze::opaque`) and
+    /// the baseline measured without it. Absent in a `values.json` written before it was
+    /// counted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub opaque_base64: Option<Opaque>,
     /// The runs these values were merged from by `bench report --merge`, in the order given.
     /// Empty, and absent from `values.json`, for the values of one `bench run`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -60,6 +65,19 @@ pub struct Source {
 pub struct Images {
     pub all: Found,
     pub measure: Found,
+}
+
+/// The opaque base64 of the test set: of all files and of the measure split, and the runs of
+/// the baseline without it.
+#[derive(Debug, Default, Deserialize, Serialize)]
+pub struct Opaque {
+    pub all: Found,
+    pub measure: Found,
+    /// The runs of the baseline again, in the order of `runs`, on the files with every image and
+    /// every opaque base64 string left out. Empty, and absent from `values.json`, when the files
+    /// hold no opaque base64: those files are then the files without images.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub runs: Vec<Run>,
 }
 
 /// The machine the run measured on.
@@ -266,8 +284,39 @@ pub fn markdown(values: &Values) -> String {
         values
             .images
             .map_or_else(String::new, |found| images(values, found)),
+        values
+            .opaque_base64
+            .as_ref()
+            .map_or_else(String::new, |opaque| opaque_base64(values, opaque)),
     ]
     .concat()
+}
+
+/// The opaque base64 of all files and of the measure split, and the runs of the baseline
+/// without it.
+fn opaque_base64(values: &Values, opaque: &Opaque) -> String {
+    let split = &values.split;
+    let all = split.train_bytes.saturating_add(split.measure_bytes);
+    let mut out = format!(
+        "\n## Opaque base64\n\nAll files: strings {}, bytes {} ({} of {} bytes). Measure split: \
+         strings {}, bytes {} ({} of {} bytes).\n",
+        opaque.all.strings,
+        opaque.all.bytes,
+        table::percent(opaque.all.bytes, all),
+        all,
+        opaque.measure.strings,
+        opaque.measure.bytes,
+        table::percent(opaque.measure.bytes, split.measure_bytes),
+        split.measure_bytes,
+    );
+    if !opaque.runs.is_empty() {
+        out.push_str(
+            "\n## Runs of the baseline without images and opaque base64\n\nThe runs of the \
+             baseline on the files with every image and every opaque base64 string emptied.\n\n",
+        );
+        out.push_str(&runs(&opaque.runs));
+    }
+    out
 }
 
 /// The base64 images of all files and of the measure split, and the runs without them.
@@ -595,7 +644,23 @@ mod tests {
             }),
             images: Some(images()),
             runs_without_images: vec![run_without_images()],
+            opaque_base64: Some(opaque()),
             merged: Vec::new(),
+        }
+    }
+
+    /// Invented opaque base64: two strings in all files, one of them in the measure split.
+    fn opaque() -> Opaque {
+        Opaque {
+            all: Found {
+                strings: 2,
+                bytes: 18,
+            },
+            measure: Found {
+                strings: 1,
+                bytes: 9,
+            },
+            runs: vec![run_without_opaque()],
         }
     }
 
@@ -644,6 +709,25 @@ mod tests {
         }
     }
 
+    /// The first run again, on the files without images and opaque base64.
+    fn run_without_opaque() -> Run {
+        Run {
+            original_bytes: 2676,
+            outcome: Outcome::Measured(Measured {
+                packed_bytes: 330,
+                streams: None,
+                total_bytes: 430,
+                files_identical: 3,
+                files_json_equal: 0,
+                files_failed: 0,
+                failed_bytes: 0,
+                failure: None,
+                ..measured()
+            }),
+            ..run_without_images()
+        }
+    }
+
     /// The exact outputs for the invented values above (ADR 0005). When an output changes on
     /// purpose, write the golden file again from the actual value of the failing test and
     /// review the diff.
@@ -682,12 +766,24 @@ mod tests {
         });
         values.proto = None;
         values.runs_without_images.clear();
+        let opaque = values.opaque_base64.take().unwrap_or_default();
+        values.opaque_base64 = Some(Opaque {
+            runs: Vec::new(),
+            ..opaque
+        });
         let table = markdown(&values);
         assert!(!table.contains("## Prototype"), "{table}");
         assert!(!table.contains("## Runs without images"), "{table}");
         assert!(table.contains("All files: images 2, image bytes 24 (40.0 % of 60 bytes)"));
         values.images = None;
         assert!(!markdown(&values).contains("## Base64 images"));
+        assert!(table.contains("All files: strings 2, bytes 18 (30.0 % of 60 bytes)"));
+        assert!(
+            !table.contains("without images and opaque base64"),
+            "{table}"
+        );
+        values.opaque_base64 = None;
+        assert!(!markdown(&values).contains("## Opaque base64"));
         assert!(table.contains("| CPU           | unknown |"), "{table}");
         assert!(table.contains("| memory GiB    | unknown |"), "{table}");
         assert!(

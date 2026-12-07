@@ -71,12 +71,19 @@ Baseline of `vs baseline`: `zstd -19 --long=31` (files: all), `zstd -19 --long=3
 
 Every tool was measured again on the files with every image emptied: its base64 characters left out, so `"data":"..."` became `"data":""`.
 
-| baseline                           |     mode |   files | total bytes | total bytes without images | images in the output |
-| :--------------------------------- | -------: | ------: | ----------: | -------------------------: | -------------------: |
-| zstd -19 --long=31                 |      tar |     all |      100000 |                      52000 |               48.0 % |
-| zstd -19 --long=31 (measure split) |      tar | measure |       25000 |                      13000 |               48.0 % |
-| zstd -19 --long=31                 | per-file |     all |      120000 |                      64000 |               46.7 % |
-| zstd -19 --long=31 (measure split) | per-file | measure |       30000 |                      16000 |               46.7 % |
+| files   | opaque base64 strings | opaque base64 bytes |   bytes | opaque base64 share |
+| :------ | --------------------: | ------------------: | ------: | ------------------: |
+| all     |                    25 |               50000 | 1000000 |               5.0 % |
+| measure |                     5 |               10000 |  200000 |               5.0 % |
+
+The baseline was measured again on the files with every image and every opaque base64 string emptied, so `"signature":"..."` became `"signature":""`.
+
+| baseline                           |     mode |   files | total bytes | total bytes without images | images in the output | total bytes without images or opaque base64 | opaque base64 in the output |
+| :--------------------------------- | -------: | ------: | ----------: | -------------------------: | -------------------: | ------------------------------------------: | --------------------------: |
+| zstd -19 --long=31                 |      tar |     all |      100000 |                      52000 |               48.0 % |                                       47000 |                       5.0 % |
+| zstd -19 --long=31 (measure split) |      tar | measure |       25000 |                      13000 |               48.0 % |                                       12000 |                       4.0 % |
+| zstd -19 --long=31                 | per-file |     all |      120000 |                      64000 |               46.7 % |                                       58000 |                       5.0 % |
+| zstd -19 --long=31 (measure split) | per-file | measure |       30000 |                      16000 |               46.7 % |                                       14800 |                       4.0 % |
 
 ### tar with and without images
 
@@ -137,3 +144,4 @@ Every tool was measured again on the files with every image emptied: its base64 
 - **packed bytes per kind of stream**: what a prototype reports about its packed output: the skeletons of the lines, the value streams, the store of long strings, the code streams, the fallback lines, the tar frame and the index, each with its framing, so they add up to the packed bytes (the dictionary not included); their share of it in parentheses.
 - **matches**: counted by the search of each tool, which counts different things; compare search times within a mode, and counts only between runs of the same tool.
 - **image share**: the bytes of base64 images (runs of 1000 or more base64 characters, under any key, that decode to the start of a PNG, JPEG, GIF or WebP file) over all bytes of the files. **images in the output**: (total bytes - total bytes without images) / total bytes of the baseline. **without images**: the same tool on the files with every image emptied (its base64 characters left out), compared with the baseline on those files.
+- **opaque base64**: JSON string values of at least 64 base64 characters that are not images (signatures of thinking blocks, for example), as the class base64 of `bench analyze` takes them. **opaque base64 in the output**: (total bytes without images - total bytes without images or opaque base64) / total bytes of the baseline, measured on the baseline only.

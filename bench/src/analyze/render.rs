@@ -28,7 +28,8 @@ impl Class {
 }
 
 /// A Markdown table: one row per class with its share of the bytes in each source and in
-/// total, then rows with the bytes and line counts. A share of a source without bytes is `-`.
+/// total, then rows with the bytes, line counts, base64 images and opaque base64. A share of a
+/// source without bytes is `-`.
 pub fn table(sources: &[(String, Counts)], total: &Counts) -> String {
     let columns: Vec<&Counts> = sources
         .iter()
@@ -70,6 +71,15 @@ pub fn table(sources: &[(String, Counts)], total: &Counts) -> String {
     rows.push(row("**base64 image share**", &|counts| {
         percent(counts.images.bytes, counts.total())
     }));
+    rows.push(row("**opaque base64 strings**", &|counts| {
+        counts.opaque.strings.to_string()
+    }));
+    rows.push(row("**opaque base64 bytes**", &|counts| {
+        counts.opaque.bytes.to_string()
+    }));
+    rows.push(row("**opaque base64 share**", &|counts| {
+        percent(counts.opaque.bytes, counts.total())
+    }));
     table::markdown(&header, &rows)
 }
 
@@ -84,6 +94,8 @@ struct Summary {
     classes: Classes,
     /// Base64 images: their number and bytes, also counted in `classes`.
     base64_images: Found,
+    /// Opaque base64 strings: their number and bytes, also counted in `classes`.
+    opaque_base64: Found,
 }
 
 /// Bytes per class.
@@ -120,6 +132,7 @@ impl From<&Counts> for Summary {
                 not_json: counts.bytes(Class::NotJson),
             },
             base64_images: counts.images,
+            opaque_base64: counts.opaque,
         }
     }
 }
@@ -172,6 +185,8 @@ mod tests {
         assert_eq!(rows[15], ["| **lines without a format**", "0", "0 |"]);
         assert_eq!(rows[16], ["| **base64 images**", "0", "0 |"]);
         assert_eq!(rows[18], ["| **base64 image share**", "-", "- |"]);
-        assert_eq!(rows.len(), 19);
+        assert_eq!(rows[19], ["| **opaque base64 strings**", "0", "0 |"]);
+        assert_eq!(rows[21], ["| **opaque base64 share**", "-", "- |"]);
+        assert_eq!(rows.len(), 22);
     }
 }

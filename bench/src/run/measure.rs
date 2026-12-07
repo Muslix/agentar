@@ -34,6 +34,8 @@ pub struct Input {
     pub sha256: [u8; 32],
     /// Its base64 images.
     pub images: images::Found,
+    /// Its opaque base64 (`analyze::opaque`).
+    pub opaque: images::Found,
 }
 
 /// The files and the scratch directory of a run.
@@ -62,11 +64,11 @@ impl<'a> Bench<'a> {
         }
     }
 
-    /// The base64 images of all files and of the measure split.
-    pub fn images(&self) -> Images {
+    /// What `of` finds in each file, added up over all files and over the measure split.
+    pub fn found(&self, of: fn(&Input) -> images::Found) -> Images {
         let sum = |set: &[&Input]| {
-            set.iter().fold(images::Found::default(), |found, input| {
-                found.and(input.images)
+            set.iter().fold(images::Found::default(), |found, &input| {
+                found.and(of(input))
             })
         };
         Images {
@@ -616,6 +618,7 @@ mod tests {
             bytes,
             sha256,
             images: images::Found::default(),
+            opaque: images::Found::default(),
         }
     }
 

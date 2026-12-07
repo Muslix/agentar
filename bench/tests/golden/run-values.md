@@ -40,3 +40,15 @@ The same runs on the files with every image emptied (its base64 characters left 
 | tool    | mode |   files | original bytes | dictionary bytes | total bytes | ratio | train s | pack s | unpack s | pack peak MiB | unpack peak MiB | search s | matches | identical | JSON-equal | failed |
 | :------ | ---: | ------: | -------------: | ---------------: | ----------: | ----: | ------: | -----: | -------: | ------------: | --------------: | -------: | ------: | --------: | ---------: | -----: |
 | zstd -D |  tar | measure |           2976 |              100 |         500 |  5.95 |   0.500 |  1.250 |    0.062 |           1.5 |             1.0 |    0.250 |       7 |       3/3 |          0 |      0 |
+
+## Opaque base64
+
+All files: strings 2, bytes 18 (30.0 % of 60 bytes). Measure split: strings 1, bytes 9 (30.0 % of 30 bytes).
+
+## Runs of the baseline without images and opaque base64
+
+The runs of the baseline on the files with every image and every opaque base64 string emptied.
+
+| tool    | mode |   files | original bytes | dictionary bytes | total bytes | ratio | train s | pack s | unpack s | pack peak MiB | unpack peak MiB | search s | matches | identical | JSON-equal | failed |
+| :------ | ---: | ------: | -------------: | ---------------: | ----------: | ----: | ------: | -----: | -------: | ------------: | --------------: | -------: | ------: | --------: | ---------: | -----: |
+| zstd -D |  tar | measure |           2676 |              100 |         430 |  6.22 |   0.500 |  1.250 |    0.062 |           1.5 |             1.0 |    0.250 |       7 |       3/3 |          0 |      0 |

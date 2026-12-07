@@ -148,7 +148,7 @@ fn output_has_numbers_and_source_names_only() {
                     let sum: u64 = classes.values().map(|bytes| bytes.as_u64().unwrap()).sum();
                     assert_eq!(sum, row["bytes"].as_u64().unwrap(), "{row}");
                 }
-                "base64_images" => {
+                "base64_images" | "opaque_base64" => {
                     let images = value.as_object().expect("an object");
                     assert_eq!(images.len(), 2);
                     assert!(images.values().all(serde_json::Value::is_u64), "{row}");
@@ -231,7 +231,7 @@ fn empty_directory_has_no_shares() {
         .split('|')
         .map(str::trim)
         .collect();
-    assert_eq!(last, ["", "**base64 image share**", "-", ""]);
+    assert_eq!(last, ["", "**opaque base64 share**", "-", ""]);
 }
 
 /// A source with an invented screenshot of 1200 base64 characters and one without: the bytes
@@ -251,13 +251,62 @@ fn base64_images_per_source() {
     assert_eq!(images(&report["sources"][1]), none);
     assert_eq!(images(&report["total"]), found);
     let table = success(&analyze(&scratch.0, &[]));
-    let rows: Vec<&str> = table.lines().rev().take(3).collect();
+    let rows: Vec<&str> = table.lines().rev().skip(3).take(3).collect();
     assert_eq!(
         rows,
         [
             "| **base64 image share**                    | 95.7 % |  0.0 % | 94.2 % |",
             "| **base64 image bytes**                    |   1200 |      0 |   1200 |",
             "| **base64 images**                         |      1 |      0 |      1 |",
+        ]
+    );
+}
+
+/// An invented signature of a thinking block: `count` base64 characters.
+fn signature(count: usize) -> String {
+    "Qm9vdHN0cmFw+Zm9yX3Rlc3Rz/0K9a1"
+        .chars()
+        .cycle()
+        .take(count)
+        .collect()
+}
+
+/// A source with invented thinking blocks, signed twice with the same signature and once with
+/// another, next to a screenshot, and a source without: opaque base64 counts every signature,
+/// seen before or not, and no image.
+#[test]
+fn opaque_base64_per_source() {
+    let scratch = Scratch::new("opaque");
+    let block = |sig: &str| {
+        format!(
+            r#"{{"type":"assistant","message":{{"content":[{{"type":"thinking","thinking":"Check the totals.","signature":"{sig}"}}]}}}}"#
+        )
+    };
+    let image: String = "iVBORw0KGgoAAAAN+/=".chars().cycle().take(1200).collect();
+    let shot = format!(r#"{{"type":"image","source":{{"type":"base64","data":"{image}"}}}}"#);
+    let (first, second) = (signature(400), signature(600));
+    let session = [block(&first), block(&first), shot, block(&second)].join("\n");
+    scratch.file("thinking/s.jsonl", format!("{session}\n").as_bytes());
+    scratch.file("text/t.jsonl", b"{\"text\":\"no signature\"}\n");
+    let report = json(&scratch.0, &[]);
+    let opaque = |row: &serde_json::Value| row["opaque_base64"].clone();
+    let found = serde_json::json!({"strings": 3, "bytes": 1400});
+    assert_eq!(
+        opaque(&report["sources"][0]),
+        serde_json::json!({"strings": 0, "bytes": 0})
+    );
+    assert_eq!(opaque(&report["sources"][1]), found);
+    assert_eq!(opaque(&report["total"]), found);
+    let images = serde_json::json!({"strings": 1, "bytes": 1200});
+    assert_eq!(report["total"]["base64_images"], images);
+    let table = success(&analyze(&scratch.0, &[]));
+    let rows: Vec<&str> = table.lines().rev().take(3).collect();
+    assert_eq!(
+        rows,
+        [
+            "| **opaque base64 share**                   |  0.0 % |   46.9 % | 46.5 % |",
+            "| **opaque base64 bytes**                   |      0 |     1400 |   1400 |",
+            "| **opaque base64 strings**                 |      0 |        3 |      3 |",
         ]
     );
 }

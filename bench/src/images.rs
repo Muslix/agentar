@@ -31,6 +31,14 @@ pub struct Found {
 }
 
 impl Found {
+    /// One string of `bytes` bytes.
+    pub fn one(bytes: usize) -> Self {
+        Self {
+            strings: 1,
+            bytes: bytes as u64,
+        }
+    }
+
     /// Both counts added up, saturating.
     pub fn and(self, other: Self) -> Self {
         Self {
@@ -119,14 +127,17 @@ pub fn count(line: &[u8]) -> Found {
 /// `"data":""`, `"data:image/png;base64,…"` becomes `"data:image/png;base64,"` and nothing else
 /// changes; returns what was left out.
 pub fn strip(line: &[u8], out: &mut Vec<u8>) -> Found {
+    cut(line, &spans(line), out)
+}
+
+/// Appends `line` to `out` with the bytes of `spans` left out; returns how many spans and bytes
+/// that were. The spans must be in order and must not overlap.
+pub fn cut(line: &[u8], spans: &[Range<usize>], out: &mut Vec<u8>) -> Found {
     let mut kept = 0;
     let mut found = Found::default();
-    for span in spans(line) {
+    for span in spans.iter().cloned() {
         out.extend_from_slice(line.get(kept..span.start).unwrap_or_default());
-        found = found.and(Found {
-            strings: 1,
-            bytes: span.len() as u64,
-        });
+        found = found.and(Found::one(span.len()));
         kept = span.end;
     }
     out.extend_from_slice(line.get(kept..).unwrap_or_default());
