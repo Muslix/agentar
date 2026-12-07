@@ -16,16 +16,18 @@
 //! size and the dictionary ID: each frame of the prototype states its length, and one
 //! dictionary serves every stream. Prototype A with [`Variant::Lz`] packs each frame also with
 //! LZMA2 and brotli ([`lz`]) and keeps the smallest, and keeps the store by field path with
-//! similar strings next to each other ([`Store::order`], ADR 0030).
+//! similar strings next to each other ([`Store::order`], ADR 0030). Prototype 1 with
+//! [`Variant::Lines`] takes the line numbers of file views out of the store first (ADR 0041).
 //!
-//! The packed bytes: the magic of the [`Variant`] (prototype 1 or A), then frames, each a kind
-//! byte ([`STORED`], [`ZSTD`], [`LZMA2`] or [`BROTLI`]), the length before and the length after compression
-//! ([`bytes::put_len`]) and the bytes. The first frame is the index: [`FILE`] or [`TAR`], the
-//! number of members and per member its lines and whether its last line has no newline, then
-//! the names of the streams. Then the frame of the tar headers, the two of the store (three
-//! with deltas: the copies follow) and one per stream, in the order of the index. Unpacking
-//! refuses a frame that gives another length than it states, index bytes left over and frames
-//! after the last stream; it never reserves more than a frame states.
+//! The packed bytes: the magic of the [`Variant`] (prototype 1, with line numbers taken out, or
+//! A), then frames, each a kind byte ([`STORED`], [`ZSTD`], [`LZMA2`] or [`BROTLI`]), the length
+//! before and the length after compression ([`bytes::put_len`]) and the bytes. The first frame
+//! is the index: [`FILE`] or [`TAR`], the number of members and per member its lines and whether
+//! its last line has no newline, then the names of the streams. Then the frame of the tar
+//! headers, the two of the store (three with deltas: the copies follow; three with line numbers:
+//! their descriptions follow) and one per stream, in the order of the index. Unpacking refuses a
+//! frame that gives another length than it states, index bytes left over and frames after the
+//! last stream; it never reserves more than a frame states.
 
 use std::io;
 
@@ -47,6 +49,9 @@ pub const DICT_BYTES: usize = 112_640;
 
 /// The start of every packed file of prototype 1, with its version.
 const MAGIC: &[u8] = b"agentar-proto-2\n";
+/// The start of every packed file of prototype 1 with the line numbers of file views taken out
+/// of the store, with its version.
+const MAGIC_LINES: &[u8] = b"agentar-lines-1\n";
 /// The start of every packed file of prototype A, with its version.
 const MAGIC_DELTAS: &[u8] = b"agentar-delta-2\n";
 /// The start of every packed file of prototype A with the store ordered and the best LZ method
@@ -73,6 +78,9 @@ const TAR: u8 = 1;
 pub enum Variant {
     /// Every entry whole, every frame zstd: prototype 1 (ADR 0020).
     Whole,
+    /// As [`Self::Whole`], every entry without the line numbers of its file views, which a
+    /// stream of their own describes: prototype 1 with `--transforms line-numbers` (ADR 0041).
+    Lines,
     /// An entry close to an earlier one as a delta against it: prototype A (ADR 0029).
     Deltas,
     /// As [`Self::Deltas`], the store by field path and similar strings next to each other,
@@ -85,27 +93,51 @@ impl Variant {
     fn magic(self) -> &'static [u8] {
         match self {
             Self::Whole => MAGIC,
+            Self::Lines => MAGIC_LINES,
             Self::Deltas => MAGIC_DELTAS,
             Self::Lz => MAGIC_LZ,
         }
     }
 
-    /// The streams of `store`: the text and the binary, and with deltas the copies.
-    fn encode(self, store: &Store) -> Vec<Vec<u8>> {
+    /// The prototype 1 variant that packed `packed`, by its magic: [`Self::Lines`] or else
+    /// [`Self::Whole`], so that unpacking needs no option.
+    pub fn of_prototype_1(packed: &[u8]) -> Self {
+        if packed.starts_with(MAGIC_LINES) {
+            Self::Lines
+        } else {
+            Self::Whole
+        }
+    }
+
+    /// The streams of `store`, each with the kind it counts for: the text and the binary, with
+    /// deltas the copies, with line numbers their descriptions.
+    fn encode(self, store: &Store) -> Vec<(Kind, Vec<u8>)> {
         match self {
             Self::Whole => {
                 let (text, binary) = store.encode();
-                vec![text, binary]
+                vec![(Kind::Store, text), (Kind::Store, binary)]
+            }
+            Self::Lines => {
+                let (text, binary, lines) = store.encode_lines();
+                vec![
+                    (Kind::Store, text),
+                    (Kind::Store, binary),
+                    (Kind::LineNumbers, lines),
+                ]
             }
             Self::Deltas | Self::Lz => {
                 let (text, binary, copies) = store.encode_deltas();
-                vec![text, binary, copies]
+                vec![
+                    (Kind::Store, text),
+                    (Kind::Store, binary),
+                    (Kind::Store, copies),
+                ]
             }
         }
     }
 
-    /// The store from the next frames: two, or three with deltas; timed by `timer` for
-    /// prototype 1 ([`Store::decode`]).
+    /// The store from the next frames: two, or three with deltas or line numbers; timed by
+    /// `timer` for prototype 1 ([`Store::decode`]).
     fn decode(
         self,
         frames: &mut impl Iterator<Item = Vec<u8>>,
@@ -114,6 +146,7 @@ impl Variant {
         let (text, binary) = (frames.next()?, frames.next()?);
         match self {
             Self::Whole => Store::decode(&text, &binary, timer),
+            Self::Lines => Store::decode_lines(&text, &binary, &frames.next()?, timer),
             Self::Deltas | Self::Lz => Store::decode_deltas(&text, &binary, &frames.next()?),
         }
     }
@@ -246,7 +279,12 @@ pub fn train(samples: &[Vec<u8>], variant: Variant) -> Vec<u8> {
     let mut parts: Vec<Vec<u8>> = Vec::new();
     for sample in samples {
         let split = Split::new(sample, variant);
-        parts.extend(variant.encode(&split.store));
+        parts.extend(
+            variant
+                .encode(&split.store)
+                .into_iter()
+                .map(|(_, bytes)| bytes),
+        );
         parts.extend(
             split
                 .streams
@@ -357,12 +395,12 @@ fn index(split: &Split) -> Vec<u8> {
 fn frames<'a>(
     split: &'a Split,
     index: &'a [u8],
-    store: &'a [Vec<u8>],
+    store: &'a [(Kind, Vec<u8>)],
 ) -> Vec<(Kind, Vec<u8>, &'a [u8])> {
     let fixed = [(Kind::Index, index), (Kind::Tar, split.frame.as_slice())];
     fixed
         .into_iter()
-        .chain(store.iter().map(|bytes| (Kind::Store, bytes.as_slice())))
+        .chain(store.iter().map(|(kind, bytes)| (*kind, bytes.as_slice())))
         .map(|(kind, bytes)| (kind, Vec::new(), bytes))
         .chain(
             split
@@ -587,7 +625,7 @@ mod tests {
 
     use proptest::prelude::*;
 
-    use super::super::prototype::Name;
+    use super::super::prototype::{Name, Prototype, Transform};
     use super::super::timings::{PACK, UNPACK};
     use super::*;
 
@@ -648,7 +686,7 @@ mod tests {
     /// variant gives it back and counts every packed byte.
     fn round_trip(input: &[u8], dict: &[u8]) -> Vec<u8> {
         let mut whole = Vec::new();
-        for variant in [Variant::Lz, Variant::Deltas, Variant::Whole] {
+        for variant in [Variant::Lz, Variant::Deltas, Variant::Lines, Variant::Whole] {
             let packed = pack(input, dict, variant, LEVEL).unwrap();
             assert_eq!(unpack(&packed.bytes, dict, variant).unwrap(), input);
             assert_eq!(
@@ -692,10 +730,13 @@ mod tests {
             }
             assert_eq!(shape(&round_trip(&archive, dict), dict), TAR);
         }
-        // Every kind of stream holds bytes of the tar archive; for one file the tar frame is
-        // empty, only its kind byte and two lengths.
-        let streams = pack(&archive, &[], Variant::Whole, LEVEL).unwrap().streams;
+        // Every kind of stream holds bytes of the tar archive, the line numbers only with
+        // them taken out; for one file the tar frame is empty, only its kind byte and two
+        // lengths.
+        let streams = pack(&archive, &[], Variant::Lines, LEVEL).unwrap().streams;
         assert!(streams.list().iter().all(|&bytes| bytes > 0), "{streams:?}");
+        let streams = pack(&archive, &[], Variant::Whole, LEVEL).unwrap().streams;
+        assert_eq!(streams.line_numbers, 0);
         assert_eq!(
             pack(FIXTURES[0], &[], Variant::Whole, LEVEL)
                 .unwrap()
@@ -719,7 +760,14 @@ mod tests {
     /// on at every read, and packs and unpacks the same bytes as untimed.
     #[test]
     fn prototype_1_times_every_step_between_reading_and_writing() {
-        let files = [log(0), log(1)];
+        for variant in [Variant::Whole, Variant::Lines] {
+            times_every_step(variant);
+        }
+    }
+
+    /// Prototype 1 as `variant` laps every step.
+    fn times_every_step(variant: Variant) {
+        let files = [log(0), views(1)];
         let archive = tar(&[(b'0', &files[0]), (b'0', &files[1])]);
         let ticks = std::cell::Cell::new(0_u64);
         let clock = || {
@@ -727,8 +775,8 @@ mod tests {
             std::time::Duration::from_secs(ticks.get())
         };
         let mut timer = Timer::on(&clock);
-        let packed = pack_timed(&archive, &[], Variant::Whole, LEVEL, &mut timer).unwrap();
-        assert_eq!(packed, pack(&archive, &[], Variant::Whole, LEVEL).unwrap());
+        let packed = pack_timed(&archive, &[], variant, LEVEL, &mut timer).unwrap();
+        assert_eq!(packed, pack(&archive, &[], variant, LEVEL).unwrap());
         let mut own = vec![("read", false)];
         own.extend(
             [
@@ -739,7 +787,7 @@ mod tests {
         own.push(("write", false));
         assert_eq!(timed(&timer, &PACK), own);
         let mut timer = Timer::on(&clock);
-        let back = unpack_timed(&packed.bytes, &[], Variant::Whole, &mut timer).unwrap();
+        let back = unpack_timed(&packed.bytes, &[], variant, &mut timer).unwrap();
         assert_eq!(back, archive);
         let mut own = vec![("read", false)];
         own.extend(["decompress", "base64", "store", "join", "codes"].map(|step| (step, true)));
@@ -772,18 +820,57 @@ mod tests {
         out.into_bytes()
     }
 
+    /// Invented log lines in which an agent reads one file three times with line numbers, in
+    /// the forms of ADR 0041 (`cat -n`, no padding with an arrow, no padding with the arrow as
+    /// an escape), and once without, then runs `grep -n`, whose numbers stay.
+    fn views(file: usize) -> Vec<u8> {
+        let source: Vec<String> = (0..30)
+            .map(|line| format!("let value_{line} = compute({line}, {file});"))
+            .collect();
+        let escaped_arrow = format!("{}u2192", '\\');
+        let forms: [&dyn Fn(usize) -> String; 4] = [
+            &|number| format!("{number:>6}\\t"),
+            &|number| format!("{number}\u{2192}"),
+            &|number| format!("{number}{escaped_arrow}"),
+            &|number| format!("{number}:"),
+        ];
+        let mut out = String::new();
+        for form in forms {
+            let shown: Vec<String> = (1..)
+                .zip(&source)
+                .map(|(number, line)| format!("{}{line}\\n", form(number)))
+                .collect();
+            writeln!(
+                out,
+                "{{\"tool\":\"read\",\"output\":\"{}\"}}",
+                shown.concat()
+            )
+            .unwrap();
+        }
+        let plain: Vec<String> = source.iter().map(|line| format!("{line}\\n")).collect();
+        writeln!(
+            out,
+            "{{\"tool\":\"read\",\"output\":\"{}\"}}",
+            plain.concat()
+        )
+        .unwrap();
+        out.into_bytes()
+    }
+
     /// The packed size and BLAKE3 of every fixture, of invented edits and of a tar archive of
     /// all of them, without and with a dictionary trained on them, one line each, packed
     /// through the interface of the prototypes by the prototype `name`.
     fn packed_lines(name: Name) -> String {
-        let prototype = name.prototype();
+        let edited = edits(1);
+        packed_with(name.prototype(), (name != Name::Zstd).then_some(&edited))
+    }
+
+    /// The lines of [`packed_lines`] for `prototype`, with `extra` as one more file.
+    fn packed_with(prototype: &dyn Prototype, extra: Option<&Vec<u8>>) -> String {
         let samples: Vec<Vec<u8>> = FIXTURES.iter().map(|file| file.to_vec()).collect();
         let dict = prototype.train(&samples);
-        let edited = edits(1);
         let mut files = FIXTURES.to_vec();
-        if name != Name::Zstd {
-            files.push(&edited);
-        }
+        files.extend(extra.map(Vec::as_slice));
         let entries: Vec<(u8, &[u8])> = files.iter().map(|&file| (b'0', file)).collect();
         let archive = tar(&entries);
         let mut inputs: Vec<(String, &[u8])> = files
@@ -806,13 +893,17 @@ mod tests {
         out
     }
 
-    /// The bytes prototype 1 packs stay as they are (`tests/golden/proto-packed.txt`), and so
-    /// do those of prototype A (`tests/golden/proto-delta-packed.txt` and
-    /// `tests/golden/proto-lz-packed.txt`, the invented edits as `fixture-5`).
+    /// The bytes prototype 1 packs stay as they are (`tests/golden/proto-packed.txt`), also
+    /// with line numbers taken out (`tests/golden/proto-lines-packed.txt`, invented file views
+    /// as `fixture-5`), and so do those of prototype A (`tests/golden/proto-delta-packed.txt`
+    /// and `tests/golden/proto-lz-packed.txt`, the invented edits as `fixture-5`).
     #[test]
     fn the_packed_bytes_stay_as_they_are() {
         let golden = include_str!("../../tests/golden/proto-packed.txt");
         assert_eq!(packed_lines(Name::Zstd), golden);
+        let lines = Name::Zstd.with(&[Transform::LineNumbers]).unwrap();
+        let golden = include_str!("../../tests/golden/proto-lines-packed.txt");
+        assert_eq!(packed_with(lines, Some(&views(1))), golden);
         let golden = include_str!("../../tests/golden/proto-delta-packed.txt");
         assert_eq!(packed_lines(Name::Delta), golden);
         let golden = include_str!("../../tests/golden/proto-lz-packed.txt");
@@ -851,7 +942,7 @@ mod tests {
     fn the_level_is_a_choice_of_packing_only() {
         let samples: Vec<Vec<u8>> = (0..40).map(log).collect();
         let input = tar(&[(b'0', &edits(1)), (b'0', &log(5)), (b'0', &edits(2))]);
-        for variant in [Variant::Whole, Variant::Deltas, Variant::Lz] {
+        for variant in [Variant::Whole, Variant::Lines, Variant::Deltas, Variant::Lz] {
             let trained = train(&samples, variant);
             for dict in [&[][..], &trained] {
                 let sizes: Vec<usize> = [1, 3, 9, LEVEL]
@@ -922,6 +1013,45 @@ mod tests {
         assert!(unpack(&deltas.bytes, &[], Variant::Whole).is_err());
         assert!(unpack(&whole.bytes, &[], Variant::Deltas).is_err());
         assert!(unpack(&whole.bytes, &[], Variant::Lz).is_err());
+    }
+
+    /// With [`Variant::Lines`] the store keeps the file read with line numbers as the same
+    /// text as the file read without, and a stream of its own describes the numbers, counted
+    /// as line numbers; the other streams are those of prototype 1. Unpacking finds the variant
+    /// by the magic, and no other variant reads the packed file.
+    #[test]
+    fn line_numbers_are_taken_out_of_the_store_into_a_stream_of_their_own() {
+        let input = tar(&[(b'0', &views(1)), (b'0', &views(2))]);
+        let whole = pack(&input, &[], Variant::Whole, LEVEL).unwrap();
+        let lines = pack(&input, &[], Variant::Lines, LEVEL).unwrap();
+        assert_eq!(unpack(&lines.bytes, &[], Variant::Lines).unwrap(), input);
+        for (packed, variant) in [(&whole, Variant::Whole), (&lines, Variant::Lines)] {
+            assert_eq!(Variant::of_prototype_1(&packed.bytes), variant);
+        }
+        let split = Split::new(&input, Variant::Lines);
+        let (text, _) = split.store.encode();
+        let (lines_text, _, described) = split.store.encode_lines();
+        let entries = text.split(|&byte| byte == b'\n').collect::<Vec<_>>();
+        let stripped = lines_text.split(|&byte| byte == b'\n').collect::<Vec<_>>();
+        // Per file: three views with their numbers out are the plain file; grep -n stays.
+        for file in [0, 5] {
+            assert_ne!(entries[file], entries[file.saturating_add(4)]);
+            for view in file..file.saturating_add(3) {
+                assert_eq!(stripped[view], stripped[file.saturating_add(4)], "{view}");
+            }
+            let grep = file.saturating_add(3);
+            assert_eq!(stripped[grep], entries[grep]);
+        }
+        // Each entry has a description, one byte 0 for those without numbers.
+        assert_eq!(described.first(), Some(&1));
+        assert!(lines.streams.line_numbers > 0 && whole.streams.line_numbers == 0);
+        let (mut same_whole, mut same_lines) = (whole.streams, lines.streams);
+        (same_whole.store, same_lines.store, same_lines.line_numbers) = (0, 0, 0);
+        assert_eq!(same_whole, same_lines);
+        for variant in [Variant::Whole, Variant::Deltas, Variant::Lz] {
+            assert!(unpack(&lines.bytes, &[], variant).is_err(), "{variant:?}");
+        }
+        assert!(unpack(&whole.bytes, &[], Variant::Lines).is_err());
     }
 
     #[test]

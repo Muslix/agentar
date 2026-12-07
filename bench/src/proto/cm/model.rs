@@ -203,7 +203,7 @@ fn contexts(kind: Kind, structure: bool) -> &'static [Context] {
         Kind::Values => &VALUES,
         Kind::Store => &TEXT,
         Kind::Codes => &CODES,
-        Kind::Fallback | Kind::Tar | Kind::Index => &PLAIN,
+        Kind::Fallback | Kind::Tar | Kind::Index | Kind::LineNumbers => &PLAIN,
     }
 }
 

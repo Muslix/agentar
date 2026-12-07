@@ -568,6 +568,7 @@ mod tests {
                 fallback: 20,
                 tar: 10,
                 index: 20,
+                line_numbers: 0,
             })),
             dictionary_bytes: 100,
             total_bytes: 1000,
