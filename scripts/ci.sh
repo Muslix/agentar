@@ -103,8 +103,8 @@ HOLDOUT_MIN_BYTES=200000000
 HOLDOUT_MAX_BYTES=600000000
 
 # Runs of the built-in list of bench run (bench/tools.json), checked by the acceptance: two per
-# tool, one for clp-s, which runs file by file only.
-RUNS=47
+# tool, one for clp-s, which runs file by file only, and one for each entry that only appends.
+RUNS=49
 
 usage() {
   echo "usage: scripts/ci.sh [all|docs|static|tests|acceptance|changes [<base>]|gate <result>...]" >&2
@@ -892,7 +892,7 @@ check_run_acceptance() {
 # fixture file. Scratch files go to $out.
 check_report_acceptance() {
   local dir="$1" name
-  for name in report report-speed; do
+  for name in report report-speed report-appended; do
     step "acceptance: bench report on invented values, compared with ${GOLDEN}/${name}.md"
     mkdir -p "$out/${name}"
     cp "${GOLDEN}/${name}-values.json" "$out/${name}/values.json"

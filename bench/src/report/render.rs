@@ -2,6 +2,7 @@
 //! tool names and versions only, never a file name or line content; it describes and does not
 //! rate. Pure.
 
+use super::appended;
 use super::speed::{equally_fast, throughput, tier};
 use crate::images::Found;
 use crate::proto::KINDS;
@@ -85,6 +86,7 @@ pub fn markdown(values: &Values) -> String {
     for mode in Mode::both() {
         out.push_str(&results(values, mode, &baselines));
     }
+    out.push_str(&appended::table(values, &baselines));
     out.push_str(&values.images.map_or_else(
         || NOT_COUNTED.to_owned(),
         |found| images(values, found, &baselines),
@@ -98,6 +100,9 @@ pub fn markdown(values: &Values) -> String {
     }
     if line_numbers(&values.runs) {
         out.push_str(LINE_NUMBERS_COLUMNS);
+    }
+    if values.runs.iter().any(|run| run.mode == Mode::Appended) {
+        out.push_str(appended::COLUMNS);
     }
     out
 }
@@ -283,7 +288,11 @@ pub(super) fn base<'a>(
 }
 
 /// The run of `tool` in `mode`, if it was measured.
-fn measured<'a>(runs: &'a [Run], tool: &str, mode: Mode) -> Option<(&'a Run, &'a Measured)> {
+pub(super) fn measured<'a>(
+    runs: &'a [Run],
+    tool: &str,
+    mode: Mode,
+) -> Option<(&'a Run, &'a Measured)> {
     runs.iter().find_map(|run| match &run.outcome {
         Outcome::Measured(measured) if run.tool == tool && run.mode == mode => {
             Some((run, measured))
@@ -595,7 +604,7 @@ pub(super) fn versus(run: &Run, measured: &Measured, base: &Run, numbers: &Measu
 }
 
 /// Whether the files of one run came back, and how many failed.
-fn verdict(count: usize, measured: &Measured) -> String {
+pub(super) fn verdict(count: usize, measured: &Measured) -> String {
     let verdict = BitExact::of_run(count, measured).name();
     if measured.files_failed == 0 {
         verdict.to_owned()

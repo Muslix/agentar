@@ -70,6 +70,11 @@ impl Store {
         self.entries.len()
     }
 
+    /// The entries, each as written, in the order of their numbers.
+    pub fn entries(&self) -> impl Iterator<Item = &[u8]> {
+        self.entries.iter().map(Vec::as_slice)
+    }
+
     /// The size of the store as a stream: every entry followed by a newline, as in the value
     /// streams. No entry holds one: it is part of a line.
     pub fn bytes(&self) -> usize {
@@ -133,8 +138,14 @@ impl Store {
     /// base64 as [`BASE64`] and the entry without its base64; `binary` holds per such entry
     /// where its base64 sat, how it was written and its bytes ([`base64::cut`]).
     pub fn encode(&self) -> (Vec<u8>, Vec<u8>) {
+        self.encode_from(0)
+    }
+
+    /// The entries from number `first` on as [`Self::encode`] writes them: the part of the
+    /// store a segment of an archive adds ([`super::segment`]).
+    pub fn encode_from(&self, first: usize) -> (Vec<u8>, Vec<u8>) {
         let mut streams = Encoded::default();
-        for entry in &self.entries {
+        for entry in self.entries.iter().skip(first) {
             if !streams.push_base64(entry) {
                 streams.push_text(entry, None);
             }
@@ -182,6 +193,34 @@ impl Store {
     /// BLAKE3 as [`Step::Store`].
     pub fn decode(text: &[u8], binary: &[u8], timer: &mut Timer) -> Option<Self> {
         Self::decode_timed(text, binary, &[], None, timer)
+    }
+
+    /// This store with the entries that [`Self::encode_from`] wrote after the ones it holds,
+    /// numbered on from them; `None` when a stream is broken.
+    pub fn decode_onto(mut self, text: &[u8], binary: &[u8]) -> Option<Self> {
+        let added = Self::decode(text, binary, &mut Timer::off())?;
+        let first = self.entries.len();
+        for (hash, number) in added.numbers {
+            self.numbers.insert(hash, number.saturating_add(first));
+        }
+        self.entries.extend(added.entries);
+        Some(self)
+    }
+
+    /// The store with entries that hold nothing up to number `len`, in place of entries that
+    /// are not read: fetching one file of an archive ([`super::segment`]) reads only the
+    /// segments whose long strings the file refers to. A reference to such an entry gives an
+    /// empty value, so its file does not come back with its BLAKE3.
+    pub fn skip_to(&mut self, len: usize) {
+        self.entries.resize(len.max(self.entries.len()), Vec::new());
+    }
+
+    /// The store without the entries from number `len` on, as it was before they came.
+    pub fn truncate(&mut self, len: usize) {
+        let gone = self.entries.split_off(len.min(self.entries.len()));
+        for entry in gone {
+            self.numbers.remove(&blake3::hash(&entry));
+        }
     }
 
     /// The store that [`Self::encode_lines`] wrote, `None` when a stream is broken; timed as
@@ -590,6 +629,23 @@ mod tests {
         for record in [&b"\x001"[..], b"\x00", b"\x00x", b"\x00\xff", b"\x00-1"] {
             assert_eq!(store.value(record), None, "{record:?}");
         }
+    }
+
+    /// Skipped entries hold nothing and are not found by a hash; skipping to a number the store
+    /// has reached already changes nothing.
+    #[test]
+    fn skipped_entries_hold_nothing() {
+        let mut store = Store::default();
+        let a = string('a', 80);
+        store.reference(&a);
+        store.skip_to(3);
+        assert_eq!(store.len(), 3);
+        assert_eq!(store.value(b"\x002"), Some(&b""[..]));
+        assert_eq!(store.reference(&a), Some(b"\x000".to_vec()));
+        store.skip_to(1);
+        assert_eq!(store.len(), 3);
+        let b = string('b', 80);
+        assert_eq!(store.reference(&b), Some(b"\x003".to_vec()));
     }
 
     /// A long string as written: `body` between quotes.

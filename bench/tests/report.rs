@@ -57,7 +57,7 @@ fn golden(name: &str) -> String {
 
 #[test]
 fn invented_values_give_the_golden_report() {
-    for name in ["report", "report-speed"] {
+    for name in ["report", "report-speed", "report-appended"] {
         let values = golden(&format!("{name}-values.json"));
         let dir = Dir::new(&format!("golden-{name}"), Some(&values));
         let out = dir.report();

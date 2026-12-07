@@ -11,6 +11,10 @@
 //! streams of prototype 1 ([`bits`]). `bench proto images` writes the images the base64 block
 //! stores as bytes, so tools that repack images can be measured on them. With
 //! `--store-coder bsc`, prototype 1 codes its store with the external tool bsc ([`bsc`]).
+//! `bench proto append` and `unpack-archive` keep files as an archive of prototype 1 that
+//! grows one segment per file ([`segment`]), in a directory; `bench proto fetch` reads one file
+//! of it back without the segments it does not need, and `bench proto search` counts the lines
+//! with a fixed text in a string value without rebuilding them ([`search`]).
 
 mod base64;
 mod bits;
@@ -25,6 +29,8 @@ mod mixing;
 mod pack;
 mod prototype;
 mod render;
+mod search;
+mod segment;
 mod store;
 mod streams;
 mod timestamp;
@@ -35,7 +41,7 @@ mod views;
 use std::collections::HashSet;
 use std::fs;
 use std::hint::black_box;
-use std::io;
+use std::io::{self, Read as _, Seek as _, Write as _};
 use std::path::{Path, PathBuf};
 
 use bsc::Bsc;
@@ -48,8 +54,8 @@ use streams::Streams;
 use timings::{Clock, Timer};
 
 use crate::images::Format;
-use crate::run;
 use crate::sources::{self, in_source};
+use crate::{run, table};
 
 /// Arguments of `bench proto`.
 #[derive(Debug, Clone, PartialEq, Eq, clap::Args)]
@@ -97,6 +103,93 @@ enum Step {
     /// OUT/<BLAKE3>.<FORMAT>. OUT must not exist yet. The images are content of the logs: keep
     /// OUT under testdata/, which git ignores. Prints the number of images and their bytes.
     Images(Images),
+    /// Append files to an archive of prototype 1, one segment per file
+    ///
+    /// Each FILE, named by its path as given (relative, without ..), becomes the next segment
+    /// of ARCHIVE, a directory created when missing: its streams packed on their own with zstd
+    /// (level 19 unless --level says), and the long strings no earlier segment holds; a long
+    /// string an earlier segment holds is only referred to. Reads the store of the segments
+    /// ARCHIVE has first, so files appended in one call or in several give the same segments.
+    /// Unpacks every new segment again and fails if its file does not come back byte for byte.
+    /// Prints the number of segments and the bytes of the archive. Not the archive format of
+    /// agentar.
+    Append(Append),
+    /// Unpack every file of an archive that `bench proto append` wrote
+    ///
+    /// Writes each file under OUT by the name it was appended with, checking its BLAKE3; never
+    /// overwrites a file.
+    UnpackArchive(UnpackArchive),
+    /// Fetch one file of an archive that `bench proto append` wrote, without unpacking the rest
+    ///
+    /// Reads the head of each segment up to the one of PATH, the name the file was appended
+    /// with, then that segment, and of the earlier segments only the store frames of those
+    /// that hold a long string the file refers to. Writes the file to OUT, a new file, checking
+    /// its BLAKE3. Prints the segments whose head it read, the segments it read more of, the
+    /// bytes it read, the bytes of the archive and the share it read; with --read, also writes
+    /// the bytes it read to a file, for `bench run`.
+    Fetch(Fetch),
+    /// Count the lines of an archive that `bench proto append` wrote with TEXT in a string value
+    ///
+    /// A line counts when one of its string values holds TEXT between its quotes, its bytes as
+    /// written (escapes are not decoded); keys, numbers and literals do not count, nor does
+    /// TEXT across the end of a value. A line kept unchanged (not JSON) counts when it holds
+    /// TEXT anywhere. Reads every segment, searches each long string of the store once, where
+    /// it comes in, and the other values in their streams, without rebuilding a line. Prints
+    /// the segments, the lines, the long strings searched and the lines with TEXT; with
+    /// --count, also writes the lines with TEXT to a file, for `bench run`.
+    Search(Search),
+}
+
+/// The arguments of `append`.
+#[derive(Debug, Clone, PartialEq, Eq, clap::Args)]
+struct Append {
+    /// The prototype: only fields-zstd appends
+    #[arg(long, value_enum)]
+    prototype: Name,
+    /// The zstd level of every zstd frame of the new segments, 1 to 19 [default: 19]; unpack,
+    /// fetch and search need no level
+    #[arg(long, value_parser = clap::value_parser!(i32).range(1..=19))]
+    level: Option<i32>,
+    /// Directory of the archive, one file per segment
+    archive: PathBuf,
+    /// Files to append, in this order
+    #[arg(required = true)]
+    files: Vec<PathBuf>,
+}
+
+/// The arguments of `fetch`.
+#[derive(Debug, Clone, PartialEq, Eq, clap::Args)]
+struct Fetch {
+    /// Write the bytes read to FILE, as a number
+    #[arg(long, value_name = "FILE")]
+    read: Option<PathBuf>,
+    /// Directory of the archive
+    archive: PathBuf,
+    /// The name of the file in the archive, as it was appended
+    path: String,
+    /// The file to write it to; must not exist yet
+    out: PathBuf,
+}
+
+/// The arguments of `search`.
+#[derive(Debug, Clone, PartialEq, Eq, clap::Args)]
+struct Search {
+    /// Write the number of lines with the text to FILE
+    #[arg(long, value_name = "FILE")]
+    count: Option<PathBuf>,
+    /// Directory of the archive
+    archive: PathBuf,
+    /// The text to search for, as bytes
+    text: String,
+}
+
+/// The arguments of `unpack-archive`.
+#[derive(Debug, Clone, PartialEq, Eq, clap::Args)]
+struct UnpackArchive {
+    /// Directory of the archive
+    archive: PathBuf,
+    /// Directory to write the files to
+    out: PathBuf,
 }
 
 /// The arguments of `pack`.
@@ -230,6 +323,10 @@ fn run_step(step: &Step) -> io::Result<String> {
             return Ok(bits::table(&bits::bits(&fs::read(input)?)?));
         }
         Step::Images(images) => return write_images(images),
+        Step::Append(append) => return append_files(append),
+        Step::UnpackArchive(archive) => unpack_archive(archive),
+        Step::Fetch(fetch) => return fetch_file(fetch),
+        Step::Search(search) => return search_archive(search),
         Step::Pack(pack) => pack_file(pack),
         Step::Unpack(unpack) => unpack_file(unpack),
         Step::Train(train) => train_dict(train),
@@ -344,6 +441,266 @@ fn write_images(Images { format, dir, out }: &Images) -> io::Result<String> {
         "| format | images | bytes |\n| :--- | ---: | ---: |\n| {extension} | {} | {bytes} |\n",
         written.len()
     ))
+}
+
+/// The path of segment `number` of `archive`: the number in eight digits, so that the
+/// segments sort by name in their order.
+fn segment_path(archive: &Path, number: usize) -> PathBuf {
+    archive.join(format!("{number:08}.seg"))
+}
+
+/// Segment `number` of `archive`, `None` when it has none of that number.
+fn read_segment(archive: &Path, number: usize) -> io::Result<Option<Vec<u8>>> {
+    match fs::read(segment_path(archive, number)) {
+        Ok(segment) => Ok(Some(segment)),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(err) => Err(err),
+    }
+}
+
+/// Writes `bytes` to a new file at `path`; an error when there is one already.
+fn write_new(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    fs::File::create_new(path)?.write_all(bytes)
+}
+
+/// An error of a file that cannot be appended, with its path.
+fn refused(path: &Path, why: &str) -> io::Error {
+    io::Error::new(
+        io::ErrorKind::InvalidInput,
+        format!("{}: {why}", path.display()),
+    )
+}
+
+/// Appends the files of `append` to its archive, one segment each, after reading the store
+/// of the segments it has, and returns the table to print: the segments of the archive and
+/// their bytes.
+fn append_files(
+    Append {
+        prototype,
+        level,
+        archive,
+        files,
+    }: &Append,
+) -> io::Result<String> {
+    if *prototype != Name::Zstd {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "only prototype 1 (fields-zstd) appends to an archive",
+        ));
+    }
+    fs::create_dir_all(archive)?;
+    let mut store = Store::default();
+    let mut names = HashSet::new();
+    let (mut segments, mut bytes) = (0_usize, 0_usize);
+    while let Some(segment) = read_segment(archive, segments)? {
+        names.insert(segment::load(&segment, &mut store)?);
+        (segments, bytes) = (
+            segments.saturating_add(1),
+            bytes.saturating_add(segment.len()),
+        );
+    }
+    for path in files {
+        let name = path.to_str().ok_or_else(|| refused(path, "not UTF-8"))?;
+        if !segment::relative(name) {
+            return Err(refused(
+                path,
+                "a file to append needs a relative path without ..",
+            ));
+        }
+        if !names.insert(name.to_owned()) {
+            return Err(refused(path, "the archive holds a file of this name"));
+        }
+        let file = fs::read(path)?;
+        let segment = segment::append(name, &file, &mut store, level.unwrap_or(pack::LEVEL))?;
+        write_new(&segment_path(archive, segments), &segment)?;
+        (segments, bytes) = (
+            segments.saturating_add(1),
+            bytes.saturating_add(segment.len()),
+        );
+    }
+    Ok(format!(
+        "| segments | bytes |\n| ---: | ---: |\n| {segments} | {bytes} |\n"
+    ))
+}
+
+/// Writes every file of the archive that `archive` names under its output directory, by the
+/// name it was appended with; an error when the archive has no segment.
+fn unpack_archive(UnpackArchive { archive, out }: &UnpackArchive) -> io::Result<()> {
+    let mut store = Store::default();
+    let mut number = 0_usize;
+    while let Some(bytes) = read_segment(archive, number)? {
+        let (name, file) = segment::read(&bytes, &mut store)?;
+        let path = out.join(name);
+        path.parent().map_or(Ok(()), fs::create_dir_all)?;
+        write_new(&path, &file)?;
+        number = number.saturating_add(1);
+    }
+    if number == 0 {
+        return Err(no_segment(archive));
+    }
+    Ok(())
+}
+
+/// The error of an archive without a segment.
+fn no_segment(archive: &Path) -> io::Error {
+    io::Error::new(
+        io::ErrorKind::NotFound,
+        format!("{}: no segment 00000000.seg", archive.display()),
+    )
+}
+
+/// Counts the lines of the archive that `search` names with its text in a string value,
+/// segment by segment, without rebuilding them ([`segment::search`]); an error when the archive
+/// has no segment. Returns the table to print.
+fn search_archive(
+    Search {
+        count,
+        archive,
+        text,
+    }: &Search,
+) -> io::Result<String> {
+    let text = search::Text::new(text.as_bytes());
+    let mut found = Vec::new();
+    let (mut segments, mut lines, mut matching) = (0_usize, 0_u64, 0_u64);
+    while let Some(bytes) = read_segment(archive, segments)? {
+        let (file_lines, file_matching) = segment::search(&bytes, &text, &mut found)?;
+        segments = segments.saturating_add(1);
+        lines = lines.saturating_add(file_lines);
+        matching = matching.saturating_add(file_matching);
+    }
+    if segments == 0 {
+        return Err(no_segment(archive));
+    }
+    write_number(count.as_deref(), matching)?;
+    Ok(format!(
+        "| segments | lines | long strings | lines with the text |\n\
+         | ---: | ---: | ---: | ---: |\n\
+         | {segments} | {lines} | {} | {matching} |\n",
+        found.len()
+    ))
+}
+
+/// Reads on from `file` into `start`, the bytes of its segment read so far, until they hold its
+/// magic and its first `frames` frames ([`segment::missing`]); no further, so `start` holds
+/// what was read.
+fn read_frames(file: &mut fs::File, start: &mut Vec<u8>, frames: usize) -> io::Result<()> {
+    loop {
+        let missing = segment::missing(start, frames)?;
+        if missing == 0 {
+            return Ok(());
+        }
+        let limit = u64::try_from(missing).unwrap_or(u64::MAX);
+        if (&mut *file).take(limit).read_to_end(start)? < missing {
+            return Err(io::Error::new(
+                io::ErrorKind::UnexpectedEof,
+                "a segment of the archive ends too early",
+            ));
+        }
+    }
+}
+
+/// A segment read up to its head while looking for a file: its number, the bytes read and
+/// the number of the first entry it adds to the store.
+struct Scanned {
+    number: usize,
+    start: Vec<u8>,
+    first: usize,
+}
+
+/// Writes the file of the archive that `fetch` names to its output, reading only what it needs:
+/// the heads up to its segment, the segment, and the store frames of the earlier segments it
+/// refers to. Returns the table to print.
+fn fetch_file(
+    Fetch {
+        read: read_to,
+        archive,
+        path,
+        out,
+    }: &Fetch,
+) -> io::Result<String> {
+    let mut scanned = Vec::new();
+    let (mut file, mut segment) = loop {
+        let number = scanned.len();
+        let mut file = match fs::File::open(segment_path(archive, number)) {
+            Err(err) if err.kind() == io::ErrorKind::NotFound => {
+                return Err(io::Error::new(
+                    io::ErrorKind::NotFound,
+                    format!("{}: no file {path}", archive.display()),
+                ));
+            }
+            opened => opened?,
+        };
+        let mut start = Vec::new();
+        read_frames(&mut file, &mut start, segment::HEAD_FRAMES)?;
+        let (name, first) = segment::named(&start)?;
+        if name == *path {
+            break (file, start);
+        }
+        scanned.push(Scanned {
+            number,
+            start,
+            first,
+        });
+    };
+    let heads = scanned.len().saturating_add(1);
+    file.read_to_end(&mut segment)?;
+    let parts = segment::Parts::new(&segment)?;
+    let (store, earlier) = earlier_store(archive, &mut scanned, &parts)?;
+    let (_, bytes) = parts.fetch(store)?;
+    write_new(out, &bytes)?;
+    let read = scanned
+        .iter()
+        .map(|segment| segment.start.len())
+        .sum::<usize>();
+    let read = read.saturating_add(segment.len());
+    let total = archive_bytes(archive);
+    let to_u64 = |len: usize| u64::try_from(len).unwrap_or(u64::MAX);
+    write_number(read_to.as_deref(), to_u64(read))?;
+    Ok(format!(
+        "| heads read | segments read | bytes read | archive bytes | share |\n\
+         | ---: | ---: | ---: | ---: | ---: |\n\
+         | {heads} | {} | {read} | {total} | {} |\n",
+        earlier.saturating_add(1),
+        table::percent(to_u64(read), total)
+    ))
+}
+
+/// The store with the entries of the earlier segments that `parts` refers to, each under its
+/// number, read on from their heads in `scanned`, and how many segments that took.
+fn earlier_store(
+    archive: &Path,
+    scanned: &mut [Scanned],
+    parts: &segment::Parts,
+) -> io::Result<(Store, usize)> {
+    let firsts: Vec<usize> = scanned.iter().map(|segment| segment.first).collect();
+    let needed = parts.earlier(&firsts);
+    let mut store = Store::default();
+    for segment in scanned
+        .iter_mut()
+        .filter(|segment| needed.contains(&segment.number))
+    {
+        let mut file = fs::File::open(segment_path(archive, segment.number))?;
+        file.seek(io::SeekFrom::Start(
+            u64::try_from(segment.start.len()).unwrap_or(u64::MAX),
+        ))?;
+        read_frames(&mut file, &mut segment.start, segment::STORE_FRAMES)?;
+        store.skip_to(segment.first);
+        segment::load(&segment.start, &mut store)?;
+    }
+    Ok((store, needed.len()))
+}
+
+/// Writes `number` and a newline to `path`, if there is one.
+fn write_number(path: Option<&Path>, number: u64) -> io::Result<()> {
+    path.map_or(Ok(()), |path| fs::write(path, format!("{number}\n")))
+}
+
+/// The bytes of the segments of `archive`, from the sizes of their files, up to the first
+/// number it has no segment of.
+fn archive_bytes(archive: &Path) -> u64 {
+    (0..)
+        .map_while(|number| fs::metadata(segment_path(archive, number)).ok())
+        .fold(0, |total, meta| total.saturating_add(meta.len()))
 }
 
 /// Trains a dictionary on the sample files of `train`, in the order of their paths.

@@ -1,6 +1,6 @@
-//! Measuring one tool on the test set in its modes, the files as one tar archive and file by
-//! file, and checking every file after unpacking: byte for byte, and as JSON records when the
-//! bytes differ. Works in the scratch directory.
+//! Measuring one tool on the test set in its modes, the files as one tar archive, file by file,
+//! and appended one by one to an archive, and checking every file after unpacking: byte for
+//! byte, and as JSON records when the bytes differ. Works in the scratch directory.
 
 use std::collections::BTreeMap;
 use std::ffi::OsStr;
@@ -12,7 +12,7 @@ use sha2::{Digest, Sha256};
 
 use super::equal;
 use super::exec::{self, Usage};
-use super::render::{BitExact, Images, Measured, Outcome, Run, ToolInfo};
+use super::render::{BitExact, Fetched, Images, Measured, Outcome, Pick, Run, ToolInfo};
 use super::split::{Chunker, Split};
 use super::tar;
 use super::tools::{Files, Mode, Tool};
@@ -42,14 +42,17 @@ pub struct Input {
 #[derive(Debug)]
 pub struct Bench<'a> {
     pub work: &'a Path,
+    /// The directory the files are in under their paths.
+    pub root: &'a Path,
     pub all: Vec<&'a Input>,
     pub train: Vec<&'a Input>,
     pub measure: Vec<&'a Input>,
 }
 
 impl<'a> Bench<'a> {
-    /// The files of `inputs`, split by `split` (indices into `inputs`), working in `work`.
-    pub fn new(work: &'a Path, inputs: &'a [Input], split: &Split) -> Self {
+    /// The files of `inputs` under `root`, split by `split` (indices into `inputs`), working in
+    /// `work`.
+    pub fn new(work: &'a Path, root: &'a Path, inputs: &'a [Input], split: &Split) -> Self {
         let pick = |indices: &[usize]| -> Vec<&'a Input> {
             indices
                 .iter()
@@ -58,6 +61,7 @@ impl<'a> Bench<'a> {
         };
         Self {
             work,
+            root,
             all: inputs.iter().collect(),
             train: pick(&split.train),
             measure: pick(&split.measure),
@@ -112,6 +116,7 @@ struct Sizes {
     files_failed: usize,
     failed_bytes: u64,
     failure: Option<String>,
+    fetched: Vec<Fetched>,
 }
 
 impl Sizes {
@@ -207,9 +212,10 @@ pub fn tool(tool: &Tool, bench: &Bench) -> (ToolInfo, Vec<Run>) {
         Err(err) => Err(err.clone()),
     };
     let set = bench.files(tool.files);
-    let runs: Vec<Run> = Mode::both()
+    let modes = tool.modes();
+    let runs: Vec<Run> = Mode::ALL
         .into_iter()
-        .filter(|mode| tool.modes.contains(mode))
+        .filter(|mode| modes.contains(mode))
         .map(|mode| {
             let measured = training
                 .clone()
@@ -238,11 +244,15 @@ pub fn tool(tool: &Tool, bench: &Bench) -> (ToolInfo, Vec<Run>) {
         bit_exact: BitExact::of(&runs),
         threads: tool.threads,
         files: tool.files,
-        modes: tool.modes.clone(),
+        modes,
         train: tool.train.clone(),
-        pack: tool.pack.clone(),
-        unpack: tool.unpack.clone(),
+        pack: tool.pack.clone().unwrap_or_default(),
+        unpack: tool.unpack.clone().unwrap_or_default(),
         search: tool.search.clone(),
+        append: tool.append.clone(),
+        unpack_archive: tool.unpack_archive.clone(),
+        fetch: tool.fetch.clone(),
+        search_archive: tool.search_archive.clone(),
     };
     (info, runs)
 }
@@ -258,6 +268,7 @@ fn measure_mode(
     let sizes = match mode {
         Mode::Tar => whole(tool, bench, set)?,
         Mode::PerFile => each(tool, bench, set)?,
+        Mode::Appended => appended(tool, bench, set)?,
     };
     let dictionary_bytes = training.map_or(0, |training| training.dictionary_bytes);
     Ok(Measured {
@@ -279,6 +290,7 @@ fn measure_mode(
         files_failed: sizes.files_failed,
         failed_bytes: sizes.failed_bytes,
         failure: sizes.failure,
+        fetched: sizes.fetched,
     })
 }
 
@@ -433,10 +445,12 @@ fn round_trip(tool: &Tool, bench: &Bench, input: &Path) -> Result<Trip, String> 
     for path in [&packed, &unpacked, &streams] {
         remove(path);
     }
-    let pack = step(tool, bench, ("pack", &tool.pack), input, &packed)?;
+    let pack = tool.pack.as_deref().unwrap_or_default();
+    let pack = step(tool, bench, ("pack", pack), input, &packed)?;
     let packed_bytes = fs::metadata(&packed).map_err(|err| format!("pack: no output: {err}"))?;
     let streams = stream_bytes(&streams, packed_bytes.len())?;
-    let unpack = step(tool, bench, ("unpack", &tool.unpack), &packed, &unpacked)?;
+    let unpack = tool.unpack.as_deref().unwrap_or_default();
+    let unpack = step(tool, bench, ("unpack", unpack), &packed, &unpacked)?;
     Ok(Trip {
         packed_bytes: packed_bytes.len(),
         streams,
@@ -471,21 +485,163 @@ fn search(tool: &Tool, bench: &Bench) -> Result<Option<Found>, String> {
     let Some(command) = &tool.search else {
         return Ok(None);
     };
-    let found = bench.path("found");
-    remove(&found);
-    let usage = step(
+    let packed = bench.path("packed");
+    count(
         tool,
         bench,
         ("search", command),
-        &bench.path("packed"),
-        &found,
-    )?;
+        &[("IN", packed.as_os_str())],
+    )
+    .map(Some)
+}
+
+/// Runs the search `command` with `vars` and `$OUT` set to the file `found`, removed first, and
+/// reads back the number of matches it left there.
+fn count(
+    tool: &Tool,
+    bench: &Bench,
+    (name, command): (&str, &str),
+    vars: &[(&str, &OsStr)],
+) -> Result<Found, String> {
+    let found = bench.path("found");
+    remove(&found);
+    let mut vars = vars.to_vec();
+    vars.push(("OUT", found.as_os_str()));
+    let usage = command_usage(tool, bench, (name, command), &vars)?;
     let text = fs::read_to_string(&found).unwrap_or_default();
     let count = text
         .trim()
         .parse()
-        .map_err(|_| "search: no count of matches in $OUT")?;
-    Ok(Some(Found { usage, count }))
+        .map_err(|_| format!("{name}: no count of matches in $OUT"))?;
+    Ok(Found { usage, count })
+}
+
+/// The files appended to an archive in the scratch directory one call each, in path order:
+/// the size of the archive directory, the time of every call added up, the largest peak. Then
+/// the archive unpacked whole and every file compared, the smallest, the median and the
+/// largest file fetched one at a time and compared, and the archive searched once. A step that
+/// fails ends the run; so does a fetched file that does not come back byte for byte.
+fn appended(tool: &Tool, bench: &Bench, set: &[&Input]) -> Result<Sizes, Failure> {
+    let commands = tool.archive().unwrap_or_default();
+    let archive = bench.path("archive");
+    let _ = fs::remove_dir_all(&archive);
+    let mut sizes = Sizes {
+        streams_missing: true,
+        ..Sizes::default()
+    };
+    for input in set {
+        let file = bench.root.join(&input.path);
+        let vars = [
+            ("IN", file.as_os_str()),
+            ("NAME", OsStr::new(&input.path)),
+            ("ROOT", bench.root.as_os_str()),
+        ];
+        let usage = archive_step(tool, bench, ("append", commands.append), &vars);
+        sizes.pack = sizes.pack.and(usage.map_err(Failure::lost)?);
+    }
+    let bytes = directory_bytes(&archive);
+    sizes.packed_bytes = bytes.map_err(|err| Failure::lost(format!("append: {err}")))?;
+    let unpacked = bench.path("unpacked-archive");
+    let _ = fs::remove_dir_all(&unpacked);
+    let vars = [("OUT", unpacked.as_os_str())];
+    let usage = archive_step(tool, bench, ("unpack_archive", commands.unpack), &vars);
+    sizes.unpack = usage.map_err(Failure::lost)?;
+    for input in set {
+        sizes.back = sizes
+            .back
+            .and(came_back(input, &unpacked.join(&input.path)));
+    }
+    for (pick, input) in picks(set) {
+        sizes
+            .fetched
+            .push(fetch(tool, bench, commands.fetch, pick, input)?);
+    }
+    let vars = [("ARCHIVE", archive.as_os_str())];
+    let found = count(tool, bench, ("search_archive", commands.search), &vars);
+    sizes.search = Some(found.map_err(Failure::before)?);
+    Ok(sizes)
+}
+
+/// The smallest, the median and the largest of `set`: sorted by size, ties in path order, the
+/// first, the one in the middle (the lower one of two) and the last.
+fn picks<'a>(set: &[&'a Input]) -> Vec<(Pick, &'a Input)> {
+    let mut sorted = set.to_vec();
+    sorted.sort_by_key(|input| input.bytes);
+    let last = sorted.len().saturating_sub(1);
+    let middle = last.checked_div(2).unwrap_or_default();
+    [
+        (Pick::Smallest, 0),
+        (Pick::Median, middle),
+        (Pick::Largest, last),
+    ]
+    .into_iter()
+    .filter_map(|(pick, index)| sorted.get(index).map(|&input| (pick, input)))
+    .collect()
+}
+
+/// Fetches `input` from the archive with `command`: its time and peak, and the bytes read that
+/// the command wrote to `$READ`. An error when the command fails or the file does not come back
+/// byte for byte, or when `$READ` holds no number.
+fn fetch(
+    tool: &Tool,
+    bench: &Bench,
+    command: &str,
+    pick: Pick,
+    input: &Input,
+) -> Result<Fetched, Failure> {
+    let (out, read) = (bench.path("fetched"), bench.path("read"));
+    remove(&out);
+    remove(&read);
+    let vars = [
+        ("NAME", OsStr::new(&input.path)),
+        ("OUT", out.as_os_str()),
+        ("READ", read.as_os_str()),
+    ];
+    let usage = archive_step(tool, bench, ("fetch", command), &vars).map_err(Failure::lost)?;
+    let back = File::open(&out).and_then(digest);
+    if !back.is_ok_and(|(_, sha256)| sha256 == input.sha256) {
+        let name = pick.name();
+        let error = format!("fetch: the {name} file did not come back byte for byte");
+        return Err(Failure::lost(error));
+    }
+    let text = fs::read_to_string(&read).unwrap_or_default();
+    let read_bytes = text.trim().parse().ok();
+    let read_bytes = read_bytes.ok_or_else(|| "fetch: no count of bytes read in $READ".to_owned());
+    Ok(Fetched {
+        file: pick,
+        original_bytes: input.bytes,
+        seconds: usage.time.as_secs_f64(),
+        peak_kib: usage.peak_kib,
+        read_bytes: read_bytes.map_err(Failure::before)?,
+    })
+}
+
+/// Runs the step `name` of the mode appended with `command`, `vars` and `$ARCHIVE` set.
+fn archive_step(
+    tool: &Tool,
+    bench: &Bench,
+    name_command: (&str, &str),
+    vars: &[(&str, &OsStr)],
+) -> Result<Usage, String> {
+    let archive = bench.path("archive");
+    let mut vars = vars.to_vec();
+    vars.push(("ARCHIVE", archive.as_os_str()));
+    command_usage(tool, bench, name_command, &vars)
+}
+
+/// The bytes of every file below `dir`.
+fn directory_bytes(dir: &Path) -> io::Result<u64> {
+    let mut total = 0_u64;
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        let bytes = if entry.file_type()?.is_dir() {
+            directory_bytes(&entry.path())?
+        } else {
+            entry.metadata()?.len()
+        };
+        total = total.saturating_add(bytes);
+    }
+    Ok(total)
 }
 
 /// Runs the step `name` with `command` under GNU time, with `$IN` and `$OUT`, `$DICT`,
@@ -493,19 +649,33 @@ fn search(tool: &Tool, bench: &Bench) -> Result<Option<Found>, String> {
 fn step(
     tool: &Tool,
     bench: &Bench,
-    (name, command): (&str, &str),
+    name_command: (&str, &str),
     from: &Path,
     to: &Path,
 ) -> Result<Usage, String> {
-    let (dict, threads) = (bench.path("dict"), tool.threads.to_string());
     let streams = bench.path("streams");
     let vars = [
         ("IN", from.as_os_str()),
         ("OUT", to.as_os_str()),
-        ("DICT", dict.as_os_str()),
         ("STREAMS", streams.as_os_str()),
-        ("THREADS", OsStr::new(&threads)),
     ];
+    command_usage(tool, bench, name_command, &vars)
+}
+
+/// Runs the step `name` with `command` under GNU time, with `vars`, `$DICT` and `$THREADS` set;
+/// an error names the step.
+fn command_usage(
+    tool: &Tool,
+    bench: &Bench,
+    (name, command): (&str, &str),
+    vars: &[(&str, &OsStr)],
+) -> Result<Usage, String> {
+    let (dict, threads) = (bench.path("dict"), tool.threads.to_string());
+    let mut vars = vars.to_vec();
+    vars.extend([
+        ("DICT", dict.as_os_str()),
+        ("THREADS", OsStr::new(&threads)),
+    ]);
     exec::measure(command, &vars, &bench.path("peak")).map_err(|err| format!("{name}: {err}"))
 }
 

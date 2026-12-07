@@ -1,0 +1,5 @@
+agent-a/archive/session-0.jsonl 1010 dc5a7b2a7de2c17b774a92641aa5f5342ca29c7bfb3adc02589c28cfc0ac2b1b
+agent-a/session-1.jsonl 1706 f427665e913ac870b95a3371677a7cd3ddc00243ce05c51828c137a4527e0a54
+agent-b/trace-1.jsonl 1145 4e0920b249859e12a86b0e0c273eeb0d710d129ed27d75ae88ce727b2bad0719
+agent-c/edge-cases.jsonl 1465 4c7d99b33d8fa4b835d8eb03f5bd0506a8c275ecfa60c84ea4981e84d87a046b
+agent-c/timestamps-and-uuids.jsonl 731 cbbd05b3dbf03878704fab0cfceb5f1cde3140c5a807959b0416525b877fa7ce

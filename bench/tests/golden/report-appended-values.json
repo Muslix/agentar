@@ -1,0 +1,378 @@
+{
+  "format": 1,
+  "testset": "invented-appended",
+  "date": "2026-12-07",
+  "machine": {
+    "cpu": "Invented CPU @ 2.0 GHz",
+    "logical_cores": 4,
+    "memory_kib": 8148000
+  },
+  "split": {
+    "seed": "agentar-split-1",
+    "measure_percent": 20,
+    "train_files": 8,
+    "train_bytes": 800000,
+    "measure_files": 2,
+    "measure_bytes": 200000
+  },
+  "inputs_changed": 0,
+  "tools": [
+    {
+      "name": "zstd -19 --long=31",
+      "version": "v1.5.7",
+      "bit_exact": "yes",
+      "threads": 1,
+      "files": "all",
+      "modes": [
+        "tar",
+        "per-file"
+      ],
+      "train": null,
+      "pack": "zstd -q -19 --long=31 -T\"$THREADS\" \"$IN\" -o \"$OUT\"",
+      "unpack": "zstd -q -d --long=31 \"$IN\" -o \"$OUT\"",
+      "search": "rm -f \"$OUT.failed\"; { zstd -q -d -c --long=31 \"$IN\" || : > \"$OUT.failed\"; } | { grep -F -c error; test $? -le 1; } > \"$OUT\" && test ! -e \"$OUT.failed\""
+    },
+    {
+      "name": "zstd -19 --long=31 (measure split)",
+      "version": "v1.5.7",
+      "bit_exact": "yes",
+      "threads": 1,
+      "files": "measure",
+      "modes": [
+        "tar",
+        "per-file"
+      ],
+      "train": null,
+      "pack": "zstd -q -19 --long=31 -T\"$THREADS\" \"$IN\" -o \"$OUT\"",
+      "unpack": "zstd -q -d --long=31 \"$IN\" -o \"$OUT\"",
+      "search": "rm -f \"$OUT.failed\"; { zstd -q -d -c --long=31 \"$IN\" || : > \"$OUT.failed\"; } | { grep -F -c error; test $? -le 1; } > \"$OUT\" && test ! -e \"$OUT.failed\""
+    },
+    {
+      "name": "bench proto archive, zstd -19 per stream",
+      "version": "bench 0.0.0",
+      "bit_exact": "yes",
+      "threads": 1,
+      "files": "all",
+      "modes": [
+        "appended"
+      ],
+      "train": null,
+      "pack": "",
+      "unpack": "",
+      "search": null,
+      "append": "cd \"$ROOT\" && bench proto append --prototype fields-zstd \"$ARCHIVE\" \"$NAME\"",
+      "unpack_archive": "bench proto unpack-archive \"$ARCHIVE\" \"$OUT\"",
+      "fetch": "bench proto fetch --read \"$READ\" \"$ARCHIVE\" \"$NAME\" \"$OUT\"",
+      "search_archive": "bench proto search --count \"$OUT\" \"$ARCHIVE\" error"
+    },
+    {
+      "name": "bench proto archive, zstd -9 per stream",
+      "version": "bench 0.0.0",
+      "bit_exact": "yes",
+      "threads": 1,
+      "files": "all",
+      "modes": [
+        "appended"
+      ],
+      "train": null,
+      "pack": "",
+      "unpack": "",
+      "search": null,
+      "append": "cd \"$ROOT\" && bench proto append --prototype fields-zstd --level 9 \"$ARCHIVE\" \"$NAME\"",
+      "unpack_archive": "bench proto unpack-archive \"$ARCHIVE\" \"$OUT\"",
+      "fetch": "bench proto fetch --read \"$READ\" \"$ARCHIVE\" \"$NAME\" \"$OUT\"",
+      "search_archive": "bench proto search --count \"$OUT\" \"$ARCHIVE\" error"
+    },
+    {
+      "name": "bench proto archive, cm per stream",
+      "version": "bench 0.0.0",
+      "bit_exact": "yes",
+      "threads": 1,
+      "files": "all",
+      "modes": [
+        "appended"
+      ],
+      "train": null,
+      "pack": "",
+      "unpack": "",
+      "search": null,
+      "append": "cd \"$ROOT\" && bench proto append --prototype fields-zstd \"$ARCHIVE\" \"$NAME\"",
+      "unpack_archive": "bench proto unpack-archive \"$ARCHIVE\" \"$OUT\"",
+      "fetch": "bench proto fetch --read \"$READ\" \"$ARCHIVE\" \"$NAME\" \"$OUT\"",
+      "search_archive": "bench proto search --count \"$OUT\" \"$ARCHIVE\" error"
+    },
+    {
+      "name": "bench proto archive, zstd -3 per stream",
+      "version": "bench 0.0.0",
+      "bit_exact": "no",
+      "threads": 1,
+      "files": "all",
+      "modes": [
+        "appended"
+      ],
+      "train": null,
+      "pack": "",
+      "unpack": "",
+      "search": null,
+      "append": "cd \"$ROOT\" && bench proto append --prototype fields-zstd --level 3 \"$ARCHIVE\" \"$NAME\"",
+      "unpack_archive": "bench proto unpack-archive \"$ARCHIVE\" \"$OUT\"",
+      "fetch": "bench proto fetch --read \"$READ\" \"$ARCHIVE\" \"$NAME\" \"$OUT\"",
+      "search_archive": "bench proto search --count \"$OUT\" \"$ARCHIVE\" error"
+    }
+  ],
+  "runs": [
+    {
+      "tool": "zstd -19 --long=31",
+      "mode": "tar",
+      "files": "all",
+      "file_count": 10,
+      "original_bytes": 1000000,
+      "threads": 1,
+      "packed_bytes": 100000,
+      "dictionary_bytes": 0,
+      "total_bytes": 100000,
+      "train_seconds": null,
+      "train_peak_kib": null,
+      "pack_seconds": 2.0,
+      "pack_peak_kib": 102400,
+      "unpack_seconds": 0.05,
+      "unpack_peak_kib": 51200,
+      "search_seconds": 0.04,
+      "search_peak_kib": 4096,
+      "search_count": 120,
+      "files_identical": 10,
+      "files_json_equal": 0,
+      "files_failed": 0,
+      "failed_bytes": 0,
+      "failure": null
+    },
+    {
+      "tool": "zstd -19 --long=31",
+      "mode": "per-file",
+      "files": "all",
+      "file_count": 10,
+      "original_bytes": 1000000,
+      "threads": 1,
+      "packed_bytes": 130000,
+      "dictionary_bytes": 0,
+      "total_bytes": 130000,
+      "train_seconds": null,
+      "train_peak_kib": null,
+      "pack_seconds": 2.25,
+      "pack_peak_kib": 102400,
+      "unpack_seconds": 0.4,
+      "unpack_peak_kib": 51200,
+      "search_seconds": 0.5,
+      "search_peak_kib": 4096,
+      "search_count": 120,
+      "files_identical": 10,
+      "files_json_equal": 0,
+      "files_failed": 0,
+      "failed_bytes": 0,
+      "failure": null
+    },
+    {
+      "tool": "zstd -19 --long=31 (measure split)",
+      "mode": "tar",
+      "files": "measure",
+      "file_count": 2,
+      "original_bytes": 200000,
+      "threads": 1,
+      "packed_bytes": 22000,
+      "dictionary_bytes": 0,
+      "total_bytes": 22000,
+      "train_seconds": null,
+      "train_peak_kib": null,
+      "pack_seconds": 0.5,
+      "pack_peak_kib": 102400,
+      "unpack_seconds": 0.0125,
+      "unpack_peak_kib": 51200,
+      "search_seconds": 0.01,
+      "search_peak_kib": 4096,
+      "search_count": 30,
+      "files_identical": 2,
+      "files_json_equal": 0,
+      "files_failed": 0,
+      "failed_bytes": 0,
+      "failure": null
+    },
+    {
+      "tool": "zstd -19 --long=31 (measure split)",
+      "mode": "per-file",
+      "files": "measure",
+      "file_count": 2,
+      "original_bytes": 200000,
+      "threads": 1,
+      "packed_bytes": 27000,
+      "dictionary_bytes": 0,
+      "total_bytes": 27000,
+      "train_seconds": null,
+      "train_peak_kib": null,
+      "pack_seconds": 0.5,
+      "pack_peak_kib": 102400,
+      "unpack_seconds": 0.0625,
+      "unpack_peak_kib": 51200,
+      "search_seconds": 0.0625,
+      "search_peak_kib": 4096,
+      "search_count": 30,
+      "files_identical": 2,
+      "files_json_equal": 0,
+      "files_failed": 0,
+      "failed_bytes": 0,
+      "failure": null
+    },
+    {
+      "tool": "bench proto archive, zstd -19 per stream",
+      "mode": "appended",
+      "files": "all",
+      "file_count": 10,
+      "original_bytes": 1000000,
+      "threads": 1,
+      "packed_bytes": 97500,
+      "dictionary_bytes": 0,
+      "total_bytes": 97500,
+      "train_seconds": null,
+      "train_peak_kib": null,
+      "pack_seconds": 3.0,
+      "pack_peak_kib": 102400,
+      "unpack_seconds": 0.3,
+      "unpack_peak_kib": 51200,
+      "search_seconds": 0.25,
+      "search_peak_kib": 4096,
+      "search_count": 40,
+      "files_identical": 10,
+      "files_json_equal": 0,
+      "files_failed": 0,
+      "failed_bytes": 0,
+      "failure": null,
+      "fetched": [
+        {
+          "file": "smallest",
+          "original_bytes": 2000,
+          "seconds": 0.0078125,
+          "peak_kib": 5120,
+          "read_bytes": 3000
+        },
+        {
+          "file": "median",
+          "original_bytes": 50000,
+          "seconds": 0.015625,
+          "peak_kib": 6144,
+          "read_bytes": 21000
+        },
+        {
+          "file": "largest",
+          "original_bytes": 400000,
+          "seconds": 0.25,
+          "peak_kib": 40960,
+          "read_bytes": 60000
+        }
+      ]
+    },
+    {
+      "tool": "bench proto archive, zstd -9 per stream",
+      "mode": "appended",
+      "files": "all",
+      "file_count": 10,
+      "original_bytes": 1000000,
+      "threads": 1,
+      "packed_bytes": 137000,
+      "dictionary_bytes": 0,
+      "total_bytes": 137000,
+      "train_seconds": null,
+      "train_peak_kib": null,
+      "pack_seconds": 1.0,
+      "pack_peak_kib": 102400,
+      "unpack_seconds": 0.3125,
+      "unpack_peak_kib": 51200,
+      "search_seconds": 0.25,
+      "search_peak_kib": 4096,
+      "search_count": 40,
+      "files_identical": 10,
+      "files_json_equal": 0,
+      "files_failed": 0,
+      "failed_bytes": 0,
+      "failure": null,
+      "fetched": [
+        {
+          "file": "smallest",
+          "original_bytes": 2000,
+          "seconds": 0.0078125,
+          "peak_kib": 5120,
+          "read_bytes": 3100
+        },
+        {
+          "file": "median",
+          "original_bytes": 50000,
+          "seconds": 0.015625,
+          "peak_kib": 6144,
+          "read_bytes": 22000
+        },
+        {
+          "file": "largest",
+          "original_bytes": 400000,
+          "seconds": 0.25,
+          "peak_kib": 40960,
+          "read_bytes": 64000
+        }
+      ]
+    },
+    {
+      "tool": "bench proto archive, cm per stream",
+      "mode": "appended",
+      "files": "all",
+      "file_count": 10,
+      "original_bytes": 1000000,
+      "threads": 1,
+      "packed_bytes": 80000,
+      "dictionary_bytes": 0,
+      "total_bytes": 80000,
+      "train_seconds": null,
+      "train_peak_kib": null,
+      "pack_seconds": 40.0,
+      "pack_peak_kib": 102400,
+      "unpack_seconds": 4.5,
+      "unpack_peak_kib": 51200,
+      "search_seconds": 3.0,
+      "search_peak_kib": 4096,
+      "search_count": 40,
+      "files_identical": 10,
+      "files_json_equal": 0,
+      "files_failed": 0,
+      "failed_bytes": 0,
+      "failure": null,
+      "fetched": [
+        {
+          "file": "smallest",
+          "original_bytes": 2000,
+          "seconds": 0.125,
+          "peak_kib": 20480,
+          "read_bytes": 2500
+        },
+        {
+          "file": "median",
+          "original_bytes": 50000,
+          "seconds": 0.5,
+          "peak_kib": 20480,
+          "read_bytes": 18000
+        },
+        {
+          "file": "largest",
+          "original_bytes": 400000,
+          "seconds": 1.75,
+          "peak_kib": 81920,
+          "read_bytes": 50000
+        }
+      ]
+    },
+    {
+      "tool": "bench proto archive, zstd -3 per stream",
+      "mode": "appended",
+      "files": "all",
+      "file_count": 10,
+      "original_bytes": 1000000,
+      "threads": 1,
+      "error": "fetch: the median file did not come back byte for byte"
+    }
+  ]
+}
