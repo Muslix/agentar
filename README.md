@@ -25,15 +25,21 @@ To archive them today, you pick which property to give up:
 | --- | :---: | :---: | :---: | :---: |
 | `zstd -19 --long` | ✅ baseline | ❌ | ✅ concatenated frames | ✅ |
 | OpenZL | ⚠️ 1.5× larger | ❌ | ❌ | ✅ |
-| clp-s (CLP for JSON) | ⚠️ 1.3× larger | ✅ | ✅ | ❌ |
+| clp-s (CLP for JSON) | ⚠️ 1.1–1.3× larger | ✅ but slower than `zstd -d \| grep` | ✅ | ❌ |
 | Parquet via DuckDB | not measured | ✅ SQL on converted data | ❌ | ❌ |
+| agentar prototypes (phase 0) | ⚠️ 1.06–1.24× smaller | ✅ 1.4–4.4× faster than `zstd -d \| grep` file by file | ✅ one segment per file | ✅ |
 | **agentar (goal)** | **2× smaller** | ✅ | ✅ | ✅ |
 
-Sizes from the [benchmark](#benchmark) on 100 MB of public agent logs. Why the others fall
-short, with sources and a round-trip test, is in [docs/competitors.md](docs/competitors.md).
-Two examples: clp-s rewrites what it stores (whitespace, `\uXXXX` escapes, final newlines)
-and returns `18446744073709551615` as `-1` without an error; OpenZL is bit-exact, but its
-command line has no JSON support yet, so on these logs it packs like a weaker zstd.
+Numbers from the [phase 0 comparison report](docs/phase0-comparison.md): OpenZL and clp-s on
+100 MB of public agent logs, clp-s also on the logs with screenshots
+([competitors](docs/phase0-comparison.md#competitors-openzl-and-clp-s)); the prototypes on three
+public hold-out sets they were not tuned on, the best of them as one tar, and the search and
+append of the [archive scenario](docs/phase0-comparison.md#archive-scenario), which is only 1.00–1.04×
+of zstd file by file in size. Why the others fall short, with sources and a round-trip test, is
+in [docs/competitors.md](docs/competitors.md). Two examples: clp-s rewrites what it stores
+(whitespace, `\uXXXX` escapes, final newlines) and returns `18446744073709551615` as `-1`
+without an error; OpenZL is bit-exact, but its command line has no JSON support yet, so on these
+logs it packs like a weaker zstd.
 
 ## What agentar is meant to do
 
@@ -95,36 +101,47 @@ way back. They differ in how they pack the streams:
 
 ## Status and plan
 
-The first prototype is bit-exact on all 988 files of the public test set, but far from the 2×
-goal. After taking the structure apart, two thirds of the bytes are long strings: code, tool
-output and text written by a model. How small those get decides everything, so phase 0 now
-compares different ways of packing them. Where each stands on the subset is in the
-[benchmark](#benchmark) below:
+Phase 0 measured different ways of packing the logs and set them against thresholds fixed in
+advance, on data no prototype was tuned on. The
+[comparison report](docs/phase0-comparison.md) holds the result; the [benchmark](#benchmark)
+below shows the runs it uses:
 
 | Step | Method | State |
 | --- | --- | --- |
-| Measuring tools | `bench`: fetch, analyze, run, report; pinned image with zstd, xz, brotli, bsc, 7-Zip, zpaq, paq8px, OpenZL, clp-s, preflate-rs, Lepton, JPEG XL | ✅ done |
-| Prototype 1 | field streams, long strings stored once, zstd per stream | ✅ measured |
-| Wider baseline | brotli, bsc, PPMd, zpaq on the subset; paq8px as an upper bound on a sample | ✅ measured |
-| Prototype A | structure + LZ, with deltas for near-duplicate strings | ✅ measured on the subset |
-| Prototype B | structure + context mixing: bitwise prediction, arithmetic coding | ✅ measured on the subset |
-| Prototype C | a small language model as predictor, as a limit test | planned |
+| Measuring tools | `bench`: fetch, analyze, run, report; pinned image with zstd, xz, brotli, bsc, 7-Zip, zpaq, paq8px, OpenZL, clp-s, preflate-rs, Lepton, JPEG XL; throughput, `vs equally fast` and the read and archive tier | ✅ done |
+| Prototype 1 | field streams, long strings stored once, zstd per stream, at levels 3, 9 and 19 | ✅ measured on the hold-out sets |
+| Wider baseline | brotli, bsc, PPMd, zpaq, `zstd -3` and `-9`; paq8px as an upper bound on a sample | ✅ measured |
+| Prototype A | structure + LZ, with deltas for near-duplicate strings | ✅ measured on the hold-out sets |
+| Prototype B | structure + context mixing: bitwise prediction, arithmetic coding | ✅ measured on the hold-out sets |
+| Prototype C | a small language model as predictor, as a limit test | ✅ feasibility only, no entry in `bench run` ([ADR 0040](docs/adr/0040-prototype-c-stops-after-the-feasibility-spike.md)) |
 | Screenshots | a public test set with images; base64 stored as binary; lossless repacking of the images measured | ✅ measured |
-| Go/no-go | the best prototype per class of logs against the thresholds | open |
+| Transforms | line numbers of file views taken out before packing ([ADR 0041](docs/adr/0041-line-numbers-of-file-views-taken-out-before-packing.md)); a store coded by bsc ([ADR 0042](docs/adr/0042-bwt-for-the-store-measured-through-the-external-tool.md)) | ✅ measured, line numbers kept |
+| Archive scenario | prototype 1 as an archive of one segment per file: append, fetch one file, search ([ADR 0043](docs/adr/0043-an-archive-of-prototype-1-that-grows-one-segment-per-file.md)) | ✅ measured |
+| Comparison report | every prototype per class of logs against the thresholds | ✅ [written](docs/phase0-comparison.md) |
+| Go/no-go | the best prototype per class of logs, with private logs measured locally | open |
 
-Logs with screenshots are a class of their own. On `public-agents-screens` (137 files,
-603 MB from five public sources) base64 images are 65.3 % of the bytes and 84.3 % of what
-`zstd -19 --long=31` keeps of them: as one tar it writes 244 002 232 bytes (2.47), prototype B
-230 937 077 (2.61, 1.06 times smaller), and with every image emptied 38 372 608 and 35 186 858
-(1.09 times smaller). PNG and JPEG files are compressed already, so the images, not the text, set
-the size. Tools that repack them losslessly and give every file back byte for byte make the 539
-PNG files of the set 41.2 % smaller (preflate-rs) and the 167 JPEG files about 30 % (Lepton);
-added up by hand from separate runs, not measured in one packer, that would put the screenshot
-logs near 1.47 times smaller than zstd. agentar does not repack images in phase 0; the numbers
-are input for a recompressor of its own. Commands and tables:
-[measuring.md](docs/measuring.md#the-logs-with-screenshots),
-[analysis.md](docs/analysis.md#lossless-image-recompression),
-[ADR 0039](docs/adr/0039-image-recompressors-measured-on-the-images-of-the-logs.md).
+What the report finds, against `zstd -19 --long=31` on the same files
+([summary](docs/phase0-comparison.md#summary)):
+
+- **Text-only logs:** the best prototype, B, is 1.18–1.24× smaller as one tar on the two
+  text-only hold-out sets and 1.09× on the screenshot set without its images. It is archive
+  tier and at most 1.02 `vs equally fast`: on the two text-only sets `zpaq -m5` is smaller and
+  packs faster. In the read tier the best is 1.05–1.12×. Every value is below the 1.3× of the
+  no-go threshold.
+- **Logs with screenshots:** the best prototype is 1.06×. Images and opaque base64 are 91.5 % of
+  what zstd writes for this set, so a packer that only packs text better cannot pass 1.09×
+  there. Repacking the images losslessly would help: preflate-rs makes the 539 PNG files of the
+  set 1.60× smaller than zstd does, and the 167 JPEG files 1.33×
+  ([images](docs/phase0-comparison.md#repacking-the-images-lp-50)); that is the work of a
+  recompressor, not of agentar
+  ([ADR 0039](docs/adr/0039-image-recompressors-measured-on-the-images-of-the-logs.md)).
+- **Archive scenario:** the archive searches 1.4–4.4× faster than `zstd -d | grep` file by file
+  and fetches one file in at most 0.416 s on two sets and 1.113 s on the third, but it is only
+  1.00–1.04× of zstd file by file in size, not the 1.3× that the second way to a go asks for.
+- **Tuning did not carry over:** B is 1.33× on the subset it was tuned on and 1.18–1.23× on the
+  hold-out sets.
+- **Recommendation:** no-go for both classes of logs on the public data. The decision is made
+  with the private logs, measured locally; their numbers are not published.
 
 How far context mixing gets, the upper bound for the prototypes: on a fixed sample of 99
 Claude Code-style sessions (3.5 MB, whole files from the measure split of the subset) as one
@@ -161,78 +178,259 @@ Checks, lint rules, coverage, the benchmark image and every `bench` command:
 
 ## Benchmark
 
-Measured on the public test set ([docs/testset.md](docs/testset.md)): agent trajectories of
-Claude Code-style, OpenHands and DeepSWE runs, MIT-licensed, in three JSONL formats. Charts and
-tables name each tool as `bench run` does: OpenZL is its command line `zli`. The numbers on the
-subset are development values, because the prototypes are tuned on it; the go/no-go is decided
-on the hold-out set, data no prototype saw
-([ADR 0022](docs/adr/0022-competing-prototypes-the-best-result-wins.md)).
+Measured on four public test sets of agent trajectories ([docs/testset.md](docs/testset.md)),
+in that order: `public-agents-rest`, the files of `public-agents` outside the subset;
+`public-agents-holdout`, three sources chosen before tuning started; `public-agents-screens`,
+logs with screenshots; and the subset `public-agents-subset`. The first three are hold-out sets,
+data no prototype was tuned on, and the go/no-go is decided on them; the numbers on the subset
+are development values, because the prototypes are tuned on it
+([ADR 0022](docs/adr/0022-competing-prototypes-the-best-result-wins.md)). The runs on the
+hold-out sets ran side by side on one machine, up to 20 at a time: their times, throughput,
+`vs equally fast` and tiers compare among themselves, not with a machine without other load
+([how it was measured](docs/phase0-comparison.md#how-it-was-measured)). Charts and tables name
+each tool as `bench run` does: OpenZL is its command line `zli`; `bench proto` entries are
+agentar's prototypes, prototype 1 as `bench proto, zstd -N per stream`, A as `bench proto lz`
+and `bench proto deltas`, B as `bench proto cm`, and the archive as `bench proto archive`.
 
 <!-- bench:start -->
-The charts show the subset `public-agents-subset` from the tables below, agentar's prototypes highlighted; variants of a prototype are in the tables only.
+The charts show the test set `public-agents-rest`, the first in the tables below, agentar's prototypes highlighted; variants of a prototype are in the tables only.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/img/bench-size-tar-dark.svg">
-  <img alt="Packed size against zstd, 100.0 MB as one tar, higher is better: zpaq -m5 1.38×; bench proto cm, context mixing per kind of stream 1.33× (agentar prototype); bench proto lz, best of zstd, LZMA2, brotli per stream 1.17× (agentar prototype); bench proto, zstd -19 per stream 1.09× (agentar prototype); bsc -b1024 -e2 1.08×; brotli -q 11 --large_window=30 1.07×; xz -9e 1.06×; zstd -19 --long=31 1.00× (baseline); 7z -m0=PPMd -mx=9 0.99×; zli --profile serial -l 9 0.68×; minimum 1.3×, goal 2×" src="docs/img/bench-size-tar-light.svg" width="720">
+  <img alt="Packed size against zstd, 509.8 MB as one tar, higher is better: zpaq -m5 1.29×; bench proto cm, context mixing per kind of stream 1.18× (agentar prototype); bench proto lz, best of zstd, LZMA2, brotli per stream 1.11× (agentar prototype); brotli -q 11 --large_window=30 1.10×; bsc -b1024 -e2 1.08×; bench proto deltas, zstd -19 per stream 1.03× (agentar prototype); bench proto, zstd -19 per stream 1.02× (agentar prototype); xz -9e 1.01×; zstd -19 --long=31 1.00× (baseline); zstd -9 --long=31 0.76×; zstd -3 --long=31 0.63×; minimum 1.3×, goal 2×" src="docs/img/bench-size-tar-light.svg" width="720">
 </picture>
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/img/bench-size-files-dark.svg">
-  <img alt="Packed size against zstd, 100.0 MB file by file, higher is better: bench proto cm, context mixing per kind of stream 1.18× (agentar prototype); zpaq -m5 1.17×; brotli -q 11 --large_window=30 1.09×; xz -9e 1.04×; bsc -b1024 -e2 1.04×; bench proto lz, best of zstd, LZMA2, brotli per stream 1.01× (agentar prototype); zstd -19 --long=31 1.00× (baseline); bench proto, zstd -19 per stream 0.93× (agentar prototype); 7z -m0=PPMd -mx=9 0.83×; clp-s --compression-level 19 0.77× (same JSON, not same bytes); zli --profile serial -l 9 0.75×; minimum 1.3×, goal 2×" src="docs/img/bench-size-files-light.svg" width="720">
+  <img alt="Packed size against zstd, 509.8 MB file by file, higher is better: zpaq -m5 1.31×; bench proto cm, context mixing per kind of stream 1.18× (agentar prototype); brotli -q 11 --large_window=30 1.09×; bsc -b1024 -e2 1.09×; bench proto lz, best of zstd, LZMA2, brotli per stream 1.07× (agentar prototype); xz -9e 1.06×; zstd -19 --long=31 1.00× (baseline); bench proto deltas, zstd -19 per stream 0.99× (agentar prototype); bench proto, zstd -19 per stream 0.99× (agentar prototype); zstd -9 --long=31 0.78×; zstd -3 --long=31 0.66×; minimum 1.3×, goal 2×" src="docs/img/bench-size-files-light.svg" width="720">
 </picture>
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/img/bench-pack-time-dark.svg">
-  <img alt="Time to pack 100.0 MB as one tar, lower is better: zli --profile serial -l 9 1.9 s; bsc -b1024 -e2 3.3 s; 7z -m0=PPMd -mx=9 11.3 s; bench proto, zstd -19 per stream 18.7 s (agentar prototype); zstd -19 --long=31 41.7 s; xz -9e 66.3 s; brotli -q 11 --large_window=30 128.8 s; bench proto lz, best of zstd, LZMA2, brotli per stream 136.0 s (agentar prototype); bench proto cm, context mixing per kind of stream 215.8 s (agentar prototype); zpaq -m5 285.3 s" src="docs/img/bench-pack-time-light.svg" width="49%">
+  <img alt="Time to pack 509.8 MB as one tar, lower is better: zstd -3 --long=31 2.3 s; zstd -9 --long=31 7.0 s; bsc -b1024 -e2 19.0 s; bench proto, zstd -19 per stream 183.7 s (agentar prototype); bench proto deltas, zstd -19 per stream 206.8 s (agentar prototype); zstd -19 --long=31 223.5 s; xz -9e 372.2 s; brotli -q 11 --large_window=30 664.5 s; bench proto lz, best of zstd, LZMA2, brotli per stream 1143.6 s (agentar prototype); zpaq -m5 1154.8 s; bench proto cm, context mixing per kind of stream 1776.3 s (agentar prototype)" src="docs/img/bench-pack-time-light.svg" width="49%">
 </picture>
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/img/bench-pack-memory-dark.svg">
-  <img alt="Peak memory while packing 100.0 MB as one tar, lower is better: zli --profile serial -l 9 213 MiB; bsc -b1024 -e2 234 MiB; zstd -19 --long=31 248 MiB; 7z -m0=PPMd -mx=9 264 MiB; bench proto, zstd -19 per stream 455 MiB (agentar prototype); bench proto cm, context mixing per kind of stream 523 MiB (agentar prototype); xz -9e 674 MiB; bench proto lz, best of zstd, LZMA2, brotli per stream 715 MiB (agentar prototype); brotli -q 11 --large_window=30 846 MiB; zpaq -m5 874 MiB" src="docs/img/bench-pack-memory-light.svg" width="49%">
+  <img alt="Peak memory while packing 509.8 MB as one tar, lower is better: zstd -3 --long=31 522 MiB; zstd -9 --long=31 564 MiB; xz -9e 675 MiB; zstd -19 --long=31 834 MiB; zpaq -m5 975 MiB; bsc -b1024 -e2 1419 MiB; bench proto cm, context mixing per kind of stream 2597 MiB (agentar prototype); bench proto, zstd -19 per stream 2648 MiB (agentar prototype); bench proto deltas, zstd -19 per stream 2706 MiB (agentar prototype); brotli -q 11 --large_window=30 4216 MiB; bench proto lz, best of zstd, LZMA2, brotli per stream 4423 MiB (agentar prototype)" src="docs/img/bench-pack-memory-light.svg" width="49%">
 </picture>
 
-Measured with `bench run` on 12th Gen Intel(R) Core(TM) i3-12100 (4 logical cores), one thread per tool. **Ratio** is original size over packed size; **vs zstd** is the ratio over the ratio of `zstd -19 --long=31` on the same files in the same run, so above 1.00 means smaller than zstd. agentar's prototypes (`bench proto`) are in bold. This block is written by `bench report --readme README.md results/2026-12-04-public-agents-subset-text-compressors results/2026-12-05-public-agents-subset-cm results/2026-12-04-public-agents` from the `values.json` of these runs; `scripts/ci.sh` fails when it differs.
+Measured with `bench run` on Intel(R) Core(TM) Ultra 9 285K (24 logical cores) (`public-agents-subset` on 12th Gen Intel(R) Core(TM) i3-12100 (4 logical cores)), one thread per tool. **Ratio** is original size over packed size; **vs zstd** is the ratio over the ratio of `zstd -19 --long=31` on the same files in the same run, so above 1.00 means smaller than zstd. **vs equally fast** is the ratio over the ratio of the smallest tool other than a prototype that packed the same files in the same mode at least as fast on the same machine, `-` when none did: above 1.00, no such tool is as small. **MB/s** is 1,000,000 bytes of the files that came back per second. **Tier** is `read` when a tool unpacks at most 10 times as long as the baseline of its run on the same machine, else `archive`. agentar's prototypes (`bench proto`) are in bold. This block is written by `bench report --readme README.md results/2026-12-07-public-agents-rest results/2026-12-07-public-agents-holdout results/2026-12-07-public-agents-screens results/2026-12-04-public-agents-subset-text-compressors results/2026-12-05-public-agents-subset-cm` from the `values.json` of these runs; `scripts/ci.sh` fails when it differs.
 
-In short, against `zstd -19 --long=31` on the same files: **bench proto, zstd -19 per stream** 1.09 as one tar and 0.93 file by file on the subset, 1.03 as one tar and 0.98 file by file on the whole test set; **bench proto lz, best of zstd, LZMA2, brotli per stream** 1.17 as one tar and 1.01 file by file on the subset; **bench proto cm, context mixing per kind of stream** 1.33 as one tar and 1.18 file by file on the subset.
+In short, against `zstd -19 --long=31` on the same files: **bench proto, zstd -19 per stream** 1.02 as one tar and 0.99 file by file on `public-agents-rest`, 1.03 as one tar and 0.99 file by file on `public-agents-holdout`, 1.03 as one tar and 1.03 file by file on `public-agents-screens`, 1.09 as one tar and 0.93 file by file on `public-agents-subset`; **bench proto deltas, zstd -19 per stream** 1.03 as one tar and 0.99 file by file on `public-agents-rest`, 1.03 as one tar and 0.99 file by file on `public-agents-holdout`, 1.03 as one tar and 1.03 file by file on `public-agents-screens`; **bench proto lz, best of zstd, LZMA2, brotli per stream** 1.11 as one tar and 1.07 file by file on `public-agents-rest`, 1.08 as one tar and 1.04 file by file on `public-agents-holdout`, 1.04 as one tar and 1.03 file by file on `public-agents-screens`, 1.17 as one tar and 1.01 file by file on `public-agents-subset`; **bench proto cm, context mixing per kind of stream** 1.18 as one tar and 1.18 file by file on `public-agents-rest`, 1.23 as one tar and 1.24 file by file on `public-agents-holdout`, 1.06 as one tar and 1.06 file by file on `public-agents-screens`, 1.33 as one tar and 1.18 file by file on `public-agents-subset`.
 
 <details>
 <summary>All numbers as tables</summary>
 
-**Subset `public-agents-subset` (2026-12-04, 2026-12-05): 499 files, 100.0 MB, packed as one tar**
+**`public-agents-rest` (2026-12-07): 489 files, 509.8 MB, packed as one tar**
 
-| Tool                                                       |  Packed | Ratio | vs zstd |    Pack |  Unpack | Peak memory | Same bytes |
-| :--------------------------------------------------------- | ------: | ----: | ------: | ------: | ------: | ----------: | ---------: |
-| zpaq -m5                                                   | 3.58 MB | 27.9× |    1.38 | 285.3 s | 253.4 s |     874 MiB |          ✅ |
-| **bench proto cm, context mixing per kind of stream**      | 3.71 MB | 27.0× |    1.33 | 215.8 s |  91.2 s |     523 MiB |          ✅ |
-| **bench proto cm, orders and match model only**            | 3.86 MB | 25.9× |    1.28 | 151.8 s |  74.0 s |     486 MiB |          ✅ |
-| **bench proto cm, tables of up to 2^18 slots**             | 4.23 MB | 23.6× |    1.17 | 153.3 s |  82.6 s |     527 MiB |          ✅ |
-| **bench proto lz, best of zstd, LZMA2, brotli per stream** | 4.23 MB | 23.6× |    1.17 | 136.0 s |  0.79 s |     715 MiB |          ✅ |
-| **bench proto, zstd -19 per stream**                       | 4.51 MB | 22.2× |    1.09 |  18.7 s |  0.68 s |     455 MiB |          ✅ |
-| bsc -b1024 -e2                                             | 4.59 MB | 21.8× |    1.08 |   3.3 s |   2.3 s |     234 MiB |          ✅ |
-| brotli -q 11 --large_window=30                             | 4.60 MB | 21.7× |    1.07 | 128.8 s |  0.35 s |     846 MiB |          ✅ |
-| xz -9e                                                     | 4.64 MB | 21.5× |    1.06 |  66.3 s |  0.36 s |     674 MiB |          ✅ |
-| zstd -19 --long=31                                         | 4.94 MB | 20.3× |    1.00 |  41.7 s |  0.14 s |     248 MiB |          ✅ |
-| 7z -m0=PPMd -mx=9                                          | 4.97 MB | 20.1× |    0.99 |  11.3 s |   9.4 s |     264 MiB |          ✅ |
-| zli --profile serial -l 9                                  | 7.30 MB | 13.7× |    0.68 |   1.9 s |  0.23 s |     213 MiB |          ✅ |
+| Tool                                                             |   Packed | Ratio | vs zstd | vs equally fast | Pack MB/s | Unpack MB/s |    Tier | Peak memory | Same bytes |
+| :--------------------------------------------------------------- | -------: | ----: | ------: | --------------: | --------: | ----------: | ------: | ----------: | ---------: |
+| zpaq -m5                                                         | 22.38 MB | 22.8× |    1.29 |            1.17 |      0.44 |        0.46 | archive |     975 MiB |          ✅ |
+| **bench proto cm, context mixing per kind of stream**            | 24.59 MB | 20.7× |    1.18 |            0.91 |      0.29 |        0.56 | archive |    2597 MiB |          ✅ |
+| **bench proto, zstd -9 per stream, line numbers out, store bsc** | 24.60 MB | 20.7× |    1.18 |            1.09 |     13.61 |       38.36 | archive |    2674 MiB |          ✅ |
+| **bench proto, zstd -19 per stream, line numbers out**           | 25.77 MB | 19.8× |    1.12 |            1.04 |      2.71 |      151.28 |    read |    2675 MiB |          ✅ |
+| **bench proto lz, best of zstd, LZMA2, brotli per stream**       | 25.96 MB | 19.6× |    1.11 |            1.01 |      0.45 |      118.01 |    read |    4423 MiB |          ✅ |
+| brotli -q 11 --large_window=30                                   | 26.28 MB | 19.4× |    1.10 |            1.02 |      0.77 |      395.67 |    read |    4216 MiB |          ✅ |
+| bsc -b1024 -e2                                                   | 26.77 MB | 19.0× |    1.08 |            1.42 |     26.81 |       45.75 | archive |    1419 MiB |          ✅ |
+| **bench proto, zstd -9 per stream, store bsc**                   | 26.93 MB | 18.9× |    1.07 |            0.99 |     13.04 |       36.48 | archive |    2652 MiB |          ✅ |
+| **bench proto deltas, zstd -19 per stream**                      | 28.14 MB | 18.1× |    1.03 |            0.95 |      2.46 |      167.63 |    read |    2706 MiB |          ✅ |
+| **bench proto, zstd -19 per stream**                             | 28.40 MB | 18.0× |    1.02 |            0.94 |      2.78 |      176.24 |    read |    2648 MiB |          ✅ |
+| xz -9e                                                           | 28.50 MB | 17.9× |    1.01 |            0.94 |      1.37 |      279.11 |    read |     675 MiB |          ✅ |
+| zstd -19 --long=31                                               | 28.93 MB | 17.6× |    1.00 |            0.93 |      2.28 |      749.46 |    read |     834 MiB |          ✅ |
+| **bench proto, zstd -9 per stream, line numbers out**            | 32.00 MB | 15.9× |    0.90 |            1.19 |     30.33 |      157.15 |    read |    2681 MiB |          ✅ |
+| **bench proto, zstd -9 per stream**                              | 35.27 MB | 14.5× |    0.82 |            1.08 |     33.58 |      180.30 |    read |    2656 MiB |          ✅ |
+| zstd -9 --long=31                                                | 38.08 MB | 13.4× |    0.76 |            1.20 |     72.51 |      711.21 |    read |     564 MiB |          ✅ |
+| **bench proto, zstd -3 per stream**                              | 42.73 MB | 11.9× |    0.68 |            0.89 |     46.50 |      171.97 |    read |    2663 MiB |          ✅ |
+| zstd -3 --long=31                                                | 45.77 MB | 11.1× |    0.63 |               - |    223.99 |      600.86 |    read |     522 MiB |          ✅ |
 
-**Subset, file by file**
+**`public-agents-rest`, file by file**
 
-| Tool                                                       |  Packed | Ratio | vs zstd |    Pack |  Unpack | Peak memory |       Same bytes |
-| :--------------------------------------------------------- | ------: | ----: | ------: | ------: | ------: | ----------: | ---------------: |
-| **bench proto cm, context mixing per kind of stream**      | 5.42 MB | 18.5× |    1.18 | 274.2 s | 144.8 s |     406 MiB |                ✅ |
-| zpaq -m5                                                   | 5.49 MB | 18.2× |    1.17 | 264.9 s | 279.6 s |     844 MiB |                ✅ |
-| brotli -q 11 --large_window=30                             | 5.86 MB | 17.1× |    1.09 | 119.6 s |   2.1 s |     686 MiB |                ✅ |
-| xz -9e                                                     | 6.16 MB | 16.2× |    1.04 |  64.6 s |   2.1 s |     656 MiB |                ✅ |
-| bsc -b1024 -e2                                             | 6.17 MB | 16.2× |    1.04 |   7.4 s |   6.2 s |     188 MiB |                ✅ |
-| **bench proto lz, best of zstd, LZMA2, brotli per stream** | 6.31 MB | 15.8× |    1.01 | 161.9 s |   2.1 s |     625 MiB |                ✅ |
-| zstd -19 --long=31                                         | 6.40 MB | 15.6× |    1.00 |  56.9 s |   3.2 s |     230 MiB |                ✅ |
-| **bench proto, zstd -19 per stream**                       | 6.91 MB | 14.5× |    0.93 |  21.6 s |   1.7 s |     305 MiB |                ✅ |
-| 7z -m0=PPMd -mx=9                                          | 7.76 MB | 12.9× |    0.83 |  16.5 s |  14.8 s |     264 MiB |                ✅ |
-| clp-s --compression-level 19                               | 8.30 MB | 12.0× |    0.77 | 236.1 s |  10.7 s |     640 MiB | ❌ same JSON only |
-| zli --profile serial -l 9                                  | 8.54 MB | 11.7× |    0.75 |   7.0 s |   5.1 s |     176 MiB |                ✅ |
+| Tool                                                             |   Packed | Ratio | vs zstd | vs equally fast | Pack MB/s | Unpack MB/s |    Tier | Peak memory | Same bytes |
+| :--------------------------------------------------------------- | -------: | ----: | ------: | --------------: | --------: | ----------: | ------: | ----------: | ---------: |
+| zpaq -m5                                                         | 24.71 MB | 20.6× |    1.31 |            1.20 |      0.44 |        0.44 | archive |     944 MiB |          ✅ |
+| **bench proto cm, context mixing per kind of stream**            | 27.45 MB | 18.6× |    1.18 |            0.90 |      0.29 |        0.57 | archive |    1152 MiB |          ✅ |
+| **bench proto, zstd -9 per stream, line numbers out, store bsc** | 28.47 MB | 17.9× |    1.13 |            1.04 |     13.46 |       34.53 |    read |    1171 MiB |          ✅ |
+| brotli -q 11 --large_window=30                                   | 29.59 MB | 17.2× |    1.09 |            1.00 |      0.79 |      176.29 |    read |    2060 MiB |          ✅ |
+| bsc -b1024 -e2                                                   | 29.62 MB | 17.2× |    1.09 |            1.39 |     26.11 |       37.68 |    read |     745 MiB |          ✅ |
+| **bench proto, zstd -19 per stream, line numbers out**           | 30.06 MB | 17.0× |    1.07 |            0.99 |      2.63 |      105.39 |    read |    1168 MiB |          ✅ |
+| **bench proto lz, best of zstd, LZMA2, brotli per stream**       | 30.07 MB | 17.0× |    1.07 |            0.82 |      0.44 |       91.57 |    read |    2608 MiB |          ✅ |
+| xz -9e                                                           | 30.30 MB | 16.8× |    1.06 |            0.98 |      1.40 |      141.74 |    read |     674 MiB |          ✅ |
+| **bench proto, zstd -9 per stream, store bsc**                   | 30.72 MB | 16.6× |    1.05 |            0.96 |     12.77 |       31.65 |    read |    1155 MiB |          ✅ |
+| zstd -19 --long=31                                               | 32.27 MB | 15.8× |    1.00 |            0.92 |      2.31 |      229.37 |    read |     446 MiB |          ✅ |
+| **bench proto deltas, zstd -19 per stream**                      | 32.45 MB | 15.7× |    0.99 |            0.91 |      2.31 |      124.02 |    read |    1187 MiB |          ✅ |
+| **bench proto, zstd -19 per stream**                             | 32.70 MB | 15.6× |    0.99 |            0.91 |      2.60 |      123.43 |    read |    1151 MiB |          ✅ |
+| **bench proto, zstd -9 per stream, line numbers out**            | 36.11 MB | 14.1× |    0.89 |            1.14 |     27.04 |      103.76 |    read |    1172 MiB |          ✅ |
+| **bench proto, zstd -9 per stream**                              | 39.38 MB | 12.9× |    0.82 |            1.05 |     30.41 |      117.38 |    read |    1156 MiB |          ✅ |
+| zstd -9 --long=31                                                | 41.21 MB | 12.4× |    0.78 |            1.19 |     62.77 |      233.65 |    read |     272 MiB |          ✅ |
+| **bench proto, zstd -3 per stream**                              | 47.00 MB | 10.8× |    0.69 |            0.88 |     40.05 |      115.46 |    read |    1166 MiB |          ✅ |
+| zstd -3 --long=31                                                | 49.04 MB | 10.4× |    0.66 |               - |    145.34 |      251.95 |    read |     246 MiB |          ✅ |
 
-**Trained dictionaries (measure split of the subset)**
+**`public-agents-rest`, appended to an archive one file at a time, against `zstd -19 --long=31` file by file**
 
-Tools that train are trained on 399 files of the subset (14.4 MB) and measured on the other 100 files (85.6 MB); the dictionary counts in the size.
+| Tool                                     |     Mode |   Packed | vs zstd file by file | Pack MB/s | Unpack MB/s | Search | Fetch one file: smallest, median, largest | Tier | Same bytes |
+| :--------------------------------------- | -------: | -------: | -------------------: | --------: | ----------: | -----: | ----------------------------------------: | ---: | ---------: |
+| zstd -19 --long=31                       | per-file | 32.27 MB |                 1.00 |      2.31 |      229.37 |  3.0 s |                                           | read |          ✅ |
+| bench proto archive, zstd -19 per stream | appended | 32.15 MB |                 1.00 |      2.62 |      234.53 |  1.1 s |                     0.01 s, 0.01 s, 1.1 s | read |          ✅ |
+| bench proto archive, zstd -9 per stream  | appended | 38.76 MB |                 0.83 |     21.17 |      246.05 |  1.2 s |                     0.01 s, 0.01 s, 1.1 s | read |          ✅ |
+
+Search on the packed `public-agents-rest`, the same pattern with every tool that searches (its command is in the report):
+
+| Tool               | One tar | File by file |
+| :----------------- | ------: | -----------: |
+| zstd -19 --long=31 |  0.96 s |        3.0 s |
+
+**`public-agents-holdout` (2026-12-07): 739 files, 480.2 MB, packed as one tar**
+
+| Tool                                                             |   Packed | Ratio | vs zstd | vs equally fast | Pack MB/s | Unpack MB/s |    Tier | Peak memory | Same bytes |
+| :--------------------------------------------------------------- | -------: | ----: | ------: | --------------: | --------: | ----------: | ------: | ----------: | ---------: |
+| zpaq -m5                                                         | 45.25 MB | 10.6× |    1.27 |            1.17 |      0.38 |        0.41 | archive |     955 MiB |          ✅ |
+| **bench proto cm, context mixing per kind of stream**            | 46.79 MB | 10.3× |    1.23 |            0.97 |      0.26 |        0.52 | archive |    2578 MiB |          ✅ |
+| **bench proto, zstd -9 per stream, line numbers out, store bsc** | 52.07 MB |  9.2× |    1.11 |            1.01 |     10.91 |       28.30 | archive |    2624 MiB |          ✅ |
+| bsc -b1024 -e2                                                   | 52.74 MB |  9.1× |    1.09 |            1.24 |     16.82 |       24.53 | archive |    1475 MiB |          ✅ |
+| **bench proto lz, best of zstd, LZMA2, brotli per stream**       | 53.46 MB |  9.0× |    1.08 |            0.99 |      0.45 |      107.09 |    read |    3744 MiB |          ✅ |
+| **bench proto, zstd -9 per stream, store bsc**                   | 53.62 MB |  9.0× |    1.07 |            0.98 |     10.31 |       26.46 | archive |    2619 MiB |          ✅ |
+| brotli -q 11 --large_window=30                                   | 53.77 MB |  8.9× |    1.07 |            0.98 |      0.56 |      260.83 |    read |    4168 MiB |          ✅ |
+| xz -9e                                                           | 54.63 MB |  8.8× |    1.05 |            0.97 |      1.25 |      159.29 |    read |     674 MiB |          ✅ |
+| **bench proto, zstd -19 per stream, line numbers out**           | 54.64 MB |  8.8× |    1.05 |            0.97 |      2.73 |      118.74 |    read |    2622 MiB |          ✅ |
+| **bench proto deltas, zstd -19 per stream**                      | 55.87 MB |  8.6× |    1.03 |            0.94 |      2.56 |      148.88 |    read |    2610 MiB |          ✅ |
+| **bench proto, zstd -19 per stream**                             | 56.01 MB |  8.6× |    1.03 |            0.94 |      2.72 |      119.91 |    read |    2617 MiB |          ✅ |
+| zstd -19 --long=31                                               | 57.59 MB |  8.3× |    1.00 |            0.92 |      1.79 |      530.71 |    read |     815 MiB |          ✅ |
+| **bench proto, zstd -9 per stream, line numbers out**            | 60.45 MB |  7.9× |    0.95 |            1.08 |     25.16 |      127.07 |    read |    2605 MiB |          ✅ |
+| **bench proto, zstd -9 per stream**                              | 62.13 MB |  7.7× |    0.93 |            1.05 |     25.42 |      129.46 |    read |    2599 MiB |          ✅ |
+| zstd -9 --long=31                                                | 65.20 MB |  7.4× |    0.88 |            1.11 |     59.34 |      648.13 |    read |     538 MiB |          ✅ |
+| **bench proto, zstd -3 per stream**                              | 68.53 MB |  7.0× |    0.84 |            0.95 |     34.77 |      132.85 |    read |    2621 MiB |          ✅ |
+| zstd -3 --long=31                                                | 72.49 MB |  6.6× |    0.79 |               - |    186.21 |      710.58 |    read |     495 MiB |          ✅ |
+
+**`public-agents-holdout`, file by file**
+
+| Tool                                                             |   Packed | Ratio | vs zstd | vs equally fast | Pack MB/s | Unpack MB/s |    Tier | Peak memory | Same bytes |
+| :--------------------------------------------------------------- | -------: | ----: | ------: | --------------: | --------: | ----------: | ------: | ----------: | ---------: |
+| **bench proto cm, context mixing per kind of stream**            | 56.97 MB |  8.4× |    1.24 |            1.01 |      0.28 |        0.55 | archive |     177 MiB |          ✅ |
+| zpaq -m5                                                         | 57.27 MB |  8.4× |    1.23 |            1.15 |      0.47 |        0.46 | archive |     299 MiB |          ✅ |
+| **bench proto, zstd -9 per stream, line numbers out, store bsc** | 65.26 MB |  7.4× |    1.08 |            1.01 |     10.53 |       23.13 |    read |      68 MiB |          ✅ |
+| brotli -q 11 --large_window=30                                   | 65.85 MB |  7.3× |    1.07 |            1.00 |      0.80 |      101.32 |    read |     126 MiB |          ✅ |
+| bsc -b1024 -e2                                                   | 66.02 MB |  7.3× |    1.07 |            1.15 |     18.33 |       20.35 |    read |      43 MiB |          ✅ |
+| **bench proto lz, best of zstd, LZMA2, brotli per stream**       | 67.57 MB |  7.1× |    1.04 |            0.97 |      0.62 |       67.58 |    read |     232 MiB |          ✅ |
+| **bench proto, zstd -9 per stream, store bsc**                   | 67.72 MB |  7.1× |    1.04 |            0.97 |     10.15 |       22.32 |    read |      67 MiB |          ✅ |
+| xz -9e                                                           | 67.78 MB |  7.1× |    1.04 |            0.97 |      2.34 |       85.04 |    read |     164 MiB |          ✅ |
+| **bench proto, zstd -19 per stream, line numbers out**           | 68.65 MB |  7.0× |    1.03 |            0.96 |      3.80 |       76.99 |    read |     126 MiB |          ✅ |
+| zstd -19 --long=31                                               | 70.53 MB |  6.8× |    1.00 |            0.94 |      2.64 |      132.74 |    read |     104 MiB |          ✅ |
+| **bench proto deltas, zstd -19 per stream**                      | 71.32 MB |  6.7× |    0.99 |            0.93 |      3.32 |       87.74 |    read |     134 MiB |          ✅ |
+| **bench proto, zstd -19 per stream**                             | 71.33 MB |  6.7× |    0.99 |            0.93 |      3.28 |       77.82 |    read |     126 MiB |          ✅ |
+| **bench proto, zstd -9 per stream, line numbers out**            | 72.79 MB |  6.6× |    0.97 |            1.04 |     23.96 |       83.17 |    read |      68 MiB |          ✅ |
+| zstd -9 --long=31                                                | 75.73 MB |  6.3× |    0.93 |            1.09 |     34.95 |      137.54 |    read |      27 MiB |          ✅ |
+| **bench proto, zstd -9 per stream**                              | 75.89 MB |  6.3× |    0.93 |            1.00 |     24.80 |       87.60 |    read |      68 MiB |          ✅ |
+| **bench proto, zstd -3 per stream**                              | 81.68 MB |  5.9× |    0.86 |            1.01 |     34.95 |       83.44 |    read |      69 MiB |          ✅ |
+| zstd -3 --long=31                                                | 82.53 MB |  5.8× |    0.85 |               - |     88.89 |      138.80 |    read |      16 MiB |          ✅ |
+
+**`public-agents-holdout`, appended to an archive one file at a time, against `zstd -19 --long=31` file by file**
+
+| Tool                                     |     Mode |   Packed | vs zstd file by file | Pack MB/s | Unpack MB/s | Search | Fetch one file: smallest, median, largest | Tier | Same bytes |
+| :--------------------------------------- | -------: | -------: | -------------------: | --------: | ----------: | -----: | ----------------------------------------: | ---: | ---------: |
+| zstd -19 --long=31                       | per-file | 70.53 MB |                 1.00 |      2.64 |      132.74 |  4.9 s |                                           | read |          ✅ |
+| bench proto archive, zstd -19 per stream | appended | 68.53 MB |                 1.03 |      1.74 |      226.75 |  1.1 s |                    0.01 s, 0.01 s, 0.10 s | read |          ✅ |
+| bench proto archive, zstd -9 per stream  | appended | 72.79 MB |                 0.97 |      2.98 |      293.82 |  1.0 s |                    0.01 s, 0.01 s, 0.09 s | read |          ✅ |
+
+Search on the packed `public-agents-holdout`, the same pattern with every tool that searches (its command is in the report):
+
+| Tool               | One tar | File by file |
+| :----------------- | ------: | -----------: |
+| zstd -19 --long=31 |  0.75 s |        4.9 s |
+
+**`public-agents-screens` (2026-12-07): 137 files, 603.5 MB, packed as one tar**
+
+| Tool                                                             |    Packed | Ratio | vs zstd | vs equally fast | Pack MB/s | Unpack MB/s |    Tier | Peak memory | Same bytes |
+| :--------------------------------------------------------------- | --------: | ----: | ------: | --------------: | --------: | ----------: | ------: | ----------: | ---------: |
+| **bench proto cm, context mixing per kind of stream**            | 230.94 MB |  2.6× |    1.06 |            1.02 |      0.25 |        0.46 | archive |    3500 MiB |          ✅ |
+| **bench proto lz, best of zstd, LZMA2, brotli per stream**       | 234.84 MB |  2.6× |    1.04 |            1.04 |      0.38 |       93.58 |    read |    4954 MiB |          ✅ |
+| zpaq -m5                                                         | 235.29 MB |  2.6× |    1.04 |            1.02 |      0.30 |        0.30 | archive |     951 MiB |          ✅ |
+| **bench proto, zstd -19 per stream, line numbers out**           | 236.54 MB |  2.6× |    1.03 |            1.05 |      3.48 |      157.87 |    read |    3315 MiB |          ✅ |
+| **bench proto deltas, zstd -19 per stream**                      | 236.67 MB |  2.5× |    1.03 |            1.05 |      3.30 |      146.65 |    read |    3594 MiB |          ✅ |
+| **bench proto, zstd -19 per stream**                             | 236.72 MB |  2.5× |    1.03 |            1.05 |      3.60 |      157.24 |    read |    3608 MiB |          ✅ |
+| **bench proto, zstd -9 per stream, line numbers out, store bsc** | 239.13 MB |  2.5× |    1.02 |            1.03 |      4.08 |        7.94 | archive |    3318 MiB |          ✅ |
+| **bench proto, zstd -9 per stream, store bsc**                   | 239.31 MB |  2.5× |    1.02 |            1.03 |      3.96 |        7.51 | archive |    3613 MiB |          ✅ |
+| brotli -q 11 --large_window=30                                   | 239.45 MB |  2.5× |    1.02 |            1.02 |      0.34 |      159.43 |    read |    4870 MiB |          ✅ |
+| **bench proto, zstd -9 per stream, line numbers out**            | 243.55 MB |  2.5× |    1.00 |            1.02 |     38.69 |      160.83 |    read |    3322 MiB |          ✅ |
+| **bench proto, zstd -9 per stream**                              | 243.77 MB |  2.5× |    1.00 |            1.01 |     39.83 |      159.14 |    read |    3617 MiB |          ✅ |
+| zstd -19 --long=31                                               | 244.00 MB |  2.5× |    1.00 |            1.01 |      2.08 |      485.06 |    read |    1247 MiB |          ✅ |
+| xz -9e                                                           | 244.14 MB |  2.5× |    1.00 |            1.00 |      1.25 |       51.06 |    read |     674 MiB |          ✅ |
+| zstd -9 --long=31                                                | 247.39 MB |  2.4× |    0.99 |            1.02 |     78.41 |      638.37 |    read |     728 MiB |          ✅ |
+| **bench proto, zstd -3 per stream**                              | 250.58 MB |  2.4× |    0.97 |            0.99 |     50.59 |      156.67 |    read |    3624 MiB |          ✅ |
+| zstd -3 --long=31                                                | 253.50 MB |  2.4× |    0.96 |               - |    274.18 |      618.34 |    read |     646 MiB |          ✅ |
+| bsc -b1024 -e2                                                   | 256.68 MB |  2.4× |    0.95 |            0.96 |      5.90 |        7.48 | archive |    2290 MiB |          ✅ |
+
+**`public-agents-screens`, file by file**
+
+| Tool                                                             |    Packed | Ratio | vs zstd | vs equally fast | Pack MB/s | Unpack MB/s |    Tier | Peak memory | Same bytes |
+| :--------------------------------------------------------------- | --------: | ----: | ------: | --------------: | --------: | ----------: | ------: | ----------: | ---------: |
+| **bench proto cm, context mixing per kind of stream**            | 241.08 MB |  2.5× |    1.06 |            1.02 |      0.24 |        0.47 | archive |     440 MiB |          ✅ |
+| zpaq -m5                                                         | 245.38 MB |  2.5× |    1.04 |            1.02 |      0.34 |        0.34 | archive |     879 MiB |          ✅ |
+| **bench proto, zstd -9 per stream, line numbers out, store bsc** | 246.91 MB |  2.4× |    1.04 |            1.05 |      4.23 |        8.23 | archive |     405 MiB |          ✅ |
+| **bench proto, zstd -9 per stream, store bsc**                   | 247.08 MB |  2.4× |    1.04 |            1.04 |      4.25 |        8.02 | archive |     466 MiB |          ✅ |
+| **bench proto lz, best of zstd, LZMA2, brotli per stream**       | 247.16 MB |  2.4× |    1.03 |            1.03 |      0.63 |       81.22 |    read |    1026 MiB |          ✅ |
+| **bench proto, zstd -19 per stream, line numbers out**           | 249.36 MB |  2.4× |    1.03 |            1.04 |      4.97 |      151.05 |    read |     419 MiB |          ✅ |
+| **bench proto deltas, zstd -19 per stream**                      | 249.50 MB |  2.4× |    1.03 |            1.03 |      4.76 |      149.75 |    read |     481 MiB |          ✅ |
+| **bench proto, zstd -19 per stream**                             | 249.53 MB |  2.4× |    1.03 |            1.03 |      5.04 |      149.04 |    read |     481 MiB |          ✅ |
+| brotli -q 11 --large_window=30                                   | 251.31 MB |  2.4× |    1.02 |            1.02 |      0.56 |      148.39 |    read |     640 MiB |          ✅ |
+| xz -9e                                                           | 255.18 MB |  2.4× |    1.00 |            1.00 |      2.03 |       51.93 |    read |     645 MiB |          ✅ |
+| zstd -19 --long=31                                               | 255.80 MB |  2.4× |    1.00 |            1.01 |      2.90 |      360.58 |    read |     262 MiB |          ✅ |
+| **bench proto, zstd -9 per stream, line numbers out**            | 256.55 MB |  2.4× |    1.00 |            1.01 |     39.48 |      162.17 |    read |     419 MiB |          ✅ |
+| **bench proto, zstd -9 per stream**                              | 256.74 MB |  2.4× |    1.00 |            1.01 |     40.00 |      154.62 |    read |     481 MiB |          ✅ |
+| zstd -9 --long=31                                                | 258.19 MB |  2.3× |    0.99 |            1.03 |     70.12 |      413.75 |    read |     107 MiB |          ✅ |
+| bsc -b1024 -e2                                                   | 263.26 MB |  2.3× |    0.97 |            0.98 |      7.31 |        7.61 | archive |     334 MiB |          ✅ |
+| **bench proto, zstd -3 per stream**                              | 263.29 MB |  2.3× |    0.97 |            0.98 |     52.45 |      155.74 |    read |     466 MiB |          ✅ |
+| zstd -3 --long=31                                                | 264.99 MB |  2.3× |    0.97 |               - |    219.27 |      422.23 |    read |      81 MiB |          ✅ |
+
+**`public-agents-screens`, appended to an archive one file at a time, against `zstd -19 --long=31` file by file**
+
+| Tool                                     |     Mode |    Packed | vs zstd file by file | Pack MB/s | Unpack MB/s | Search | Fetch one file: smallest, median, largest | Tier | Same bytes |
+| :--------------------------------------- | -------: | --------: | -------------------: | --------: | ----------: | -----: | ----------------------------------------: | ---: | ---------: |
+| zstd -19 --long=31                       | per-file | 255.80 MB |                 1.00 |      2.90 |      360.58 |  2.2 s |                                           | read |          ✅ |
+| bench proto archive, zstd -19 per stream | appended | 245.35 MB |                 1.04 |      2.57 |      244.08 |  1.5 s |                    0.01 s, 0.08 s, 0.42 s | read |          ✅ |
+| bench proto archive, zstd -9 per stream  | appended | 252.04 MB |                 1.01 |      5.00 |      275.73 |  1.4 s |                    0.01 s, 0.07 s, 0.41 s | read |          ✅ |
+
+Search on the packed `public-agents-screens`, the same pattern with every tool that searches (its command is in the report):
+
+| Tool               | One tar | File by file |
+| :----------------- | ------: | -----------: |
+| zstd -19 --long=31 |   1.1 s |        2.2 s |
+
+**`public-agents-subset` (2026-12-04, 2026-12-05): 499 files, 100.0 MB, packed as one tar**
+
+| Tool                                                       |  Packed | Ratio | vs zstd | vs equally fast | Pack MB/s | Unpack MB/s |    Tier | Peak memory | Same bytes |
+| :--------------------------------------------------------- | ------: | ----: | ------: | --------------: | --------: | ----------: | ------: | ----------: | ---------: |
+| zpaq -m5                                                   | 3.58 MB | 27.9× |    1.38 |            1.28 |      0.35 |        0.39 | archive |     874 MiB |          ✅ |
+| **bench proto cm, context mixing per kind of stream**      | 3.71 MB | 27.0× |    1.33 |            1.24 |      0.46 |        1.10 | archive |     523 MiB |          ✅ |
+| **bench proto cm, orders and match model only**            | 3.86 MB | 25.9× |    1.28 |            1.19 |      0.66 |        1.35 | archive |     486 MiB |          ✅ |
+| **bench proto cm, tables of up to 2^18 slots**             | 4.23 MB | 23.6× |    1.17 |            1.09 |      0.65 |        1.21 | archive |     527 MiB |          ✅ |
+| **bench proto lz, best of zstd, LZMA2, brotli per stream** | 4.23 MB | 23.6× |    1.17 |            1.09 |      0.74 |      126.62 |    read |     715 MiB |          ✅ |
+| **bench proto, zstd -19 per stream**                       | 4.51 MB | 22.2× |    1.09 |            1.02 |      5.35 |      147.33 |    read |     455 MiB |          ✅ |
+| bsc -b1024 -e2                                             | 4.59 MB | 21.8× |    1.08 |            1.59 |     30.22 |       43.00 | archive |     234 MiB |          ✅ |
+| brotli -q 11 --large_window=30                             | 4.60 MB | 21.7× |    1.07 |            1.00 |      0.78 |      288.79 |    read |     846 MiB |          ✅ |
+| xz -9e                                                     | 4.64 MB | 21.5× |    1.06 |            0.99 |      1.51 |      279.84 |    read |     674 MiB |          ✅ |
+| zstd -19 --long=31                                         | 4.94 MB | 20.3× |    1.00 |            0.93 |      2.40 |      703.71 |    read |     248 MiB |          ✅ |
+| 7z -m0=PPMd -mx=9                                          | 4.97 MB | 20.1× |    0.99 |            0.92 |      8.87 |       10.65 | archive |     264 MiB |          ✅ |
+| zli --profile serial -l 9                                  | 7.30 MB | 13.7× |    0.68 |               - |     52.22 |      430.52 |    read |     213 MiB |          ✅ |
+
+**`public-agents-subset`, file by file**
+
+| Tool                                                       |  Packed | Ratio | vs zstd | vs equally fast | Pack MB/s | Unpack MB/s |    Tier | Peak memory |       Same bytes |
+| :--------------------------------------------------------- | ------: | ----: | ------: | --------------: | --------: | ----------: | ------: | ----------: | ---------------: |
+| **bench proto cm, context mixing per kind of stream**      | 5.42 MB | 18.5× |    1.18 |            1.14 |      0.36 |        0.69 | archive |     406 MiB |                ✅ |
+| zpaq -m5                                                   | 5.49 MB | 18.2× |    1.17 |            1.07 |      0.38 |        0.36 | archive |     844 MiB |                ✅ |
+| brotli -q 11 --large_window=30                             | 5.86 MB | 17.1× |    1.09 |            1.05 |      0.84 |       47.19 |    read |     686 MiB |                ✅ |
+| xz -9e                                                     | 6.16 MB | 16.2× |    1.04 |            1.00 |      1.55 |       47.18 |    read |     656 MiB |                ✅ |
+| bsc -b1024 -e2                                             | 6.17 MB | 16.2× |    1.04 |            1.38 |     13.45 |       16.13 |    read |     188 MiB |                ✅ |
+| **bench proto lz, best of zstd, LZMA2, brotli per stream** | 6.31 MB | 15.8× |    1.01 |            0.98 |      0.62 |       46.77 |    read |     625 MiB |                ✅ |
+| zstd -19 --long=31                                         | 6.40 MB | 15.6× |    1.00 |            0.96 |      1.76 |       31.05 |    read |     230 MiB |                ✅ |
+| **bench proto, zstd -19 per stream**                       | 6.91 MB | 14.5× |    0.93 |            0.89 |      4.62 |       58.56 |    read |     305 MiB |                ✅ |
+| 7z -m0=PPMd -mx=9                                          | 7.76 MB | 12.9× |    0.83 |            0.80 |      6.07 |        6.76 |    read |     264 MiB |                ✅ |
+| clp-s --compression-level 19                               | 8.30 MB | 12.0× |    0.77 |            0.74 |      0.42 |        9.38 |    read |     640 MiB | ❌ same JSON only |
+| zli --profile serial -l 9                                  | 8.54 MB | 11.7× |    0.75 |               - |     14.19 |       19.57 |    read |     176 MiB |                ✅ |
+
+**Trained dictionaries (measure split of `public-agents-subset`)**
+
+Tools that train are trained on 399 files of `public-agents-subset` (14.4 MB) and measured on the other 100 files (85.6 MB); the dictionary counts in the size.
 
 | Tool                                                                       | One tar | vs zstd | File by file | vs zstd | Training |
 | :------------------------------------------------------------------------- | ------: | ------: | -----------: | ------: | -------: |
@@ -245,23 +443,16 @@ Tools that train are trained on 399 files of the subset (14.4 MB) and measured o
 | zstd -19 --long=31 -D 1 MiB                                                |   20.6× |    0.91 |        20.4× |    0.96 |   27.2 s |
 | zli --profile lz (trained)                                                 |   15.7× |    0.69 |        15.3× |    0.72 |  309.8 s |
 
-**Whole test set `public-agents` (2026-12-04): 988 files, 609.8 MB**
-
-| Tool                                 | One tar | vs zstd | File by file | vs zstd |
-| :----------------------------------- | ------: | ------: | -----------: | ------: |
-| **bench proto, zstd -19 per stream** |   19.9× |    1.03 |        15.4× |    0.98 |
-| zstd -19 --long=31                   |   19.3× |    1.00 |        15.8× |    1.00 |
-
-</details>
-
-Search on the packed subset, the same pattern with every tool that searches (its command is in the report):
+Search on the packed `public-agents-subset`, the same pattern with every tool that searches (its command is in the report):
 
 | Tool                         | One tar | File by file |
 | :--------------------------- | ------: | -----------: |
 | zstd -19 --long=31           |  0.14 s |        4.9 s |
 | clp-s --compression-level 19 |         |        9.2 s |
 
-Full reports with versions, training times and every column: subset [2026-12-04-public-agents-subset-text-compressors](results/2026-12-04-public-agents-subset-text-compressors/report.md), [2026-12-05-public-agents-subset-cm](results/2026-12-05-public-agents-subset-cm/report.md); whole set [2026-12-04-public-agents](results/2026-12-04-public-agents/report.md).
+</details>
+
+Full reports with versions, training times and every column: `public-agents-rest` [2026-12-07-public-agents-rest](results/2026-12-07-public-agents-rest/report.md); `public-agents-holdout` [2026-12-07-public-agents-holdout](results/2026-12-07-public-agents-holdout/report.md); `public-agents-screens` [2026-12-07-public-agents-screens](results/2026-12-07-public-agents-screens/report.md); `public-agents-subset` [2026-12-04-public-agents-subset-text-compressors](results/2026-12-04-public-agents-subset-text-compressors/report.md), [2026-12-05-public-agents-subset-cm](results/2026-12-05-public-agents-subset-cm/report.md).
 <!-- bench:end -->
 
 ## License
