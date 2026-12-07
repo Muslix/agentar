@@ -108,10 +108,14 @@ each prototype is also compared with the smallest tool of the bar that packs at 
 ([ADR 0001](adr/0001-measure-before-building.md#addendum-2026-12-06-speed-read-and-archive-tier-archive-scenario),
 rule 2). On the subset they are measured with bsc and prototype 1, which is there also with
 its streams at zstd levels 3 and 9 (`bench proto, zstd -3 per stream` and `-9`, see
-[Prototype](#prototype)) and with the line numbers of file views taken out at levels 19 and 9
-(`bench proto, zstd -19 per stream, line numbers out` and `-9`), as
+[Prototype](#prototype)), with the line numbers of file views taken out at levels 19 and 9
+(`bench proto, zstd -19 per stream, line numbers out` and `-9`), and at level 9 with its store
+coded by bsc, without and with the line numbers taken out
+(`bench proto, zstd -9 per stream, store bsc` and `…, line numbers out, store bsc`), as
 [`results/tools-public-agents-subset-speed.json`](../results/tools-public-agents-subset-speed.json)
-(about 3 minutes, [report](../results/2026-12-07-public-agents-subset-line-numbers/report.md),
+(about 3 minutes, [report](../results/2026-12-07-public-agents-subset-bsc-store/report.md);
+before the store coded by bsc:
+[report](../results/2026-12-07-public-agents-subset-line-numbers/report.md),
 and per source on the subset's files of
 [claude-code-mimo](../results/2026-12-07-public-agents-subset-claude-code-mimo/report.md) and
 [openhands-swe-bench-lite](../results/2026-12-07-public-agents-subset-openhands-swe-bench-lite/report.md);
@@ -381,7 +385,7 @@ measured nothing again ([results](../results/2026-12-07-public-agents-subset-opa
 Every prototype packs through one interface
 ([ADR 0025](adr/0025-one-interface-for-the-prototypes-and-their-bytes-per-stream.md)):
 `bench proto pack --prototype NAME [--dict FILE] [--level N] [--transforms line-numbers]
-[--streams FILE] [--timings FILE] IN OUT`, `bench proto unpack --prototype NAME [--dict FILE] [--timings FILE] IN OUT` and
+[--store-coder bsc] [--streams FILE] [--timings FILE] IN OUT`, `bench proto unpack --prototype NAME [--dict FILE] [--timings FILE] IN OUT` and
 `bench proto train --prototype NAME [--transforms line-numbers] SAMPLES DICT`; `bench proto pack --help` lists the names.
 With `--streams`, pack writes its packed bytes per kind of stream as JSON; the built-in entries
 pass `$STREAMS`, so their runs in `values.json` have them (see `streams` below). `--timings`
@@ -432,6 +436,20 @@ streams with the numbers taken out, the ones pack then compresses; the entries m
 take no dictionary. Pack and unpack times with the transform include taking the numbers out
 (with the probe that puts them back) and putting them back; `--timings` counts that as part of
 `base64`.
+
+`bench proto pack --store-coder bsc`, prototype 1 only, codes the frames of the store with the
+tool bsc in place of zstd, with the settings of the `bsc -b1024 -e2` entry: `bsc e IN OUT
+-b1024 -e2` and `bsc d IN OUT`
+([ADR 0042](adr/0042-bwt-for-the-store-measured-through-the-external-tool.md)). The other
+frames stay zstd at `--level`. A frame stays stored when bsc does not make it smaller. It works
+with and without `--transforms line-numbers`, and the packed file starts with a magic of its
+own (`agentar-bsc-1`, `agentar-lines-bsc-1`), so `bench proto unpack --prototype fields-zstd`
+reads it without an option, running `bsc d`; the other prototypes refuse the option and the
+file. bsc must be on the PATH, as in the benchmark image; without it, or when it fails, pack
+and unpack fail and say so. Each call writes the frame to `OUT.bsc-in` and bsc's result to
+`OUT.bsc-out` and removes both. Pack and unpack times include bsc as a process, and packing
+runs `bsc d` once more for its check; `--timings` counts bsc as part of `compress` and
+`decompress`.
 
 Prototype A, `fields-delta`, packs as prototype 1, but keeps a long string close to an earlier
 one as a delta against it ([ADR 0029](adr/0029-near-duplicate-long-strings-as-deltas.md)): the

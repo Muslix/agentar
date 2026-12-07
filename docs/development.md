@@ -147,7 +147,11 @@ without padding, `\/` or line breaks, counts before and after decoding and per i
 file reads) out of a long string and puts them back byte for byte; prototype 1 uses it on
 every long string of its store with `bench proto pack --transforms line-numbers`, the
 descriptions in a stream of their own and the packed file with a magic of its own
-([ADR 0041](adr/0041-line-numbers-of-file-views-taken-out-before-packing.md)).
+([ADR 0041](adr/0041-line-numbers-of-file-views-taken-out-before-packing.md)). With `bench proto pack --store-coder bsc`,
+prototype 1 codes the frames of its store with the external tool bsc in place of zstd: the
+packer is given a store coder, as it is given the clock, and `bench/src/proto/bsc.rs` runs the
+tool at the edge
+([ADR 0042](adr/0042-bwt-for-the-store-measured-through-the-external-tool.md)).
 
 `bench proto pack`, `unpack` and `train` run a prototype, named by `--prototype`, as a packer
 that `bench run` measures next to the other tools. Every prototype implements one trait
