@@ -202,6 +202,14 @@ impl Store {
         Some(self)
     }
 
+    /// The store with entries that hold nothing up to number `len`, in place of entries that
+    /// are not read: fetching one file of an archive ([`super::segment`]) reads only the
+    /// segments whose long strings the file refers to. A reference to such an entry gives an
+    /// empty value, so its file does not come back with its BLAKE3.
+    pub fn skip_to(&mut self, len: usize) {
+        self.entries.resize(len.max(self.entries.len()), Vec::new());
+    }
+
     /// The store without the entries from number `len` on, as it was before they came.
     pub fn truncate(&mut self, len: usize) {
         let gone = self.entries.split_off(len.min(self.entries.len()));
@@ -616,6 +624,23 @@ mod tests {
         for record in [&b"\x001"[..], b"\x00", b"\x00x", b"\x00\xff", b"\x00-1"] {
             assert_eq!(store.value(record), None, "{record:?}");
         }
+    }
+
+    /// Skipped entries hold nothing and are not found by a hash; skipping to a number the store
+    /// has reached already changes nothing.
+    #[test]
+    fn skipped_entries_hold_nothing() {
+        let mut store = Store::default();
+        let a = string('a', 80);
+        store.reference(&a);
+        store.skip_to(3);
+        assert_eq!(store.len(), 3);
+        assert_eq!(store.value(b"\x002"), Some(&b""[..]));
+        assert_eq!(store.reference(&a), Some(b"\x000".to_vec()));
+        store.skip_to(1);
+        assert_eq!(store.len(), 3);
+        let b = string('b', 80);
+        assert_eq!(store.reference(&b), Some(b"\x003".to_vec()));
     }
 
     /// A long string as written: `body` between quotes.

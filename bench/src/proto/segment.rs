@@ -3,8 +3,13 @@
 //! streams of its file and the long strings that come into the store with it; a reference to a
 //! long string that an earlier segment brought names its entry by its number in the whole
 //! store, so it points back, never forward. No zstd window spans segments, and no segment is
-//! ever taken out. Pure: gets bytes, knows no files; `bench proto append` and `unpack-archive`
-//! keep the segments in a directory.
+//! ever taken out. Pure: gets bytes, knows no files; `bench proto append`, `unpack-archive` and
+//! `fetch` keep the segments in a directory.
+//!
+//! Fetching one file reads the heads of the segments up to its own to find it by its name
+//! ([`named`]), its segment ([`Parts`]), and the store frames of only the earlier segments that
+//! hold a long string it refers to ([`Parts::earlier`], [`load`]); [`missing`] says how far to
+//! read a segment for that.
 //!
 //! A segment: [`MAGIC`], then frames as prototype 1 writes them ([`pack::put_zstd_frame`]):
 //! the head, the two frames of the entries it adds to the store ([`Store::encode_from`]), and
@@ -12,6 +17,7 @@
 //! the number of the first entry the segment adds, the BLAKE3 of the file, whether its last
 //! line has no newline, and the names of its streams.
 
+use std::collections::BTreeSet;
 use std::io;
 use std::path::{Component, Path};
 
@@ -25,6 +31,19 @@ const MAGIC: &[u8] = b"agentar-segment-1\n";
 
 /// The bytes of a BLAKE3.
 const HASH: usize = 32;
+
+/// The fewest bytes before the bytes a frame keeps: its kind and two lengths of one byte each.
+const FRAME_HEAD_MIN: usize = 3;
+
+/// The most bytes before the bytes a frame keeps: its kind and two lengths of ten bytes each.
+const FRAME_HEAD_MAX: usize = 21;
+
+/// The frames at the start of a segment that hold its head.
+pub const HEAD_FRAMES: usize = 1;
+
+/// The frames at the start of a segment that hold its head and the entries it adds to the
+/// store.
+pub const STORE_FRAMES: usize = 3;
 
 /// What the head of a segment says.
 #[derive(Debug)]
@@ -80,33 +99,130 @@ pub fn append(name: &str, file: &[u8], store: &mut Store, level: i32) -> io::Res
 /// segment adds, too. Fails when the segment is broken or follows other segments, and when the
 /// file does not come back with the BLAKE3 its head names.
 pub fn read(segment: &[u8], store: &mut Store) -> io::Result<(String, Vec<u8>)> {
-    let mut frames = Frames::new(segment)?;
-    let head = frames.head(store)?;
-    let mut parts = Vec::with_capacity(head.streams.len());
-    for name in head.streams {
-        parts.push((name, frames.next()?));
+    Parts::new(segment)?.rebuild(store)
+}
+
+/// A segment taken apart without the store of the archive: its head, the two frames of the
+/// entries it adds to the store, and the streams of its file.
+#[derive(Debug)]
+pub struct Parts {
+    head: Head,
+    store: [Vec<u8>; 2],
+    streams: Streams,
+}
+
+impl Parts {
+    /// The parts of `segment`; fails when it is broken.
+    pub fn new(segment: &[u8]) -> io::Result<Self> {
+        let mut frames = Frames::new(segment)?;
+        let head = read_head(&frames.next()?).ok_or_else(broken)?;
+        let store = [frames.next()?, frames.next()?];
+        let mut parts = Vec::with_capacity(head.streams.len());
+        for name in &head.streams {
+            parts.push((name.clone(), frames.next()?));
+        }
+        frames.rest.is_empty().then_some(()).ok_or_else(broken)?;
+        let streams = Streams::from_parts(parts).ok_or_else(broken)?;
+        Ok(Self {
+            head,
+            store,
+            streams,
+        })
     }
-    frames.rest.is_empty().then_some(()).ok_or_else(broken)?;
-    let streams = Streams::from_parts(parts).ok_or_else(broken)?;
-    let mut file = streams.rebuild(store).ok_or_else(broken)?;
-    if head.unterminated {
-        file.pop();
+
+    /// The numbers of the earlier segments that hold a long string the file refers to, given
+    /// `firsts`, the number of the first entry each earlier segment adds, in their order.
+    pub fn earlier(&self, firsts: &[usize]) -> BTreeSet<usize> {
+        let groups = self.streams.groups().into_iter().flatten();
+        groups
+            .filter(|&entry| entry < self.head.first)
+            .map(|entry| {
+                firsts
+                    .partition_point(|&first| first <= entry)
+                    .saturating_sub(1)
+            })
+            .collect()
     }
-    if *blake3::hash(&file).as_bytes() != head.checksum {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "a file of the archive did not come back byte for byte",
-        ));
+
+    /// The name and the bytes of the file, with `store` holding the entries of the earlier
+    /// segments that [`Self::earlier`] names, each under its number, and none from the first
+    /// entry of this segment on: the rest of the store is not needed, so not read. Fails as
+    /// [`read`] does.
+    pub fn fetch(self, mut store: Store) -> io::Result<(String, Vec<u8>)> {
+        store.skip_to(self.head.first);
+        self.rebuild(&mut store)
     }
-    Ok((head.name, file))
+
+    /// The name and the bytes of the file, as [`read`] gives them.
+    fn rebuild(self, store: &mut Store) -> io::Result<(String, Vec<u8>)> {
+        (self.head.first == store.len())
+            .then_some(())
+            .ok_or_else(broken)?;
+        let [text, binary] = &self.store;
+        let grown = std::mem::take(store).decode_onto(text, binary);
+        *store = grown.ok_or_else(broken)?;
+        let mut file = self.streams.rebuild(store).ok_or_else(broken)?;
+        if self.head.unterminated {
+            file.pop();
+        }
+        if *blake3::hash(&file).as_bytes() != self.head.checksum {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "a file of the archive did not come back byte for byte",
+            ));
+        }
+        Ok((self.head.name, file))
+    }
 }
 
 /// The name of the file of `segment`, the next segment of an archive whose earlier segments
 /// hold the entries of `store`, which afterwards holds the entries the segment adds, too: what
-/// appending needs of the segments an archive has, without unpacking their files. Fails when
+/// appending needs of the segments an archive has, without unpacking their files, and fetching
+/// of the segments its file refers to. `segment` may end after its store frames
+/// ([`STORE_FRAMES`]). Fails when
 /// the head or the frames of the store are broken, or the segment follows other segments.
 pub fn load(segment: &[u8], store: &mut Store) -> io::Result<String> {
     Ok(Frames::new(segment)?.head(store)?.name)
+}
+
+/// The name of the file of a segment and the number of the first entry the segment adds to the
+/// store, from `start`, the segment up to the end of its head at least ([`HEAD_FRAMES`]).
+/// Fails when the start is broken.
+pub fn named(start: &[u8]) -> io::Result<(String, usize)> {
+    let head = read_head(&Frames::new(start)?.next()?).ok_or_else(broken)?;
+    Ok((head.name, head.first))
+}
+
+/// How many more bytes of a segment are to be read after `start`, its first bytes, before they
+/// hold its magic and its first `frames` frames, or before more can be told; 0 when `start`
+/// holds them. Never more than the next frame or the head of the next frame needs, so reading
+/// that many never reads past them. Fails when the head of a frame is broken.
+pub fn missing(start: &[u8], frames: usize) -> io::Result<usize> {
+    let mut at = MAGIC.len();
+    for _ in 0..frames {
+        let Some(mut rest) = start.get(at..) else {
+            let need = at.saturating_add(FRAME_HEAD_MIN);
+            return Ok(need.saturating_sub(start.len()));
+        };
+        let before = rest.len();
+        match kept_len(&mut rest) {
+            Some(kept) => {
+                let head = before.saturating_sub(rest.len());
+                at = at.saturating_add(head).saturating_add(kept);
+            }
+            None if before < FRAME_HEAD_MAX => return Ok(1),
+            None => return Err(broken()),
+        }
+    }
+    Ok(at.saturating_sub(start.len()))
+}
+
+/// Takes the head of a frame from `rest`: its kind and the length before compression, and
+/// gives the length of the bytes it keeps; `None` when `rest` ends first or is broken.
+fn kept_len(rest: &mut &[u8]) -> Option<usize> {
+    take(rest, 1)?;
+    take_len(rest)?;
+    take_len(rest)
 }
 
 /// Whether `name` is a relative path that stays below the directory it is put in: at least one
@@ -430,7 +546,124 @@ mod tests {
         })
     }
 
+    /// The start of `segment` as fetching reads it, on and on as [`missing`] says, up to the
+    /// end of its first `frames` frames.
+    fn start_of(segment: &[u8], frames: usize) -> Vec<u8> {
+        let mut start = Vec::new();
+        let mut more = missing(&start, frames).unwrap();
+        while more > 0 {
+            let end = start.len().saturating_add(more);
+            start.extend_from_slice(&segment[start.len()..end]);
+            more = missing(&start, frames).unwrap();
+        }
+        start
+    }
+
+    /// File `name` fetched from `segments` as `bench proto fetch` does it: the heads up to its
+    /// segment, that segment, and the store frames of the earlier segments it refers to; with
+    /// the numbers of those earlier segments.
+    fn fetched(segments: &[Vec<u8>], name: &str) -> (Vec<u8>, BTreeSet<usize>) {
+        let heads: Vec<(String, usize)> = segments
+            .iter()
+            .map(|segment| named(&start_of(segment, HEAD_FRAMES)).unwrap())
+            .collect();
+        let number = heads.iter().position(|(found, _)| found == name).unwrap();
+        let firsts: Vec<usize> = heads[..number].iter().map(|&(_, first)| first).collect();
+        let parts = Parts::new(&segments[number]).unwrap();
+        let earlier = parts.earlier(&firsts);
+        let mut store = Store::default();
+        for &at in &earlier {
+            store.skip_to(firsts[at]);
+            load(&start_of(&segments[at], STORE_FRAMES), &mut store).unwrap();
+        }
+        let (back, file) = parts.fetch(store).unwrap();
+        assert_eq!(back, name);
+        (file, earlier)
+    }
+
+    /// Reading as [`missing`] says stops at the end of the frames asked for: the head, the
+    /// store frames, every frame.
+    #[test]
+    fn missing_reads_no_further_than_the_frames_asked_for() {
+        let files = fixtures();
+        let segments = appended(&files, &[]);
+        let mut store = Store::default();
+        for ((name, _), segment) in files.iter().zip(&segments) {
+            let all = frames_of(segment);
+            let head = start_of(segment, HEAD_FRAMES);
+            assert!(segment.starts_with(&head) && head.len() < segment.len());
+            assert_eq!(
+                (
+                    named(&head).unwrap().0,
+                    missing(&head, HEAD_FRAMES).unwrap()
+                ),
+                (name.clone(), 0)
+            );
+            let start = start_of(segment, STORE_FRAMES);
+            assert!(segment.starts_with(&start) && start.len() > head.len());
+            assert_eq!(load(&start, &mut store).unwrap(), *name);
+            assert_eq!(start_of(segment, all.len()), *segment);
+            assert_eq!(missing(segment, HEAD_FRAMES).unwrap(), 0);
+        }
+        assert_eq!(
+            missing(b"", 1).unwrap(),
+            MAGIC.len().saturating_add(FRAME_HEAD_MIN)
+        );
+        let mut start = MAGIC.to_vec();
+        start.extend_from_slice(&[1, 0x80]);
+        assert_eq!(missing(&start, 1).unwrap(), 1);
+        start.extend_from_slice(&[0xff; FRAME_HEAD_MAX]);
+        assert_eq!(
+            missing(&start, 1).unwrap_err().to_string(),
+            broken().to_string()
+        );
+        assert!(named(b"agentar-proto-2\n").is_err());
+    }
+
+    /// A file fetched on its own reads the store of only the earlier segments it refers to;
+    /// left out, an entry it needs gives a file that does not come back.
+    #[test]
+    fn fetching_reads_only_the_segments_a_file_refers_to() {
+        let long = |fill: &str| fill.repeat(70);
+        let line = |fill: &str| format!("{{\"text\":\"{}\"}}\n", long(fill)).into_bytes();
+        let files = [
+            ("a".to_owned(), line("a")),
+            ("b".to_owned(), line("b")),
+            ("c".to_owned(), [line("b"), line("c")].concat()),
+            ("d".to_owned(), [line("c"), line("a")].concat()),
+        ];
+        let segments = appended(&files, &[]);
+        let earlier: Vec<Vec<usize>> = files
+            .iter()
+            .map(|(name, file)| {
+                let (back, earlier) = fetched(&segments, name);
+                assert_eq!(back, *file);
+                earlier.into_iter().collect()
+            })
+            .collect();
+        assert_eq!(earlier, [vec![], vec![], vec![1], vec![0, 2]]);
+        let parts = Parts::new(&segments[2]).unwrap();
+        let err = parts.fetch(Store::default()).unwrap_err();
+        assert!(err.to_string().contains("did not come back"), "{err}");
+    }
+
     proptest! {
+        /// Every file fetched on its own from an archive comes back byte for byte.
+        #[test]
+        fn every_file_fetched_on_its_own_comes_back(
+            files in prop::collection::vec(file(), 1..6),
+        ) {
+            let named: Vec<(String, Vec<u8>)> = files
+                .into_iter()
+                .enumerate()
+                .map(|(at, file)| (format!("dir/file-{at}.jsonl"), file))
+                .collect();
+            let segments = appended(&named, &[]);
+            for (name, file) in &named {
+                prop_assert_eq!(&fetched(&segments, name).0, file);
+            }
+        }
+
         /// Files appended in any split into calls come back byte for byte and give the same
         /// segments as all appended in one call.
         #[test]

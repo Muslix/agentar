@@ -12,7 +12,8 @@
 //! stores as bytes, so tools that repack images can be measured on them. With
 //! `--store-coder bsc`, prototype 1 codes its store with the external tool bsc ([`bsc`]).
 //! `bench proto append` and `unpack-archive` keep files as an archive of prototype 1 that
-//! grows one segment per file ([`segment`]), in a directory.
+//! grows one segment per file ([`segment`]), in a directory; `bench proto fetch` reads one file
+//! of it back without the segments it does not need.
 
 mod base64;
 mod bits;
@@ -38,7 +39,7 @@ mod views;
 use std::collections::HashSet;
 use std::fs;
 use std::hint::black_box;
-use std::io::{self, Write as _};
+use std::io::{self, Read as _, Seek as _, Write as _};
 use std::path::{Path, PathBuf};
 
 use bsc::Bsc;
@@ -51,8 +52,8 @@ use streams::Streams;
 use timings::{Clock, Timer};
 
 use crate::images::Format;
-use crate::run;
 use crate::sources::{self, in_source};
+use crate::{run, table};
 
 /// Arguments of `bench proto`.
 #[derive(Debug, Clone, PartialEq, Eq, clap::Args)]
@@ -115,6 +116,14 @@ enum Step {
     /// Writes each file under OUT by the name it was appended with, checking its BLAKE3; never
     /// overwrites a file.
     UnpackArchive(UnpackArchive),
+    /// Fetch one file of an archive that `bench proto append` wrote, without unpacking the rest
+    ///
+    /// Reads the head of each segment up to the one of PATH, the name the file was appended
+    /// with, then that segment, and of the earlier segments only the store frames of those
+    /// that hold a long string the file refers to. Writes the file to OUT, a new file, checking
+    /// its BLAKE3. Prints the segments whose head it read, the segments it read more of, the
+    /// bytes it read, the bytes of the archive and the share it read.
+    Fetch(Fetch),
 }
 
 /// The arguments of `append`.
@@ -128,6 +137,17 @@ struct Append {
     /// Files to append, in this order
     #[arg(required = true)]
     files: Vec<PathBuf>,
+}
+
+/// The arguments of `fetch`.
+#[derive(Debug, Clone, PartialEq, Eq, clap::Args)]
+struct Fetch {
+    /// Directory of the archive
+    archive: PathBuf,
+    /// The name of the file in the archive, as it was appended
+    path: String,
+    /// The file to write it to; must not exist yet
+    out: PathBuf,
 }
 
 /// The arguments of `unpack-archive`.
@@ -272,6 +292,7 @@ fn run_step(step: &Step) -> io::Result<String> {
         Step::Images(images) => return write_images(images),
         Step::Append(append) => return append_files(append),
         Step::UnpackArchive(archive) => unpack_archive(archive),
+        Step::Fetch(fetch) => return fetch_file(fetch),
         Step::Pack(pack) => pack_file(pack),
         Step::Unpack(unpack) => unpack_file(unpack),
         Step::Train(train) => train_dict(train),
@@ -486,6 +507,116 @@ fn unpack_archive(UnpackArchive { archive, out }: &UnpackArchive) -> io::Result<
         ));
     }
     Ok(())
+}
+
+/// Reads on from `file` into `start`, the bytes of its segment read so far, until they hold its
+/// magic and its first `frames` frames ([`segment::missing`]); no further, so `start` holds
+/// what was read.
+fn read_frames(file: &mut fs::File, start: &mut Vec<u8>, frames: usize) -> io::Result<()> {
+    loop {
+        let missing = segment::missing(start, frames)?;
+        if missing == 0 {
+            return Ok(());
+        }
+        let limit = u64::try_from(missing).unwrap_or(u64::MAX);
+        if (&mut *file).take(limit).read_to_end(start)? < missing {
+            return Err(io::Error::new(
+                io::ErrorKind::UnexpectedEof,
+                "a segment of the archive ends too early",
+            ));
+        }
+    }
+}
+
+/// A segment read up to its head while looking for a file: its number, the bytes read and
+/// the number of the first entry it adds to the store.
+struct Scanned {
+    number: usize,
+    start: Vec<u8>,
+    first: usize,
+}
+
+/// Writes the file of the archive that `fetch` names to its output, reading only what it needs:
+/// the heads up to its segment, the segment, and the store frames of the earlier segments it
+/// refers to. Returns the table to print.
+fn fetch_file(Fetch { archive, path, out }: &Fetch) -> io::Result<String> {
+    let mut scanned = Vec::new();
+    let (mut file, mut segment) = loop {
+        let number = scanned.len();
+        let mut file = match fs::File::open(segment_path(archive, number)) {
+            Err(err) if err.kind() == io::ErrorKind::NotFound => {
+                return Err(io::Error::new(
+                    io::ErrorKind::NotFound,
+                    format!("{}: no file {path}", archive.display()),
+                ));
+            }
+            opened => opened?,
+        };
+        let mut start = Vec::new();
+        read_frames(&mut file, &mut start, segment::HEAD_FRAMES)?;
+        let (name, first) = segment::named(&start)?;
+        if name == *path {
+            break (file, start);
+        }
+        scanned.push(Scanned {
+            number,
+            start,
+            first,
+        });
+    };
+    let heads = scanned.len().saturating_add(1);
+    file.read_to_end(&mut segment)?;
+    let parts = segment::Parts::new(&segment)?;
+    let (store, earlier) = earlier_store(archive, &mut scanned, &parts)?;
+    let (_, bytes) = parts.fetch(store)?;
+    write_new(out, &bytes)?;
+    let read = scanned
+        .iter()
+        .map(|segment| segment.start.len())
+        .sum::<usize>();
+    let read = read.saturating_add(segment.len());
+    let total = archive_bytes(archive);
+    let to_u64 = |len: usize| u64::try_from(len).unwrap_or(u64::MAX);
+    Ok(format!(
+        "| heads read | segments read | bytes read | archive bytes | share |\n\
+         | ---: | ---: | ---: | ---: | ---: |\n\
+         | {heads} | {} | {read} | {total} | {} |\n",
+        earlier.saturating_add(1),
+        table::percent(to_u64(read), total)
+    ))
+}
+
+/// The store with the entries of the earlier segments that `parts` refers to, each under its
+/// number, read on from their heads in `scanned`, and how many segments that took.
+fn earlier_store(
+    archive: &Path,
+    scanned: &mut [Scanned],
+    parts: &segment::Parts,
+) -> io::Result<(Store, usize)> {
+    let firsts: Vec<usize> = scanned.iter().map(|segment| segment.first).collect();
+    let needed = parts.earlier(&firsts);
+    let mut store = Store::default();
+    for segment in scanned
+        .iter_mut()
+        .filter(|segment| needed.contains(&segment.number))
+    {
+        let mut file = fs::File::open(segment_path(archive, segment.number))?;
+        file.seek(io::SeekFrom::Start(
+            u64::try_from(segment.start.len()).unwrap_or(u64::MAX),
+        ))?;
+        read_frames(&mut file, &mut segment.start, segment::STORE_FRAMES)?;
+        store.skip_to(segment.first);
+        segment::load(&segment.start, &mut store)?;
+    }
+    Ok((store, needed.len()))
+}
+
+/// The bytes of the segments of `archive`, from the sizes of their files, up to the first
+/// number it has no segment of.
+fn archive_bytes(archive: &Path) -> u64 {
+    (0..)
+        .map_while(|number| fs::metadata(segment_path(archive, number)).ok())
+        .fold(0, |total, meta| total.saturating_add(meta.len()))
 }
 
 /// Trains a dictionary on the sample files of `train`, in the order of their paths.

@@ -61,3 +61,37 @@ Deliberately missing:
   its segment and the store frames of the segments it refers to.
 - A follow-up that shares more than whole long strings across segments needs a new decision
   that keeps segments readable on their own.
+
+## Addendum (2026-12-07): fetching one file
+
+- **Decision.** `bench proto fetch ARCHIVE PATH OUT` reads one file back without unpacking the
+  others ([measuring.md](../measuring.md#archive-of-segments)). Still without an index file, it
+  finds the file by reading the head of each segment from the first on, then reads the rest of
+  its segment and, of the earlier segments, only the store frames of those that hold an entry
+  the file refers to; the entries of the other segments stay empty and are never read. It
+  reads each segment only as far as it needs, so what it prints as `bytes read` is what came
+  from the archive. A reference to an entry left out would give a file with another BLAKE3,
+  which fails.
+- **Measured** on the subset appended in path order (499 segments, 6 771 293 bytes), by hand as
+  [measuring.md](../measuring.md#fetching-one-file-against-zstd) describes, on a shared machine,
+  so the times are development values; `zstd -19 --long=31` as one tar packs 4 937 160 bytes
+  there:
+
+  | file | bytes | prototype 1 fetch | bytes read | heads / segments read | zstd as one tar | zstd file by file | bytes read |
+  | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+  | smallest | 2 355 | 6 ms | 212 927 | 314 / 1 | 75 ms | 1 ms | 893 |
+  | median | 22 806 | 7 ms | 300 737 | 444 / 1 | 75 ms | 1 ms | 4 129 |
+  | largest | 82 038 213 | 248 ms | 3 340 000 | 499 / 1 | 85 ms | 70 ms | 3 434 515 |
+
+  Every file of the subset fetched once comes back byte for byte in 2 to 255 ms. A file needs
+  few segments beyond its own (none for 274 files, at most 7), and those earlier store frames
+  are 3 823 891 of the 94 338 549 bytes all 499 fetches read. The heads are the cost: 668 bytes
+  per segment on average, 83 743 365 of those bytes (88.8 %) went to finding the file by its
+  name, and for 482 files that is more than their own segment. The median fetch reads 181 236
+  bytes, 2.7 % of the archive, where zstd file by file reads one small file. The largest file
+  is the last segment: rebuilding its lines from the streams takes 3.5 times as long as
+  `zstd -d` of it on its own.
+- **Consequence.** One file comes back well inside 1 s, but finding it costs a read of every
+  earlier head. Without that, the 499 fetches would have read 11.2 % of their bytes, plus what
+  keeping the names and where each segment's parts start in one place costs. That needs a
+  decision of its own.
