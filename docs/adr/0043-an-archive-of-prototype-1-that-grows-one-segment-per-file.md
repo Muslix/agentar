@@ -95,3 +95,40 @@ Deliberately missing:
   earlier head. Without that, the 499 fetches would have read 11.2 % of their bytes, plus what
   keeping the names and where each segment's parts start in one place costs. That needs a
   decision of its own.
+
+## Addendum (2026-12-07): searching the archive
+
+- **Decision.** `bench proto search ARCHIVE TEXT` counts the lines of the archive with TEXT in a
+  string value without rebuilding them
+  ([measuring.md](../measuring.md#searching-the-archive-against-zstd)). It reads every segment
+  whole. Each long string is searched once, in the segment that brings it into the store, which
+  gives one bit per entry; a reference takes the bit of its entry, so a long string shared by
+  many lines and files costs one search. The other values are searched in their value streams,
+  a UUID or timestamp after decoding its code; the skeletons only say which line a value belongs
+  to, and no line is written. A line counts by its string values as written between their
+  quotes, as clp-s counts records, not by its raw bytes as `grep -c` counts lines: keys and
+  matches across two values do not count ([measuring.md](../measuring.md#search)). A line kept
+  unchanged counts by its bytes.
+- **Measured** on the subset appended in path order (499 segments, 6 771 293 bytes), by hand as
+  [measuring.md](../measuring.md#searching-the-archive-against-zstd) describes, on a shared
+  machine, so the times are development values; median of five, process start included:
+
+  | search for `error` | time | lines counted |
+  | :--- | ---: | ---: |
+  | prototype 1, `bench proto search` | 226 ms | 783 of 7 376 |
+  | `zstd -19 --long=31` as one tar, `zstd -d` piped into `grep -F -c` | 108 ms | 2 826 |
+  | `zstd -19 --long=31` file by file, the same for each of the 499 files | 568 ms | 2 826 |
+
+  783 is the count of clp-s on the subset, and the reference that rebuilds every line and
+  searches its string values counts the same. `bench run` measured the two zstd searches of the
+  same set at 82 ms and 1 111 ms
+  ([results](../../results/2026-12-07-public-agents-subset-line-numbers/report.md)); it starts
+  a shell and writes a file per search, so file by file costs it more. The search peaks at
+  105 MiB, the streams of the largest segment. Unpacking every file with `unpack-archive` takes
+  390 ms on the same machine.
+- **Consequence.** On the subset, searching the archive is about 2.5 times as fast as
+  `zstd -d | grep` file by file, which is what the archive scenario of ADR 0001 asks for, and
+  about half as fast as zstd as one tar. Not rebuilding lines saves about 40 % of unpacking
+  everything; the rest is reading: every frame of every segment is decompressed and the store
+  is decoded, base64 encoded again, before anything is searched. Skipping the frames that
+  cannot hold the text needs something kept per frame and a decision of its own.
