@@ -901,7 +901,7 @@ mod tests {
     fn the_packed_bytes_stay_as_they_are() {
         let golden = include_str!("../../tests/golden/proto-packed.txt");
         assert_eq!(packed_lines(Name::Zstd), golden);
-        let lines = Name::Zstd.with(&[Transform::LineNumbers]).unwrap();
+        let lines = Name::Zstd.with(Some(Transform::LineNumbers)).unwrap();
         let golden = include_str!("../../tests/golden/proto-lines-packed.txt");
         assert_eq!(packed_with(lines, Some(&views(1))), golden);
         let golden = include_str!("../../tests/golden/proto-delta-packed.txt");
@@ -1229,17 +1229,47 @@ mod tests {
         assert_eq!(tar_join(&cut_frame, Vec::new()), None);
     }
 
+    /// A line of JSON whose string holds a file view: `count` lines numbered from `first`,
+    /// right-aligned to `width` (0 for no padding) and ended by `separator`, each with `text`.
+    fn numbered(first: usize, count: usize, width: usize, separator: &str, text: &str) -> String {
+        let lines: Vec<String> = (first..first.saturating_add(count))
+            .map(|number| format!("{number:>width$}{separator}{text}\\n"))
+            .collect();
+        format!("{{\"o\":\"{}\"}}\n", lines.concat())
+    }
+
+    /// A piece of an invented file: a character of JSON or text, a JSON escape, or a whole line
+    /// of JSON holding a file view in one of the forms of ADR 0041.
+    fn piece() -> impl Strategy<Value = String> {
+        let view = (
+            0_usize..120,
+            0_usize..8,
+            prop::sample::select(vec![0_usize, 1, 6]),
+            prop::sample::select(vec!["\\t", "\u{2192}", "\\u2192"]),
+            prop::sample::select(vec!["", "let value = compute(1);", "fn main() {}"]),
+        )
+            .prop_map(|(first, count, width, separator, text)| {
+                numbered(first, count, width, separator, text)
+            });
+        prop_oneof![
+            4 => prop::sample::select(vec!["{", "}", "\"", "\n", ":", ",", "a", "1", "\0", "\\n", "\\t", " "])
+                .prop_map(str::to_owned),
+            1 => view,
+        ]
+    }
+
     proptest! {
         #[test]
         fn any_files_in_a_tar_come_back(
-            files in prop::collection::vec(prop::collection::vec(prop_oneof![
-                Just(b'{'), Just(b'}'), Just(b'"'), Just(b'\n'), Just(b':'), Just(b','), Just(b'a'), Just(b'1'), Just(0_u8),
-            ], 0..80), 0..4),
+            files in prop::collection::vec(
+                prop::collection::vec(piece(), 0..40).prop_map(|pieces| pieces.concat().into_bytes()),
+                0..4,
+            ),
             level in 1..=19_i32,
         ) {
             let entries: Vec<(u8, &[u8])> = files.iter().map(|file| (b'0', file.as_slice())).collect();
             let archive = tar(&entries);
-            for variant in [Variant::Whole, Variant::Deltas, Variant::Lz] {
+            for variant in [Variant::Whole, Variant::Deltas, Variant::Lz, Variant::Lines] {
                 prop_assert_eq!(&unpack(&pack(&archive, &[], variant, level).unwrap().bytes, &[], variant).unwrap(), &archive);
                 for file in &files {
                     prop_assert_eq!(&unpack(&pack(file, &[], variant, level).unwrap().bytes, &[], variant).unwrap(), file);
