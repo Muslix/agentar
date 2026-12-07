@@ -38,9 +38,17 @@ Why:
   slower than B unpacks, and a decoder runs the same model, so C would unpack as slowly as it
   packs. The text strings of the public set would take about two months on one core
   (ADR 0034). Faster inference does not close four orders of magnitude.
-- **Text is the smallest part of the packed size of real agent logs**, as seen on private logs
-  checked locally (ADR 0022, rule 4; no numbers from private logs are published). A much
-  better coder for the text strings moves the size of a whole archive little.
+- **Where logs carry screenshots, text is the smallest part of the packed size.** Text here
+  means the strings a language model predicts: tool output, code and prose. On the public set,
+  which holds text only, the long strings are 72 % of the bytes
+  ([phase 0 report](../phase0-report.md#what-the-data-say-about-the-levers), point 5), and
+  there a model of the text is the lever. But base64 images are 84.3 % of what
+  `zstd -19 --long=31` keeps of `public-agents-screens`
+  ([ADR 0039](0039-image-recompressors-measured-on-the-images-of-the-logs.md)), and private
+  logs checked locally look alike: images and other base64 take most of the packed size
+  (ADR 0022, rule 4; no numbers from private logs are published). A language model does not
+  predict those bytes, so a much better coder for the text strings moves the size of such an
+  archive little.
 - **The estimate would not have changed the decision.** It would have given a better size for
   C on all text strings of the sample, but nothing on speed or on the share of text, which
   decide here.

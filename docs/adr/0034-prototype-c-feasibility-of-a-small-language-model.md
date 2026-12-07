@@ -84,9 +84,10 @@ The model has 134 515 008 parameters, 135 MB as int8 (269 MB as bfloat16 on disk
 204 672 scales, one per row of each int8 matrix; `lm-spike bits` prints the sum, 134 719 680,
 as its parameters. paq8px packed the 64 windows in 36 s (4.7 KB/s) and unpacked them in 25 s,
 50 to 110 times as fast as the model on one core (AVX2 or SSE2 build); all text strings took
-it 440 s and 473 s. The SSE2 and the AVX2 build give the same frequency tables (digest `ae43989db65b8c5a` for 2
-windows of 128 tokens, `1af565d008cdacb2` for one of 1024), as do 1 and 3 threads (the test
-with the tiny model), and the tokens decode back to the text byte for byte. No byte of the
+it 440 s and 473 s. The SSE2 and the AVX2 build give the same frequency tables (digest
+`ae43989db65b8c5a` for 2 windows of 128 tokens, `1af565d008cdacb2` for one of 1024), as do 1
+and 3 threads (the test with the tiny model), and the tokens decode back to the text byte for
+byte. No byte of the
 strings lacked a token of its own (`SmolLM2` has none for 21 bytes that UTF-8 text hardly
 holds; a coder needs an escape for them).
 
@@ -104,8 +105,9 @@ zstd on all text strings already reaches 0.864 and paq8px 0.458.
 ## Consequences
 
 [ADR 0040](0040-prototype-c-stops-after-the-feasibility-spike.md) supersedes the first two
-consequences: LP-53, a coder and faster inference are not built, and C has no entry in
-`bench run`. The others still hold.
+consequences and the last one: LP-53, a coder and faster inference are not built, C has no
+entry in `bench run`, and no measurement of C on private transcripts follows. The others still
+hold.
 
 - LP-53 codes the text strings with a range coder over exactly these integer tables and
   decodes them back. It must take the repeats out first or alongside: code only what the
