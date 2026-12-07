@@ -382,7 +382,7 @@ Every prototype packs through one interface
 ([ADR 0025](adr/0025-one-interface-for-the-prototypes-and-their-bytes-per-stream.md)):
 `bench proto pack --prototype NAME [--dict FILE] [--level N] [--transforms line-numbers]
 [--streams FILE] [--timings FILE] IN OUT`, `bench proto unpack --prototype NAME [--dict FILE] [--timings FILE] IN OUT` and
-`bench proto train --prototype NAME SAMPLES DICT`; `bench proto pack --help` lists the names.
+`bench proto train --prototype NAME [--transforms line-numbers] SAMPLES DICT`; `bench proto pack --help` lists the names.
 With `--streams`, pack writes its packed bytes per kind of stream as JSON; the built-in entries
 pass `$STREAMS`, so their runs in `values.json` have them (see `streams` below). `--timings`
 writes the time of each step, for prototype 1 only (see [Time per step](#time-per-step)).
@@ -426,9 +426,12 @@ with numbers is then the same text as the file shown without. What puts the numb
 stream of its own after the two of the store, counted as `line_numbers`; it costs one byte per
 long string without numbers. The packed file starts with a magic of its own
 (`agentar-lines-1`), so `bench proto unpack --prototype fields-zstd` reads it without an option
-and the other prototypes refuse it; they refuse `--transforms` as well. Its pack and unpack
-times include taking the numbers out (with the probe that puts them back) and putting them back;
-`--timings` counts that as part of `base64`.
+and the other prototypes refuse it; they refuse `--transforms` as well. The option takes one
+transform, once. `bench proto train --transforms line-numbers` trains the dictionary on the
+streams with the numbers taken out, the ones pack then compresses; the entries measured so far
+take no dictionary. Pack and unpack times with the transform include taking the numbers out
+(with the probe that puts them back) and putting them back; `--timings` counts that as part of
+`base64`.
 
 Prototype A, `fields-delta`, packs as prototype 1, but keeps a long string close to an earlier
 one as a delta against it ([ADR 0029](adr/0029-near-duplicate-long-strings-as-deltas.md)): the

@@ -361,7 +361,8 @@ fn pack_takes_a_zstd_level_that_unpack_does_not_need() {
 /// `--transforms line-numbers` packs fields-zstd with the line numbers of file views taken out
 /// of its long strings, counted as `line_numbers` in `--streams` (left out without it);
 /// `unpack` of fields-zstd gives the file back without being told, fields-delta refuses the
-/// file, and the other prototypes refuse the option before anything is written.
+/// file, and the other prototypes refuse the option before anything is written. It takes one
+/// transform, once.
 #[test]
 fn pack_takes_line_numbers_out_that_unpack_puts_back() {
     let scratch = Scratch::new("transforms");
@@ -409,11 +410,77 @@ fn pack_takes_line_numbers_out_that_unpack_puts_back() {
         );
         assert!(!back.exists());
     }
-    let out = step(
-        "pack",
-        &[Path::new("--transforms"), Path::new("x"), &view, &back],
+    let twice = [&lines[..], &lines[..]].concat();
+    let listed = [
+        Path::new("--transforms"),
+        Path::new("line-numbers,line-numbers"),
+    ];
+    for transforms in [
+        &[Path::new("--transforms"), Path::new("x")][..],
+        &twice,
+        &listed,
+    ] {
+        let out = step("pack", &[transforms, &[&view, &back]].concat());
+        assert_eq!(out.status.code(), Some(2), "{out:?}");
+        assert!(!back.exists());
+    }
+}
+
+/// `bench proto train --transforms line-numbers` trains the dictionary on the streams that
+/// `pack --transforms line-numbers` packs, which differ from those without; pack and unpack
+/// with that dictionary give the file back. Only fields-zstd takes the option, as for pack.
+#[test]
+fn train_takes_the_transform_that_pack_takes() {
+    let scratch = Scratch::new("train-transforms");
+    let samples = scratch.0.join("samples");
+    fs::create_dir_all(&samples).unwrap();
+    let fixtures = [
+        "agent-a/session-1.jsonl",
+        "agent-b/trace-1.jsonl",
+        "agent-c/edge-cases.jsonl",
+        "agent-c/timestamps-and-uuids.jsonl",
+    ];
+    for (index, fixture) in fixtures.iter().enumerate() {
+        let sample = samples.join(index.to_string());
+        fs::copy(Path::new(FIXTURES).join(fixture), sample).unwrap();
+    }
+    let view: Vec<String> = (1..=40)
+        .map(|line| format!("{line}\\u2192    let step_{line} = compute({line});\\n"))
+        .collect();
+    scratch.file(
+        "samples/view",
+        format!("{{\"output\":\"{}\"}}\n", view.concat()).as_bytes(),
     );
-    assert_eq!(out.status.code(), Some(2), "{out:?}");
+    let lines = [Path::new("--transforms"), Path::new("line-numbers")];
+    let (plain, dict) = (scratch.0.join("plain"), scratch.0.join("dict"));
+    let out = step("train", &[&samples, &plain]);
+    assert!(out.status.success(), "{out:?}");
+    let out = step("train", &[&lines[..], &[&samples, &dict]].concat());
+    assert!(out.status.success() && out.stdout.is_empty(), "{out:?}");
+    let trained = fs::read(&dict).unwrap();
+    assert_ne!(trained.len(), 0);
+    assert_ne!(trained, fs::read(&plain).unwrap());
+    let input = samples.join("view");
+    let (packed, back) = (scratch.0.join("packed"), scratch.0.join("back"));
+    let with = [Path::new("--dict"), &dict];
+    let out = step("pack", &[&lines[..], &with, &[&input, &packed]].concat());
+    assert!(out.status.success(), "{out:?}");
+    let out = step("unpack", &[&with[..], &[&packed, &back]].concat());
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(fs::read(&back).unwrap(), fs::read(&input).unwrap());
+    let refused = scratch.0.join("refused");
+    let out = step_of(
+        "fields-lz",
+        "train",
+        &[&lines[..], &[&samples, &refused]].concat(),
+    );
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    let stderr = String::from_utf8(out.stderr).unwrap();
+    assert!(
+        stderr.contains("only prototype 1 (fields-zstd) takes transforms"),
+        "{stderr}"
+    );
+    assert!(!refused.exists());
 }
 
 /// `--timings FILE` writes the time of each step of `pack` and `unpack` as JSON, numbers only,

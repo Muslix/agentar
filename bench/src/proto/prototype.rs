@@ -59,7 +59,7 @@ pub enum Name {
 }
 
 /// A reversible transform of the long strings before packing, by the name `--transforms`
-/// takes; only prototype 1 takes one.
+/// takes; only prototype 1 takes one, and only one (ADR 0041).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
 pub enum Transform {
     /// The line numbers of file views out, described in a stream of their own (ADR 0041)
@@ -80,13 +80,13 @@ impl Name {
         }
     }
 
-    /// The prototype of this name with `transforms` before packing; an error when there are
-    /// some for another prototype than prototype 1.
-    pub fn with(self, transforms: &[Transform]) -> io::Result<&'static dyn Prototype> {
-        match (self, transforms) {
-            (_, []) => Ok(self.prototype()),
-            (Self::Zstd, [Transform::LineNumbers, ..]) => Ok(&FieldsZstd(Variant::Lines)),
-            _ => Err(io::Error::new(
+    /// The prototype of this name with `transform` before packing; an error when there is one
+    /// for another prototype than prototype 1.
+    pub fn with(self, transform: Option<Transform>) -> io::Result<&'static dyn Prototype> {
+        match (self, transform) {
+            (_, None) => Ok(self.prototype()),
+            (Self::Zstd, Some(Transform::LineNumbers)) => Ok(&FieldsZstd(Variant::Lines)),
+            (_, Some(_)) => Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
                 "only prototype 1 (fields-zstd) takes transforms",
             )),
@@ -376,10 +376,10 @@ mod tests {
     fn only_prototype_1_takes_transforms() {
         let input = include_bytes!("../../fixtures/agent-a/session-1.jsonl");
         let off = &mut Timer::off();
-        let lines = Name::Zstd.with(&[Transform::LineNumbers]).unwrap();
+        let lines = Name::Zstd.with(Some(Transform::LineNumbers)).unwrap();
         let packed = lines.pack(input, &[], None, off).unwrap();
         let plain = Name::Zstd
-            .with(&[])
+            .with(None)
             .unwrap()
             .pack(input, &[], None, off)
             .unwrap();
@@ -397,7 +397,7 @@ mod tests {
                 .is_err()
         );
         for name in Name::value_variants() {
-            let Err(err) = name.with(&[Transform::LineNumbers]) else {
+            let Err(err) = name.with(Some(Transform::LineNumbers)) else {
                 assert_eq!(*name, Name::Zstd);
                 continue;
             };
