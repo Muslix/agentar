@@ -769,6 +769,17 @@ mod tests {
         assert!(!report.contains("with and without images"), "{report}");
     }
 
+    /// Values written before opaque base64 was counted: the report shows none of it, and the
+    /// images as before.
+    #[test]
+    fn without_a_count_of_opaque_base64_the_report_shows_none() {
+        let mut values = values();
+        values.opaque_base64 = None;
+        let report = markdown(&values);
+        assert!(!report.contains("opaque base64"), "{report}");
+        assert!(report.contains(" images in the output |\n"), "{report}");
+    }
+
     #[test]
     fn merged_values_name_every_run_with_its_machine() {
         let mut values = values();
