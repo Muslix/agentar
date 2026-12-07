@@ -27,15 +27,17 @@ To archive them today, you pick which property to give up:
 | OpenZL | ⚠️ 1.5× larger | ❌ | ❌ | ✅ |
 | clp-s (CLP for JSON) | ⚠️ 1.1–1.3× larger | ✅ but slower than `zstd -d \| grep` | ✅ | ❌ |
 | Parquet via DuckDB | not measured | ✅ SQL on converted data | ❌ | ❌ |
-| agentar prototypes (phase 0) | ⚠️ 1.06–1.24× smaller | ✅ 1.4–4.4× faster than `zstd -d \| grep` file by file | ✅ one segment per file | ✅ |
+| agentar prototype B (phase 0) | ⚠️ 1.06–1.23× smaller | ❌ | ❌ | ✅ |
+| agentar archive of prototype 1 (phase 0) | ⚠️ 1.00–1.04× smaller, against zstd file by file | ✅ 1.4–4.4× faster than `zstd -d \| grep` file by file | ✅ one segment per file | ✅ |
 | **agentar (goal)** | **2× smaller** | ✅ | ✅ | ✅ |
 
 Numbers from the [phase 0 comparison report](docs/phase0-comparison.md): OpenZL and clp-s on
 100 MB of public agent logs, clp-s also on the logs with screenshots
-([competitors](docs/phase0-comparison.md#competitors-openzl-and-clp-s)); the prototypes on three
-public hold-out sets they were not tuned on, the best of them as one tar, and the search and
-append of the [archive scenario](docs/phase0-comparison.md#archive-scenario), which is only 1.00–1.04×
-of zstd file by file in size. Why the others fall short, with sources and a round-trip test, is
+([competitors](docs/phase0-comparison.md#competitors-openzl-and-clp-s)); the prototypes on two
+public hold-out sets they were not tuned on and on the logs with screenshots: B, the smallest
+prototype, as one tar, which is not built as an archive, and the archive of prototype 1 from the
+[archive scenario](docs/phase0-comparison.md#archive-scenario), against zstd file by file. Why
+the others fall short, with sources and a round-trip test, is
 in [docs/competitors.md](docs/competitors.md). Two examples: clp-s rewrites what it stores
 (whitespace, `\uXXXX` escapes, final newlines) and returns `18446744073709551615` as `-1`
 without an error; OpenZL is bit-exact, but its command line has no JSON support yet, so on these
@@ -102,7 +104,8 @@ way back. They differ in how they pack the streams:
 ## Status and plan
 
 Phase 0 measured different ways of packing the logs and set them against thresholds fixed in
-advance, on data no prototype was tuned on. The
+advance, on two hold-out sets no prototype was tuned on and on a set of logs with screenshots,
+which is not a strict hold-out set: the image rules were developed on it. The
 [comparison report](docs/phase0-comparison.md) holds the result; the [benchmark](#benchmark)
 below shows the runs it uses:
 
@@ -181,11 +184,13 @@ Checks, lint rules, coverage, the benchmark image and every `bench` command:
 Measured on four public test sets of agent trajectories ([docs/testset.md](docs/testset.md)),
 in that order: `public-agents-rest`, the files of `public-agents` outside the subset;
 `public-agents-holdout`, three sources chosen before tuning started; `public-agents-screens`,
-logs with screenshots; and the subset `public-agents-subset`. The first three are hold-out sets,
-data no prototype was tuned on, and the go/no-go is decided on them; the numbers on the subset
-are development values, because the prototypes are tuned on it
-([ADR 0022](docs/adr/0022-competing-prototypes-the-best-result-wins.md)). The runs on the
-hold-out sets ran side by side on one machine, up to 20 at a time: their times, throughput,
+logs with screenshots; and the subset `public-agents-subset`. The first two are hold-out sets,
+data no prototype was tuned on ([ADR 0026](docs/adr/0026-hold-out-test-sets-pinned-as-lists.md));
+`public-agents-screens` is not a strict hold-out set: the image rules were developed on it, and
+it is the only set for the logs with screenshots. The go/no-go is decided on these three; the
+numbers on the subset are development values, because the prototypes are tuned on it
+([ADR 0022](docs/adr/0022-competing-prototypes-the-best-result-wins.md)). The runs on these
+three sets ran side by side on one machine, up to 20 at a time: their times, throughput,
 `vs equally fast` and tiers compare among themselves, not with a machine without other load
 ([how it was measured](docs/phase0-comparison.md#how-it-was-measured)). Charts and tables name
 each tool as `bench run` does: OpenZL is its command line `zli`; `bench proto` entries are
@@ -267,11 +272,11 @@ In short, against `zstd -19 --long=31` on the same files: **bench proto, zstd -1
 
 **`public-agents-rest`, appended to an archive one file at a time, against `zstd -19 --long=31` file by file**
 
-| Tool                                     |     Mode |   Packed | vs zstd file by file | Pack MB/s | Unpack MB/s | Search | Fetch one file: smallest, median, largest | Tier | Same bytes |
-| :--------------------------------------- | -------: | -------: | -------------------: | --------: | ----------: | -----: | ----------------------------------------: | ---: | ---------: |
-| zstd -19 --long=31                       | per-file | 32.27 MB |                 1.00 |      2.31 |      229.37 |  3.0 s |                                           | read |          ✅ |
-| bench proto archive, zstd -19 per stream | appended | 32.15 MB |                 1.00 |      2.62 |      234.53 |  1.1 s |                     0.01 s, 0.01 s, 1.1 s | read |          ✅ |
-| bench proto archive, zstd -9 per stream  | appended | 38.76 MB |                 0.83 |     21.17 |      246.05 |  1.2 s |                     0.01 s, 0.01 s, 1.1 s | read |          ✅ |
+| Tool                                         |     Mode |   Packed | vs zstd file by file | Pack MB/s | Unpack MB/s | Search | Fetch one file: smallest, median, largest | Tier | Same bytes |
+| :------------------------------------------- | -------: | -------: | -------------------: | --------: | ----------: | -----: | ----------------------------------------: | ---: | ---------: |
+| zstd -19 --long=31                           | per-file | 32.27 MB |                 1.00 |      2.31 |      229.37 |  3.0 s |                                           | read |          ✅ |
+| **bench proto archive, zstd -19 per stream** | appended | 32.15 MB |                 1.00 |      2.62 |      234.53 |  1.1 s |                     0.01 s, 0.01 s, 1.1 s | read |          ✅ |
+| **bench proto archive, zstd -9 per stream**  | appended | 38.76 MB |                 0.83 |     21.17 |      246.05 |  1.2 s |                     0.01 s, 0.01 s, 1.1 s | read |          ✅ |
 
 Search on the packed `public-agents-rest`, the same pattern with every tool that searches (its command is in the report):
 
@@ -325,11 +330,11 @@ Search on the packed `public-agents-rest`, the same pattern with every tool that
 
 **`public-agents-holdout`, appended to an archive one file at a time, against `zstd -19 --long=31` file by file**
 
-| Tool                                     |     Mode |   Packed | vs zstd file by file | Pack MB/s | Unpack MB/s | Search | Fetch one file: smallest, median, largest | Tier | Same bytes |
-| :--------------------------------------- | -------: | -------: | -------------------: | --------: | ----------: | -----: | ----------------------------------------: | ---: | ---------: |
-| zstd -19 --long=31                       | per-file | 70.53 MB |                 1.00 |      2.64 |      132.74 |  4.9 s |                                           | read |          ✅ |
-| bench proto archive, zstd -19 per stream | appended | 68.53 MB |                 1.03 |      1.74 |      226.75 |  1.1 s |                    0.01 s, 0.01 s, 0.10 s | read |          ✅ |
-| bench proto archive, zstd -9 per stream  | appended | 72.79 MB |                 0.97 |      2.98 |      293.82 |  1.0 s |                    0.01 s, 0.01 s, 0.09 s | read |          ✅ |
+| Tool                                         |     Mode |   Packed | vs zstd file by file | Pack MB/s | Unpack MB/s | Search | Fetch one file: smallest, median, largest | Tier | Same bytes |
+| :------------------------------------------- | -------: | -------: | -------------------: | --------: | ----------: | -----: | ----------------------------------------: | ---: | ---------: |
+| zstd -19 --long=31                           | per-file | 70.53 MB |                 1.00 |      2.64 |      132.74 |  4.9 s |                                           | read |          ✅ |
+| **bench proto archive, zstd -19 per stream** | appended | 68.53 MB |                 1.03 |      1.74 |      226.75 |  1.1 s |                    0.01 s, 0.01 s, 0.10 s | read |          ✅ |
+| **bench proto archive, zstd -9 per stream**  | appended | 72.79 MB |                 0.97 |      2.98 |      293.82 |  1.0 s |                    0.01 s, 0.01 s, 0.09 s | read |          ✅ |
 
 Search on the packed `public-agents-holdout`, the same pattern with every tool that searches (its command is in the report):
 
@@ -383,11 +388,11 @@ Search on the packed `public-agents-holdout`, the same pattern with every tool t
 
 **`public-agents-screens`, appended to an archive one file at a time, against `zstd -19 --long=31` file by file**
 
-| Tool                                     |     Mode |    Packed | vs zstd file by file | Pack MB/s | Unpack MB/s | Search | Fetch one file: smallest, median, largest | Tier | Same bytes |
-| :--------------------------------------- | -------: | --------: | -------------------: | --------: | ----------: | -----: | ----------------------------------------: | ---: | ---------: |
-| zstd -19 --long=31                       | per-file | 255.80 MB |                 1.00 |      2.90 |      360.58 |  2.2 s |                                           | read |          ✅ |
-| bench proto archive, zstd -19 per stream | appended | 245.35 MB |                 1.04 |      2.57 |      244.08 |  1.5 s |                    0.01 s, 0.08 s, 0.42 s | read |          ✅ |
-| bench proto archive, zstd -9 per stream  | appended | 252.04 MB |                 1.01 |      5.00 |      275.73 |  1.4 s |                    0.01 s, 0.07 s, 0.41 s | read |          ✅ |
+| Tool                                         |     Mode |    Packed | vs zstd file by file | Pack MB/s | Unpack MB/s | Search | Fetch one file: smallest, median, largest | Tier | Same bytes |
+| :------------------------------------------- | -------: | --------: | -------------------: | --------: | ----------: | -----: | ----------------------------------------: | ---: | ---------: |
+| zstd -19 --long=31                           | per-file | 255.80 MB |                 1.00 |      2.90 |      360.58 |  2.2 s |                                           | read |          ✅ |
+| **bench proto archive, zstd -19 per stream** | appended | 245.35 MB |                 1.04 |      2.57 |      244.08 |  1.5 s |                    0.01 s, 0.08 s, 0.42 s | read |          ✅ |
+| **bench proto archive, zstd -9 per stream**  | appended | 252.04 MB |                 1.01 |      5.00 |      275.73 |  1.4 s |                    0.01 s, 0.07 s, 0.41 s | read |          ✅ |
 
 Search on the packed `public-agents-screens`, the same pattern with every tool that searches (its command is in the report):
 

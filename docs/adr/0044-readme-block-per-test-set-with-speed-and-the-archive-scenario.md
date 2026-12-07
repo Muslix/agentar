@@ -17,7 +17,8 @@ decided on data no prototype saw ([ADR 0022](0022-competing-prototypes-the-best-
 [addendum of 2026-12-06 to ADR 0001](0001-measure-before-building.md#addendum-2026-12-06-speed-read-and-archive-tier-archive-scenario)
 add `vs equally fast`, the read and archive tier and the archive scenario. `bench report` writes
 them into every report, but the block did not show them, and its form, runs on one test set and
-the whole test set last, has no place for three hold-out sets.
+the whole test set last, has no place for the two hold-out sets and the set of logs with
+screenshots, which is not a strict hold-out set (the image rules were developed on it).
 
 ## Decision
 
@@ -37,8 +38,10 @@ the whole test set last, has no place for three hold-out sets.
    before. The table of the whole test set with ratios only is gone. "In short" gives the ratio of
    each prototype on every test set.
 3. **The charts show the first test set**: the four charts of ADR 0028, no new ones.
-4. **The README names the three hold-out sets first**, `public-agents-rest` charted, then the
-   runs on the subset as development values.
+4. **The README names the sets of the decision first**: the hold-out sets `public-agents-rest`
+   (charted) and `public-agents-holdout`, then `public-agents-screens`, then the runs on the
+   subset as development values. It says that `public-agents-screens` is not a strict hold-out
+   set.
 5. **Checked as before** (ADR 0027, point 3; ADR 0035, point 5): `scripts/ci.sh acceptance` runs
    the command the block names, and again with the runs of each test set in reverse order, the
    test sets in their order; a run from another machine added to the first test set is red.
@@ -53,7 +56,7 @@ which test set is charted).
 
 - The README shows the numbers the go/no-go is decided on, with their speed, next to the
   development values on the subset.
-- The hold-out runs ran side by side on one machine; their times, and with them
+- The runs on these three sets ran side by side on one machine; their times, and with them
   `vs equally fast` and the tier, compare only among themselves. The README says so above the
   block, outside the numbers it writes.
 - `public-agents-screens` is shown with images. Its ratios without images are in its report.
