@@ -28,6 +28,7 @@ mod streams;
 mod timestamp;
 mod timings;
 mod uuid;
+mod views;
 
 use std::collections::HashSet;
 use std::fs;
@@ -35,8 +36,8 @@ use std::hint::black_box;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use prototype::Name;
 pub use prototype::{KINDS, StreamBytes};
+use prototype::{Name, Transform};
 use store::Store;
 pub use streams::Counts;
 use streams::Streams;
@@ -103,6 +104,10 @@ struct Pack {
     /// fields-cm, which has no zstd frames, refuses one
     #[arg(long, value_parser = clap::value_parser!(i32).range(1..=19))]
     level: Option<i32>,
+    /// A transform of the long strings before packing, fields-zstd only: line-numbers takes the
+    /// line numbers of file views out (ADR 0041). Unpack needs no option: the packed file says
+    #[arg(long, value_enum)]
+    transforms: Option<Transform>,
     /// Write the packed bytes per kind of stream to FILE, as JSON
     #[arg(long, value_name = "FILE")]
     streams: Option<PathBuf>,
@@ -165,6 +170,10 @@ struct Train {
     /// The prototype
     #[arg(long, value_enum)]
     prototype: Name,
+    /// The transform that pack will take, so the dictionary learns the streams it packs;
+    /// fields-zstd only, as for pack
+    #[arg(long, value_enum)]
+    transforms: Option<Transform>,
     /// Directory of sample files
     samples: PathBuf,
     /// Dictionary to write
@@ -225,10 +234,12 @@ fn pack_file(
     Pack {
         files,
         level,
+        transforms,
         streams,
         timings,
     }: &Pack,
 ) -> io::Result<()> {
+    let prototype = files.prototype.with(*transforms)?;
     let stopwatch = timings.is_some().then(run::stopwatch);
     let mut timer = timer(
         files.prototype,
@@ -236,7 +247,6 @@ fn pack_file(
     )?;
     let (input, dict) = (fs::read(&files.input)?, dict(files)?);
     timer.lap(timings::Step::Read);
-    let prototype = files.prototype.prototype();
     let packed = prototype.pack(&input, &dict, *level, &mut timer)?;
     let counted = serde_json::to_string(&packed.streams)?;
     streams
@@ -323,13 +333,14 @@ fn write_images(Images { format, dir, out }: &Images) -> io::Result<String> {
 
 /// Trains a dictionary on the sample files of `train`, in the order of their paths.
 fn train_dict(train: &Train) -> io::Result<()> {
+    let prototype = train.prototype.with(train.transforms)?;
     let entries: io::Result<Vec<PathBuf>> = fs::read_dir(&train.samples)?
         .map(|entry| entry.map(|entry| entry.path()))
         .collect();
     let mut paths = entries?;
     paths.sort();
     let samples: Vec<Vec<u8>> = paths.iter().map(fs::read).collect::<io::Result<_>>()?;
-    fs::write(&train.dict, train.prototype.prototype().train(&samples))
+    fs::write(&train.dict, prototype.train(&samples))
 }
 
 /// The dictionary `files` names, empty when it names none.

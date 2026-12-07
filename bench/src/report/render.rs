@@ -59,6 +59,11 @@ of `bench analyze` takes them. **opaque base64 in the output**: (total bytes wit
 total bytes without images or opaque base64) / total bytes of the baseline, measured on the \
 baseline only.\n";
 
+/// What the column of the line numbers means, for runs that have it.
+const LINE_NUMBERS_COLUMNS: &str = "- **line_numbers**: what a prototype that takes the line \
+numbers of file views out of its long strings (`--transforms line-numbers`, ADR 0041) keeps to \
+put them back, part of the packed bytes per kind of stream.\n";
+
 /// The section on images of a `values.json` written before they were counted.
 const NOT_COUNTED: &str = "\n## Base64 images\n\nNot counted: this `values.json` is older than \
                            the count of images.\n";
@@ -91,7 +96,22 @@ pub fn markdown(values: &Values) -> String {
     if values.opaque_base64.is_some() {
         out.push_str(OPAQUE_COLUMNS);
     }
+    if line_numbers(&values.runs) {
+        out.push_str(LINE_NUMBERS_COLUMNS);
+    }
     out
+}
+
+/// Whether a measured run has packed bytes of line numbers: only then does the report show
+/// them, so that reports of runs before them stay as they were.
+fn line_numbers(runs: &[Run]) -> bool {
+    runs.iter().any(|run| match &run.outcome {
+        Outcome::Measured(measured) => measured
+            .streams
+            .as_deref()
+            .is_some_and(|streams| streams.line_numbers > 0),
+        Outcome::Failed { .. } => false,
+    })
 }
 
 /// The machine of the run; for merged values, every run they come from with its machine.
@@ -585,8 +605,10 @@ fn verdict(count: usize, measured: &Measured) -> String {
 }
 
 /// One row per measured run whose pack reported its bytes per kind of stream: each kind with
-/// its share of the packed bytes; empty when no run did.
+/// its share of the packed bytes, the line numbers only when a run has some; empty when no run
+/// did.
 fn streams(runs: &[Run]) -> String {
+    let kinds = KINDS.len().saturating_sub(usize::from(!line_numbers(runs)));
     let rows: Vec<Vec<String>> = runs
         .iter()
         .filter_map(|run| match &run.outcome {
@@ -600,6 +622,8 @@ fn streams(runs: &[Run]) -> String {
                 row.extend(
                     streams
                         .list()
+                        .into_iter()
+                        .take(kinds)
                         .map(|bytes| format!("{bytes} ({})", table::percent(bytes, packed))),
                 );
                 row.push(packed.to_string());
@@ -612,7 +636,7 @@ fn streams(runs: &[Run]) -> String {
         return String::new();
     }
     let mut header = strings(["tool", "mode", "files"]);
-    header.extend(KINDS.map(str::to_owned));
+    header.extend(KINDS.into_iter().take(kinds).map(str::to_owned));
     header.push("packed bytes".to_owned());
     format!(
         "\n## Packed bytes per kind of stream\n\n{}",
@@ -778,6 +802,32 @@ mod tests {
         let report = markdown(&values);
         assert!(!report.contains("opaque base64"), "{report}");
         assert!(report.contains(" images in the output |\n"), "{report}");
+    }
+
+    /// The packed bytes of line numbers show as a column, with what it means, only when a
+    /// run has some.
+    #[test]
+    fn line_numbers_show_only_when_a_run_has_some() {
+        let mut values = values();
+        assert!(!markdown(&values).contains("line_numbers"));
+        for run in &mut values.runs {
+            if let Outcome::Measured(measured) = &mut run.outcome {
+                measured.streams = measured.streams.take().map(|mut streams| {
+                    streams.line_numbers = 900;
+                    streams
+                });
+            }
+        }
+        let report = markdown(&values);
+        assert!(
+            report.contains("|       index | line_numbers | packed bytes |\n"),
+            "{report}"
+        );
+        assert!(
+            report.contains("| 100 (0.1 %) |  900 (1.0 %) |        90000 |\n"),
+            "{report}"
+        );
+        assert!(report.ends_with(LINE_NUMBERS_COLUMNS), "{report}");
     }
 
     #[test]

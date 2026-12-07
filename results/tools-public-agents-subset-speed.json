@@ -56,6 +56,22 @@
       "files": "all",
       "pack": "bench proto pack --prototype fields-zstd --level 9 --streams \"$STREAMS\" \"$IN\" \"$OUT\"",
       "unpack": "bench proto unpack --prototype fields-zstd \"$IN\" \"$OUT\""
+    },
+    {
+      "name": "bench proto, zstd -19 per stream, line numbers out",
+      "version": "bench --version",
+      "threads": 1,
+      "files": "all",
+      "pack": "bench proto pack --prototype fields-zstd --transforms line-numbers --streams \"$STREAMS\" \"$IN\" \"$OUT\"",
+      "unpack": "bench proto unpack --prototype fields-zstd \"$IN\" \"$OUT\""
+    },
+    {
+      "name": "bench proto, zstd -9 per stream, line numbers out",
+      "version": "bench --version",
+      "threads": 1,
+      "files": "all",
+      "pack": "bench proto pack --prototype fields-zstd --level 9 --transforms line-numbers --streams \"$STREAMS\" \"$IN\" \"$OUT\"",
+      "unpack": "bench proto unpack --prototype fields-zstd \"$IN\" \"$OUT\""
     }
   ]
 }
