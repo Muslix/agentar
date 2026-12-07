@@ -25,12 +25,14 @@
 //! `report-values.json` is an invented `values.json` with every case the report shows, and
 //! `report.md` the report `bench report` writes for it; `report-speed-values.json` is an
 //! invented run with every case of the columns `vs equally fast` and `tier`, and
-//! `report-speed.md` its report. `tests/report.rs`, the tests of `bench/src/report/render.rs`
-//! and `bench/src/report/speed.rs` and `scripts/ci.sh acceptance` compare with them. Write them
+//! `report-speed.md` its report; `report-appended-values.json` is an invented run with every
+//! case of the table "appended" (the archive scenario), and `report-appended.md` its report.
+//! `tests/report.rs`, the tests of `bench/src/report/render.rs`, `bench/src/report/speed.rs` and
+//! `bench/src/report/appended.rs` and `scripts/ci.sh acceptance` compare with them. Write them
 //! again with:
 //!
 //! ```text
-//! for name in report report-speed; do
+//! for name in report report-speed report-appended; do
 //!   dir="$(mktemp -d)" && cp "bench/tests/golden/$name-values.json" "$dir/values.json"
 //!   cargo run -q -p bench -- report "$dir" > "bench/tests/golden/$name.md"
 //! done

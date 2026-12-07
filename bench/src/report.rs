@@ -4,6 +4,7 @@
 //! instead; with `--merge`, merges the `values.json` of several runs into one and writes it with
 //! its report. Every number in them is from `values.json`.
 
+mod appended;
 mod merge;
 mod readme;
 mod render;

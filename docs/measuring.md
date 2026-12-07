@@ -811,7 +811,7 @@ gives [`report.md`](../bench/tests/golden/report.md). The sections:
 | Machine | CPU model, logical cores, memory in GiB |
 | Tools | name, version, threads, files, modes and the verdict `bit_exact` of every tool |
 | Test set | files and bytes of all files, of the measure split and of the train split; the seed; changed inputs |
-| Sizes and times | one table per mode: original and total bytes, ratio, bits per byte, ratio against the baseline and against the smallest third-party tool as fast (`vs equally fast`), pack and unpack time and throughput, the tier, peak memory of each, and per run whether every file came back |
+| Sizes and times | one table per mode: original and total bytes, ratio, bits per byte, ratio against the baseline and against the smallest third-party tool as fast (`vs equally fast`), pack and unpack time and throughput, the tier, peak memory of each, and per run whether every file came back; when a run is in mode appended, also the table appended ([below](#the-table-appended)) |
 | Base64 images | the images of all files and of the measure split: count, bytes, share of all bytes; for each baseline and mode its total bytes with and without images and the share of the images in its output (`(with - without) / with`); one table per mode with the total bytes, the ratio and the ratio against the baseline of every tool, each with and without images, and whether the files without images came back. Without images, a tool is compared with the baseline on the files without images. When the files hold no image, the numbers without images are those with them and the share is 0.0 %; a `values.json` older than the count says so. With a count of opaque base64, also its count, bytes and share, and next to the share of the images, per baseline and mode, its total bytes without images and opaque base64 and the share of the opaque base64 in its output (`(without images - without both) / with`); 0.0 % when the files hold none. A `values.json` older than that count shows none of it |
 | Training | per tool that trains: training time, its peak memory and the dictionary bytes |
 | Search | per run with a search: its time, peak memory and the matches |
@@ -855,6 +855,35 @@ or baseline from its own run gets `-`. The invented values
 smaller than a third-party tool, one slower than every tool, one beaten in size and speed by a
 third-party tool, and one faster than every tool.
 
+### The table appended
+
+When a run is in mode appended, "Sizes and times" ends with the table `appended`: the archive
+scenario of rule 4 of the same addendum. It has one row per run in mode appended and, before
+them, the baseline of the same files as one tar and file by file from the same run, for
+comparison. Its columns:
+
+- **total bytes**: of the archive directory, in mode appended.
+- **vs zstd file by file**: the ratio of the run over the ratio of the baseline in mode per-file
+  on the same files, computed like **vs baseline**; with no failed files that is the total bytes
+  of `zstd -19 --long=31` file by file divided by those of the archive, so the rule's "at least
+  1.3× smaller" is 1.30 or more. The baseline as one tar shows what one archive without
+  appending gets.
+- **pack s**: in mode appended, the appends of all files, added up; **unpack s**: the whole
+  archive unpacked at once; **search s**: one search of the archive.
+- **tier**: for a run in mode appended, its unpack against the baseline file by file, the
+  comparison of the scenario (there is no baseline in mode appended); for the rows of the
+  baseline, as in their own mode.
+- **bit-exact**: as in the other tables; a failed run has only its error.
+
+A second table lists the files each run fetched one at a time, the smallest, the median and the
+largest: original bytes, **fetch s**, **fetch peak MiB**, **bytes read** (what the fetch wrote to
+`$READ`) and **share of the archive**, bytes read over the total bytes of the run. The search
+of each run is also in "Search". The invented values
+[`report-appended-values.json`](../bench/tests/golden/report-appended-values.json) give
+[`report-appended.md`](../bench/tests/golden/report-appended.md): an archive smaller than zstd
+file by file, one larger, one of the archive tier and one whose fetch failed. A report of values
+without a run in mode appended has no such table, so it reads as before.
+
 Per run, **bit-exact** is `yes`, `json-equal` or `no` as defined in
 [Bit-exactness](#bit-exactness), computed from the run's counts; `(N failed)` adds the files
 that failed to pack or unpack, which the sizes and times leave out; `failed: <step>: <why>` is a
@@ -862,7 +891,7 @@ run without numbers. Memory is in MiB with one decimal and ratios have two decim
 rounded half up; times are in seconds with three decimals, rounded as Rust's `{:.3}` does.
 
 `scripts/ci.sh tests` and `scripts/ci.sh acceptance` check that the invented values give
-exactly `report.md` and `report-speed.md`, and the acceptance also checks that `bench report` on
+exactly `report.md`, `report-speed.md` and `report-appended.md`, and the acceptance also checks that `bench report` on
 the results of its `bench run` on the fixtures writes the same `report.md` as `bench run` did.
 
 ### Merged runs: `bench report --merge`
