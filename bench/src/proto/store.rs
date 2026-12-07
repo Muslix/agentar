@@ -70,6 +70,11 @@ impl Store {
         self.entries.len()
     }
 
+    /// The entries, each as written, in the order of their numbers.
+    pub fn entries(&self) -> impl Iterator<Item = &[u8]> {
+        self.entries.iter().map(Vec::as_slice)
+    }
+
     /// The size of the store as a stream: every entry followed by a newline, as in the value
     /// streams. No entry holds one: it is part of a line.
     pub fn bytes(&self) -> usize {

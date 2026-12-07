@@ -13,7 +13,8 @@
 //! `--store-coder bsc`, prototype 1 codes its store with the external tool bsc ([`bsc`]).
 //! `bench proto append` and `unpack-archive` keep files as an archive of prototype 1 that
 //! grows one segment per file ([`segment`]), in a directory; `bench proto fetch` reads one file
-//! of it back without the segments it does not need.
+//! of it back without the segments it does not need, and `bench proto search` counts the lines
+//! with a fixed text in a string value without rebuilding them ([`search`]).
 
 mod base64;
 mod bits;
@@ -28,6 +29,7 @@ mod mixing;
 mod pack;
 mod prototype;
 mod render;
+mod search;
 mod segment;
 mod store;
 mod streams;
@@ -124,6 +126,15 @@ enum Step {
     /// its BLAKE3. Prints the segments whose head it read, the segments it read more of, the
     /// bytes it read, the bytes of the archive and the share it read.
     Fetch(Fetch),
+    /// Count the lines of an archive that `bench proto append` wrote with TEXT in a string value
+    ///
+    /// A line counts when one of its string values holds TEXT between its quotes, its bytes as
+    /// written (escapes are not decoded); keys, numbers and literals do not count, nor does
+    /// TEXT across the end of a value. A line kept unchanged (not JSON) counts when it holds
+    /// TEXT anywhere. Reads every segment, searches each long string of the store once, where
+    /// it comes in, and the other values in their streams, without rebuilding a line. Prints
+    /// the segments, the lines, the long strings searched and the lines with TEXT.
+    Search(Search),
 }
 
 /// The arguments of `append`.
@@ -148,6 +159,15 @@ struct Fetch {
     path: String,
     /// The file to write it to; must not exist yet
     out: PathBuf,
+}
+
+/// The arguments of `search`.
+#[derive(Debug, Clone, PartialEq, Eq, clap::Args)]
+struct Search {
+    /// Directory of the archive
+    archive: PathBuf,
+    /// The text to search for, as bytes
+    text: String,
 }
 
 /// The arguments of `unpack-archive`.
@@ -293,6 +313,7 @@ fn run_step(step: &Step) -> io::Result<String> {
         Step::Append(append) => return append_files(append),
         Step::UnpackArchive(archive) => unpack_archive(archive),
         Step::Fetch(fetch) => return fetch_file(fetch),
+        Step::Search(search) => return search_archive(search),
         Step::Pack(pack) => pack_file(pack),
         Step::Unpack(unpack) => unpack_file(unpack),
         Step::Train(train) => train_dict(train),
@@ -501,12 +522,41 @@ fn unpack_archive(UnpackArchive { archive, out }: &UnpackArchive) -> io::Result<
         number = number.saturating_add(1);
     }
     if number == 0 {
-        return Err(io::Error::new(
-            io::ErrorKind::NotFound,
-            format!("{}: no segment 00000000.seg", archive.display()),
-        ));
+        return Err(no_segment(archive));
     }
     Ok(())
+}
+
+/// The error of an archive without a segment.
+fn no_segment(archive: &Path) -> io::Error {
+    io::Error::new(
+        io::ErrorKind::NotFound,
+        format!("{}: no segment 00000000.seg", archive.display()),
+    )
+}
+
+/// Counts the lines of the archive that `search` names with its text in a string value,
+/// segment by segment, without rebuilding them ([`segment::search`]); an error when the archive
+/// has no segment. Returns the table to print.
+fn search_archive(Search { archive, text }: &Search) -> io::Result<String> {
+    let text = search::Text::new(text.as_bytes());
+    let mut found = Vec::new();
+    let (mut segments, mut lines, mut matching) = (0_usize, 0_u64, 0_u64);
+    while let Some(bytes) = read_segment(archive, segments)? {
+        let (file_lines, file_matching) = segment::search(&bytes, &text, &mut found)?;
+        segments = segments.saturating_add(1);
+        lines = lines.saturating_add(file_lines);
+        matching = matching.saturating_add(file_matching);
+    }
+    if segments == 0 {
+        return Err(no_segment(archive));
+    }
+    Ok(format!(
+        "| segments | lines | long strings | lines with the text |\n\
+         | ---: | ---: | ---: | ---: |\n\
+         | {segments} | {lines} | {} | {matching} |\n",
+        found.len()
+    ))
 }
 
 /// Reads on from `file` into `start`, the bytes of its segment read so far, until they hold its
