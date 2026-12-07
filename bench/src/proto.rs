@@ -28,6 +28,9 @@ mod streams;
 mod timestamp;
 mod timings;
 mod uuid;
+// Not wired into a prototype yet (LP-77 does), so only its tests use it.
+#[cfg(test)]
+mod views;
 
 use std::collections::HashSet;
 use std::fs;
