@@ -9,7 +9,9 @@ use std::collections::HashMap;
 use std::collections::hash_map::Entry;
 
 use super::delta::{self, Earlier};
-use super::{base64, bytes};
+use super::timings::{Step, Timer};
+use super::{base64, bytes, views};
+use crate::images::Format;
 use crate::minhash::{self, Index};
 
 /// A string value is long when the bytes between its quotes, as written, are at least this
@@ -68,6 +70,11 @@ impl Store {
         self.entries.len()
     }
 
+    /// The entries, each as written, in the order of their numbers.
+    pub fn entries(&self) -> impl Iterator<Item = &[u8]> {
+        self.entries.iter().map(Vec::as_slice)
+    }
+
     /// The size of the store as a stream: every entry followed by a newline, as in the value
     /// streams. No entry holds one: it is part of a line.
     pub fn bytes(&self) -> usize {
@@ -77,43 +84,90 @@ impl Store {
     }
 }
 
-/// The base64 among the entries of a store, as [`base64::split`] finds it.
+/// The base64 among the entries of a store, as [`base64::find`] finds it.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Base64 {
     /// Entries that hold base64.
     pub strings: u64,
-    /// The base64 text of those entries, without quotes and prefix.
+    /// The base64 text of those entries as written, without the text around it.
     pub text_bytes: u64,
     /// The bytes that text decodes to.
     pub binary_bytes: u64,
+    /// Pieces of base64 that decode to a PNG, JPEG, GIF or WebP file, per format.
+    pub png: u64,
+    pub jpeg: u64,
+    pub gif: u64,
+    pub webp: u64,
 }
 
 impl Store {
     /// The base64 among the entries.
     pub fn base64(&self) -> Base64 {
         let mut found = Base64::default();
-        for entry in &self.entries {
-            if let Some((before, binary)) = base64::split(entry) {
-                let text = entry.len().saturating_sub(before).saturating_sub(1);
-                found.strings = found.strings.saturating_add(1);
+        for runs in self.entries.iter().map(|entry| base64::find(entry)) {
+            found.strings = found.strings.saturating_add(u64::from(!runs.is_empty()));
+            for run in runs {
+                let text = run.end.saturating_sub(run.start);
                 found.text_bytes = found.text_bytes.saturating_add(len_u64(text));
-                found.binary_bytes = found.binary_bytes.saturating_add(len_u64(binary.len()));
+                let binary = len_u64(run.binary.len());
+                found.binary_bytes = found.binary_bytes.saturating_add(binary);
+                let format = match run.format() {
+                    Some(Format::Png) => &mut found.png,
+                    Some(Format::Jpeg) => &mut found.jpeg,
+                    Some(Format::Gif) => &mut found.gif,
+                    Some(Format::Webp) => &mut found.webp,
+                    None => continue,
+                };
+                *format = format.saturating_add(1);
             }
         }
         found
     }
 
+    /// The bytes of every piece of base64 among the entries that decodes to an image of
+    /// `format`, in the order of the entries.
+    pub fn images(&self, format: Format) -> impl Iterator<Item = Vec<u8>> + '_ {
+        self.entries
+            .iter()
+            .flat_map(|entry| base64::find(entry))
+            .filter(move |run| run.format() == Some(format))
+            .map(|run| run.binary)
+    }
+
     /// The store as two streams to keep: `text` holds every entry and a newline, an entry with
-    /// base64 as [`BASE64`] and the part before the base64; `binary` holds the bytes of each
-    /// such base64, its length first ([`bytes::put_len`]).
+    /// base64 as [`BASE64`] and the entry without its base64; `binary` holds per such entry
+    /// where its base64 sat, how it was written and its bytes ([`base64::cut`]).
     pub fn encode(&self) -> (Vec<u8>, Vec<u8>) {
+        self.encode_from(0)
+    }
+
+    /// The entries from number `first` on as [`Self::encode`] writes them: the part of the
+    /// store a segment of an archive adds ([`super::segment`]).
+    pub fn encode_from(&self, first: usize) -> (Vec<u8>, Vec<u8>) {
         let mut streams = Encoded::default();
-        for entry in &self.entries {
+        for entry in self.entries.iter().skip(first) {
             if !streams.push_base64(entry) {
                 streams.push_text(entry, None);
             }
         }
         (streams.text, streams.binary)
+    }
+
+    /// The store as three streams to keep, as [`Self::encode`] writes them from every entry
+    /// without the line numbers of its file views; `lines` holds per entry the description of
+    /// the runs of numbers taken out ([`views::cut`], ADR 0041), one byte 0 for an entry without.
+    pub fn encode_lines(&self) -> (Vec<u8>, Vec<u8>, Vec<u8>) {
+        let mut streams = Encoded::default();
+        let mut lines = Vec::new();
+        let mut stripped = Vec::new();
+        for entry in &self.entries {
+            stripped.clear();
+            views::cut(entry, &mut stripped, &mut lines);
+            if !streams.push_base64(&stripped) {
+                streams.push_text(&stripped, None);
+            }
+        }
+        (streams.text, streams.binary, lines)
     }
 
     /// The store as three streams to keep, as [`Self::encode`], but an entry without base64
@@ -134,22 +188,72 @@ impl Store {
         (streams.text, streams.binary, streams.copies)
     }
 
-    /// The store that [`Self::encode`] wrote, `None` when a stream is broken.
-    pub fn decode(text: &[u8], binary: &[u8]) -> Option<Self> {
-        Self::decode_deltas(text, binary, &[])
+    /// The store that [`Self::encode`] wrote, `None` when a stream is broken. Timed by `timer`:
+    /// each entry read back, its base64 encoded again, as [`Step::Base64`], and found by its
+    /// BLAKE3 as [`Step::Store`].
+    pub fn decode(text: &[u8], binary: &[u8], timer: &mut Timer) -> Option<Self> {
+        Self::decode_timed(text, binary, &[], None, timer)
+    }
+
+    /// This store with the entries that [`Self::encode_from`] wrote after the ones it holds,
+    /// numbered on from them; `None` when a stream is broken.
+    pub fn decode_onto(mut self, text: &[u8], binary: &[u8]) -> Option<Self> {
+        let added = Self::decode(text, binary, &mut Timer::off())?;
+        let first = self.entries.len();
+        for (hash, number) in added.numbers {
+            self.numbers.insert(hash, number.saturating_add(first));
+        }
+        self.entries.extend(added.entries);
+        Some(self)
+    }
+
+    /// The store with entries that hold nothing up to number `len`, in place of entries that
+    /// are not read: fetching one file of an archive ([`super::segment`]) reads only the
+    /// segments whose long strings the file refers to. A reference to such an entry gives an
+    /// empty value, so its file does not come back with its BLAKE3.
+    pub fn skip_to(&mut self, len: usize) {
+        self.entries.resize(len.max(self.entries.len()), Vec::new());
+    }
+
+    /// The store without the entries from number `len` on, as it was before they came.
+    pub fn truncate(&mut self, len: usize) {
+        let gone = self.entries.split_off(len.min(self.entries.len()));
+        for entry in gone {
+            self.numbers.remove(&blake3::hash(&entry));
+        }
+    }
+
+    /// The store that [`Self::encode_lines`] wrote, `None` when a stream is broken; timed as
+    /// [`Self::decode`] says, the line numbers put back as part of [`Step::Base64`].
+    pub fn decode_lines(
+        text: &[u8],
+        binary: &[u8],
+        lines: &[u8],
+        timer: &mut Timer,
+    ) -> Option<Self> {
+        Self::decode_timed(text, binary, &[], Some(lines), timer)
     }
 
     /// The store that [`Self::encode_deltas`] wrote, `None` when a stream is broken or a delta
     /// refers to no earlier entry.
-    pub fn decode_deltas(text: &[u8], mut binary: &[u8], mut copies: &[u8]) -> Option<Self> {
+    pub fn decode_deltas(text: &[u8], binary: &[u8], copies: &[u8]) -> Option<Self> {
+        Self::decode_timed(text, binary, copies, None, &mut Timer::off())
+    }
+
+    /// The store that [`Self::encode_deltas`] or, with `lines`, [`Self::encode_lines`] wrote,
+    /// timed as [`Self::decode`] says.
+    fn decode_timed(
+        text: &[u8],
+        mut binary: &[u8],
+        mut copies: &[u8],
+        mut lines: Option<&[u8]>,
+        timer: &mut Timer,
+    ) -> Option<Self> {
         let mut store = Self::default();
         for record in text.split_inclusive(|&byte| byte == b'\n') {
             let entry = record.strip_suffix(b"\n")?;
             let entry = match entry.split_first() {
-                Some((&BASE64, before)) => {
-                    let len = bytes::take_len(&mut binary)?;
-                    base64::join(before, bytes::take(&mut binary, len)?)
-                }
+                Some((&BASE64, text)) => base64::join(text, &mut binary)?,
                 Some((&DELTA, inserted)) => {
                     let back = bytes::take_len(&mut copies)?;
                     let earlier = store.entries.len().checked_sub(back)?;
@@ -158,12 +262,19 @@ impl Store {
                 }
                 _ => entry.to_vec(),
             };
+            let entry = match &mut lines {
+                Some(runs) => views::join(&entry, runs)?,
+                None => entry,
+            };
+            timer.lap(Step::Base64);
             store
                 .numbers
                 .insert(blake3::hash(&entry), store.entries.len());
             store.entries.push(entry);
+            timer.lap(Step::Store);
         }
-        (binary.is_empty() && copies.is_empty()).then_some(store)
+        let rest = lines.unwrap_or_default();
+        (binary.is_empty() && copies.is_empty() && rest.is_empty()).then_some(store)
     }
 }
 
@@ -178,15 +289,13 @@ struct Encoded {
 impl Encoded {
     /// Adds `entry` with its base64 as binary; `false`, adding nothing, when it holds none.
     fn push_base64(&mut self, entry: &[u8]) -> bool {
-        let Some((before, bytes)) = base64::split(entry) else {
+        let runs = base64::find(entry);
+        if runs.is_empty() {
             return false;
-        };
+        }
         self.text.push(BASE64);
-        self.text
-            .extend_from_slice(entry.get(..before).unwrap_or_default());
+        base64::cut(entry, &runs, &mut self.text, &mut self.binary);
         self.text.push(b'\n');
-        bytes::put_len(&mut self.binary, bytes.len());
-        self.binary.extend_from_slice(&bytes);
         true
     }
 
@@ -253,7 +362,7 @@ impl Store {
             .map(|&number| self.entries.get(number))
             .enumerate()
         {
-            let Some(entry) = entry.filter(|entry| base64::split(entry).is_none()) else {
+            let Some(entry) = entry.filter(|entry| base64::find(entry).is_empty()) else {
                 roots.push(at);
                 continue;
             };
@@ -420,31 +529,96 @@ mod tests {
         let mut store = Store::default();
         let image = format!("\"data:image/png;base64,{}\"", "aGk1".repeat(20)).into_bytes();
         let bare = format!("\"{}\"", "aGk1".repeat(16)).into_bytes();
-        for value in [&string('a', 70), &image, &bare] {
+        let png = format!("iVBORw0KGgoAAAAN{}", "aGk1".repeat(16));
+        let gif = format!("R0lGODlhAQABAIAA{}", "aGk1".repeat(16));
+        let escaped = format!("\"[{{\\\"a\\\":\\\"{png}\\\"}}, {gif}]\"").into_bytes();
+        let jpeg = format!("/9j/4AAQSkZJRgAB{}", "aGk1".repeat(16));
+        let webp = format!("UklGRiQAAABXRUJQ{}", "aGk1".repeat(16));
+        let both = format!("\"{jpeg} {webp}\"").into_bytes();
+        for value in [&string('a', 70), &image, &bare, &escaped, &both] {
             store.reference(value);
         }
         assert_eq!(
             store.base64(),
             Base64 {
-                strings: 2,
-                text_bytes: 80 + 64,
-                binary_bytes: 60 + 48,
+                strings: 4,
+                text_bytes: 80 + 64 + 4 * 80,
+                binary_bytes: 60 + 48 + 4 * 60,
+                png: 1,
+                jpeg: 1,
+                gif: 1,
+                webp: 1,
             }
         );
+        let bytes = |text: &str| {
+            base64::find(format!("\"{text}\"").as_bytes())
+                .pop()
+                .unwrap()
+        };
+        for (format, text) in [
+            (Format::Png, &png),
+            (Format::Jpeg, &jpeg),
+            (Format::Webp, &webp),
+        ] {
+            let images: Vec<Vec<u8>> = store.images(format).collect();
+            assert_eq!(images, [bytes(text).binary], "{format:?}");
+        }
         let (text, binary) = store.encode();
-        assert_eq!(binary.len(), 1 + 60 + 1 + 48);
+        assert_eq!(binary.len(), 4 + 60 + 4 + 48 + 2 * (1 + 2 * 3 + 60 + 60));
         assert!(text.starts_with(&string('a', 70)));
-        assert!(text.ends_with(b"\n\x01\"\n"));
-        let back = Store::decode(&text, &binary).unwrap();
+        assert!(text.ends_with(b"\n\x01\"\"\n\x01\"[{\\\"a\\\":\\\"\\\"}, ]\"\n\x01\" \"\n"));
+        let back = Store::decode(&text, &binary, &mut Timer::off()).unwrap();
         assert_eq!(back, store);
-        assert_eq!(Store::decode(b"", b""), Some(Store::default()));
+        assert_eq!(
+            Store::decode(b"", b"", &mut Timer::off()),
+            Some(Store::default())
+        );
         for (text, binary) in [
             (&b"\"x\""[..], &b""[..]),
             (b"\x01\"\n", b""),
             (b"\x01\"\n", b"\x05ab"),
             (b"\"x\"\n", b"\x00"),
         ] {
-            assert_eq!(Store::decode(text, binary), None, "{text:?} {binary:?}");
+            assert_eq!(
+                Store::decode(text, binary, &mut Timer::off()),
+                None,
+                "{text:?} {binary:?}"
+            );
+        }
+    }
+
+    /// With line numbers taken out, an entry with base64 keeps it as binary too, an entry
+    /// without numbers is described by one byte 0, and the store comes back; a description
+    /// that is broken, missing or left over is refused.
+    #[test]
+    fn line_numbers_are_taken_out_of_every_entry_and_put_back() {
+        let view: Vec<String> = (1..=4)
+            .map(|line| format!("{line}\\tline {line} of a file"))
+            .collect();
+        let view = quoted(view.join("\\n").as_bytes());
+        let image = format!(
+            "\"{}\\n1\\tA\\n2\\tB\\n3\\tC\"",
+            "iVBORw0KGgoAAAAN".repeat(70)
+        );
+        let store = store_of(&[view, quoted(&letters(80, 1)), image.into_bytes()]);
+        let (text, binary, lines) = store.encode_lines();
+        assert_eq!(lines[0], 1);
+        assert_eq!(
+            text.split(|&byte| byte == b'\n').nth(1),
+            Some(&quoted(&letters(80, 1))[..])
+        );
+        assert_eq!(text.split(|&byte| byte == b'\n').nth(2).unwrap()[0], BASE64);
+        assert_ne!(binary, Vec::<u8>::new());
+        let back = Store::decode_lines(&text, &binary, &lines, &mut Timer::off()).unwrap();
+        assert_eq!(back, store);
+        let mut longer = lines.clone();
+        longer.push(0);
+        for lines in [&lines[..lines.len().saturating_sub(1)], &longer, b"\x09"] {
+            assert_eq!(
+                Store::decode_lines(&text, &binary, lines, &mut Timer::off()),
+                None,
+                "{lines:?}"
+            );
         }
     }
 
@@ -455,6 +629,23 @@ mod tests {
         for record in [&b"\x001"[..], b"\x00", b"\x00x", b"\x00\xff", b"\x00-1"] {
             assert_eq!(store.value(record), None, "{record:?}");
         }
+    }
+
+    /// Skipped entries hold nothing and are not found by a hash; skipping to a number the store
+    /// has reached already changes nothing.
+    #[test]
+    fn skipped_entries_hold_nothing() {
+        let mut store = Store::default();
+        let a = string('a', 80);
+        store.reference(&a);
+        store.skip_to(3);
+        assert_eq!(store.len(), 3);
+        assert_eq!(store.value(b"\x002"), Some(&b""[..]));
+        assert_eq!(store.reference(&a), Some(b"\x000".to_vec()));
+        store.skip_to(1);
+        assert_eq!(store.len(), 3);
+        let b = string('b', 80);
+        assert_eq!(store.reference(&b), Some(b"\x003".to_vec()));
     }
 
     /// A long string as written: `body` between quotes.
@@ -513,7 +704,7 @@ mod tests {
         assert_eq!(copies.first(), Some(&2));
         assert_eq!(Store::decode_deltas(&text, &binary, &copies), Some(store));
         // Prototype 1 knows no deltas.
-        assert_eq!(Store::decode(&text, &binary), None);
+        assert_eq!(Store::decode(&text, &binary, &mut Timer::off()), None);
     }
 
     /// A delta that refers to itself or to an entry before the first, a delta without copies

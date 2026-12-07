@@ -1,0 +1,93 @@
+{
+  "tools": [
+    {
+      "name": "zstd -19 --long=31",
+      "version": "zstd -qV",
+      "threads": 1,
+      "files": "all",
+      "pack": "zstd -q -19 --long=31 -T\"$THREADS\" \"$IN\" -o \"$OUT\"",
+      "unpack": "zstd -q -d --long=31 \"$IN\" -o \"$OUT\"",
+      "search": "rm -f \"$OUT.failed\"; { zstd -q -d -c --long=31 \"$IN\" || : > \"$OUT.failed\"; } | { grep -F -c error; test $? -le 1; } > \"$OUT\" && test ! -e \"$OUT.failed\""
+    },
+    {
+      "name": "zstd -3 --long=31",
+      "version": "zstd -qV",
+      "threads": 1,
+      "files": "all",
+      "pack": "zstd -q -3 --long=31 -T\"$THREADS\" \"$IN\" -o \"$OUT\"",
+      "unpack": "zstd -q -d --long=31 \"$IN\" -o \"$OUT\""
+    },
+    {
+      "name": "zstd -9 --long=31",
+      "version": "zstd -qV",
+      "threads": 1,
+      "files": "all",
+      "pack": "zstd -q -9 --long=31 -T\"$THREADS\" \"$IN\" -o \"$OUT\"",
+      "unpack": "zstd -q -d --long=31 \"$IN\" -o \"$OUT\""
+    },
+    {
+      "name": "bsc -b1024 -e2",
+      "version": "bsc 2>&1 || :",
+      "threads": 1,
+      "files": "all",
+      "pack": "bsc e \"$IN\" \"$OUT\" -b1024 -e2",
+      "unpack": "bsc d \"$IN\" \"$OUT\""
+    },
+    {
+      "name": "bench proto, zstd -19 per stream",
+      "version": "bench --version",
+      "threads": 1,
+      "files": "all",
+      "pack": "bench proto pack --prototype fields-zstd --streams \"$STREAMS\" \"$IN\" \"$OUT\"",
+      "unpack": "bench proto unpack --prototype fields-zstd \"$IN\" \"$OUT\""
+    },
+    {
+      "name": "bench proto, zstd -3 per stream",
+      "version": "bench --version",
+      "threads": 1,
+      "files": "all",
+      "pack": "bench proto pack --prototype fields-zstd --level 3 --streams \"$STREAMS\" \"$IN\" \"$OUT\"",
+      "unpack": "bench proto unpack --prototype fields-zstd \"$IN\" \"$OUT\""
+    },
+    {
+      "name": "bench proto, zstd -9 per stream",
+      "version": "bench --version",
+      "threads": 1,
+      "files": "all",
+      "pack": "bench proto pack --prototype fields-zstd --level 9 --streams \"$STREAMS\" \"$IN\" \"$OUT\"",
+      "unpack": "bench proto unpack --prototype fields-zstd \"$IN\" \"$OUT\""
+    },
+    {
+      "name": "bench proto, zstd -19 per stream, line numbers out",
+      "version": "bench --version",
+      "threads": 1,
+      "files": "all",
+      "pack": "bench proto pack --prototype fields-zstd --transforms line-numbers --streams \"$STREAMS\" \"$IN\" \"$OUT\"",
+      "unpack": "bench proto unpack --prototype fields-zstd \"$IN\" \"$OUT\""
+    },
+    {
+      "name": "bench proto, zstd -9 per stream, line numbers out",
+      "version": "bench --version",
+      "threads": 1,
+      "files": "all",
+      "pack": "bench proto pack --prototype fields-zstd --level 9 --transforms line-numbers --streams \"$STREAMS\" \"$IN\" \"$OUT\"",
+      "unpack": "bench proto unpack --prototype fields-zstd \"$IN\" \"$OUT\""
+    },
+    {
+      "name": "bench proto, zstd -9 per stream, store bsc",
+      "version": "bench --version",
+      "threads": 1,
+      "files": "all",
+      "pack": "bench proto pack --prototype fields-zstd --level 9 --store-coder bsc --streams \"$STREAMS\" \"$IN\" \"$OUT\"",
+      "unpack": "bench proto unpack --prototype fields-zstd \"$IN\" \"$OUT\""
+    },
+    {
+      "name": "bench proto, zstd -9 per stream, line numbers out, store bsc",
+      "version": "bench --version",
+      "threads": 1,
+      "files": "all",
+      "pack": "bench proto pack --prototype fields-zstd --level 9 --transforms line-numbers --store-coder bsc --streams \"$STREAMS\" \"$IN\" \"$OUT\"",
+      "unpack": "bench proto unpack --prototype fields-zstd \"$IN\" \"$OUT\""
+    }
+  ]
+}

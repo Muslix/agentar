@@ -10,6 +10,22 @@
       "search": "rm -f \"$OUT.failed\"; { zstd -q -d -c --long=31 \"$IN\" || : > \"$OUT.failed\"; } | { grep -F -c error; test $? -le 1; } > \"$OUT\" && test ! -e \"$OUT.failed\""
     },
     {
+      "name": "zstd -3 --long=31",
+      "version": "zstd -qV",
+      "threads": 1,
+      "files": "all",
+      "pack": "zstd -q -3 --long=31 -T\"$THREADS\" \"$IN\" -o \"$OUT\"",
+      "unpack": "zstd -q -d --long=31 \"$IN\" -o \"$OUT\""
+    },
+    {
+      "name": "zstd -9 --long=31",
+      "version": "zstd -qV",
+      "threads": 1,
+      "files": "all",
+      "pack": "zstd -q -9 --long=31 -T\"$THREADS\" \"$IN\" -o \"$OUT\"",
+      "unpack": "zstd -q -d --long=31 \"$IN\" -o \"$OUT\""
+    },
+    {
       "name": "xz -9e",
       "version": "xz -V",
       "threads": 1,
@@ -186,6 +202,26 @@
       "files": "all",
       "pack": "bench proto pack --prototype fields-cm --streams \"$STREAMS\" \"$IN\" \"$OUT\"",
       "unpack": "bench proto unpack --prototype fields-cm \"$IN\" \"$OUT\""
+    },
+    {
+      "name": "bench proto archive, zstd -19 per stream",
+      "version": "bench --version",
+      "threads": 1,
+      "files": "all",
+      "append": "cd \"$ROOT\" && bench proto append --prototype fields-zstd \"$ARCHIVE\" \"$NAME\"",
+      "unpack_archive": "bench proto unpack-archive \"$ARCHIVE\" \"$OUT\"",
+      "fetch": "bench proto fetch --read \"$READ\" \"$ARCHIVE\" \"$NAME\" \"$OUT\"",
+      "search_archive": "bench proto search --count \"$OUT\" \"$ARCHIVE\" error"
+    },
+    {
+      "name": "bench proto archive, zstd -9 per stream",
+      "version": "bench --version",
+      "threads": 1,
+      "files": "all",
+      "append": "cd \"$ROOT\" && bench proto append --prototype fields-zstd --level 9 \"$ARCHIVE\" \"$NAME\"",
+      "unpack_archive": "bench proto unpack-archive \"$ARCHIVE\" \"$OUT\"",
+      "fetch": "bench proto fetch --read \"$READ\" \"$ARCHIVE\" \"$NAME\" \"$OUT\"",
+      "search_archive": "bench proto search --count \"$OUT\" \"$ARCHIVE\" error"
     }
   ]
 }

@@ -64,8 +64,9 @@ enum Command {
     /// or a Unix time in s, ms, µs or ns as a number); UUIDs; tool outputs (values of the
     /// fields that --formats names for the format of the line); other values. Every byte of a
     /// line that is not JSON (or nested deeper than 128 levels) counts as lines not JSON.
-    /// Base64 images (`"data":"..."` with 1000 or more base64 characters) are counted apart from
-    /// the classes, with their bytes and share.
+    /// Base64 images (runs of 1000 or more base64 characters, under any key, that decode to the
+    /// start of a PNG, JPEG, GIF or WebP file) are counted apart from the classes, with their
+    /// bytes and share.
     ///
     /// With --near-duplicates it sorts the long strings of each source instead, each source on
     /// its own: exact duplicates of an earlier long string, near duplicates by the difference to
@@ -89,8 +90,8 @@ enum Command {
     /// after unpacking, and whether a file that differs still holds the same JSON records; each
     /// tool gets the verdict yes, json-equal or no. A file that fails to pack or unpack on its
     /// own is counted as failed, and the other files are still measured. When the files hold
-    /// base64 images (`"data":"..."` with 1000 or more base64 characters), every tool is measured
-    /// again on the files with every image emptied to `"data":""`.
+    /// base64 images (as in `analyze`), every tool is measured again on the files with every
+    /// image emptied: its base64 characters left out, so `"data":"..."` becomes `"data":""`.
     ///
     /// Writes results/<DATE>-<TESTSET>/values.json and values.md and prints the Markdown table.
     /// Next to them it writes analysis.json and analysis.md, what `bench analyze --json` and

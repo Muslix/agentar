@@ -18,6 +18,12 @@ scripts/bench-image.sh --run <testset> --tools <file>  # the same with the list 
 The first build compiles OpenZL and xgboost and takes several minutes; later builds come from
 Docker's cache. The image is for amd64.
 
+The image also holds three tools that repack images losslessly: preflate-rs (its container, with
+a small command line tool from this repository), Lepton and the JPEG XL tools. They are not in
+the built-in list: they run on the images taken out of the logs, with their own lists
+([analysis.md](analysis.md#lossless-image-recompression),
+[ADR 0039](adr/0039-image-recompressors-measured-on-the-images-of-the-logs.md)).
+
 The image also holds paq8px, a context-mixing compressor, which is not in the built-in list of
 `bench run`: it packs and unpacks a few kilobytes per second on one core, so it is only for a
 measurement on a small sample ([ADR 0023](adr/0023-stronger-text-compressors-in-the-bar.md)), with
@@ -44,6 +50,7 @@ license: they are run, never linked into agentar or copied into this repository.
 | OpenZL submodule lz4 | v1.10.0 | commit `ebb370ca83af193212df4dcbadcc5d87bc0de2f0`, recorded by the OpenZL commit | <https://github.com/lz4/lz4/tree/ebb370ca83af193212df4dcbadcc5d87bc0de2f0> | BSD-2-Clause (library) |
 | OpenZL submodule xgboost | v3.1.0 | commit `ccb511768e13d1670c10be07dea89d0edca138f3`, recorded by the OpenZL commit; its submodules dmlc-core `8986b0598df709117570984571476c3614f55724` and gputreeshap `40eae8c4c45974705f8053e4d3d05b88e3cfaefd` | <https://github.com/dmlc/xgboost/tree/ccb511768e13d1670c10be07dea89d0edca138f3> | Apache-2.0 |
 | clp-s (package clp-core) | 0.14.1-1 | release package `clp-core_0.14.1-1_amd64.deb`, SHA-256 `b04653c8e4ccc6fcdbda37e1d8f626e2d0e9af2b8b54fa6dc00c629871a47a7f` | <https://github.com/y-scope/clp/releases/tag/v0.14.1> | Apache-2.0 (bundles its own shared libraries) |
+| JPEG XL tools (package libjxl-tools) | 0.11.2-0.1~deb13u3 (upstream 0.11.2) | Debian package version, from the snapshot; the commands are `cjxl` and `djxl` | <https://snapshot.debian.org/package/jpeg-xl/0.11.2-0.1~deb13u3/> | BSD-3-Clause |
 | GNU time | 1.9-0.2 | Debian package version, from the snapshot; `/usr/bin/time -f %M` reports the peak memory in KiB | <https://snapshot.debian.org/package/time/1.9-0.2/> | GPL-3.0-or-later |
 | curl | 8.14.1-2+deb13u7 | Debian package version, from the snapshot; downloads the test sets for `bench fetch` ([ADR 0011](adr/0011-bench-fetch-with-curl-and-a-lock-file.md), [ADR 0016](adr/0016-one-command-per-step-in-the-image.md)) | <https://snapshot.debian.org/package/curl/8.14.1-2%2Bdeb13u7/> | curl (MIT-style) |
 | ca-certificates | 20250419+deb13u1 | Debian package version, from the snapshot; the CA certificates curl checks HTTPS against | <https://snapshot.debian.org/package/ca-certificates/20250419%2Bdeb13u1/> | MPL-2.0 (certificates), GPL-2.0-or-later (scripts) |
@@ -54,6 +61,14 @@ of a pinned image on the same Debian release:
 | Tool | Version | Pinned by | Source | License |
 | --- | --- | --- | --- | --- |
 | Rust image (build stage only) | Rust 1.100.1, Debian 13 (trixie) slim | digest `sha256:391b75c3f92c9be38199a8c5b93a4e05394f1b33e288aac99f327706f918a578` (retrieved as `rust:1-slim`); `RUSTUP_TOOLCHAIN` keeps rust-toolchain.toml from downloading another compiler; crates from `Cargo.lock` | <https://hub.docker.com/_/rust> | MIT OR Apache-2.0 (Rust) |
+
+The two image tools written in Rust are built in a stage of their own with the same Rust image,
+each with the crates of its own `Cargo.lock` at the pinned commit:
+
+| Tool | Version | Pinned by | Source | License |
+| --- | --- | --- | --- | --- |
+| preflate-rs (`preflate-container`) | 0.8.0 (not released yet) | commit `4c1c8332eac4dd2b19fbd083907cab080cb017de`; the empty `container/src/main.rs` is replaced by [`bench/image/preflate-container.rs`](../bench/image/preflate-container.rs), which packs and unpacks one file with the container at its default settings and zstd level 9 | <https://github.com/microsoft/preflate-rs/tree/4c1c8332eac4dd2b19fbd083907cab080cb017de> | Apache-2.0 |
+| lepton_jpeg_rust (`lepton_jpeg_util`) | 0.5.9 | commit `ce9584042c4c23abd40e71af21f74992458b29d2` (tag v0.5.9) | <https://github.com/microsoft/lepton_jpeg_rust/releases/tag/v0.5.9> | Apache-2.0 |
 
 Only the build stages have a compiler: `build-essential`, `cmake`, `git`, `curl` and
 `ca-certificates` from the same snapshot, and `zlib1g-dev` in the stage of paq8px. The image itself has the tools above and their
@@ -72,7 +87,8 @@ CRLF line and no final newline. Each tool packs and unpacks both, the dictionari
 OpenZL compressors are trained on invented samples, and the output says whether each file came
 back byte-identical. A tool that fails is red, and so is a byte compressor (zstd, xz, brotli,
 bsc, 7-Zip, zpaq, paq8px) changing a byte; for OpenZL and clp-s "differs" is a result, not an
-error. `scripts/ci.sh tests` runs the same script with
+error. The image tools are not in it: they take images, and `bench run` checks them file by
+file on the images of the logs. `scripts/ci.sh tests` runs the same script with
 stand-ins for the tools (no Docker), so its logic is checked on every change.
 
 Result on 2026-12-04:

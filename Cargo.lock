@@ -93,6 +93,7 @@ dependencies = [
  "brotli",
  "clap",
  "lzma-rust2",
+ "memchr",
  "proptest",
  "serde",
  "serde_json",

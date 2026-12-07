@@ -5,8 +5,8 @@
 //! returns), they have the same number of lines and each pair of lines is byte-identical or
 //! both lines parse as JSON and give the same value. Values compare as `serde_json` reads them:
 //! object keys in any order (a key given twice keeps its last value), strings after decoding
-//! escapes, integers exactly up to 64 bits, other numbers as 64-bit floats (`1.50` equals
-//! `1.5`, `1e5` equals `100000.0`, `-1` does not equal `18446744073709551615`). A carriage
+//! escapes, integers exactly up to 64 bits, other numbers as the nearest 64-bit float (`1.50`
+//! equals `1.5`, `1e5` equals `100000.0`, `-1` does not equal `18446744073709551615`). A carriage
 //! return before the newline and a missing final newline do not count where both lines parse
 //! as JSON; lines that do not must be byte-identical, including those.
 

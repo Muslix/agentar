@@ -7,8 +7,9 @@
 # request. The one planned raise is `clippy::disallowed_methods`, one per read of the clock or
 # the environment in the edge module of a binary, named in the pull request.
 
-# bench/src/run/exec.rs, the edge of `bench run`: the clock is read once per measured command
-# (Instant::now) and once for the date of the results directory (SystemTime::now).
+# bench/src/run/exec.rs, the edge of `bench run`: the clock is read by its stopwatch, for every
+# measured command and for `bench proto --timings` (Instant::now), and once for the date of the
+# results directory (SystemTime::now).
 # lm-spike/src/main.rs, the edge of the LP-52 spike: the clock is read once to time the
 # measurement (Instant::now).
 clippy::disallowed_methods 3

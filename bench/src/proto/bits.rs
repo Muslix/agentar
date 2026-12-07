@@ -38,7 +38,8 @@ pub struct Bits {
     pub cm: StreamBytes,
 }
 
-/// Every kind, in the order of [`StreamBytes::list`].
+/// Every kind prototype 1 splits into without transforms, in the order of
+/// [`StreamBytes::list`].
 const ALL: [Kind; 7] = [
     Kind::Skeleton,
     Kind::Values,
@@ -55,7 +56,7 @@ type Named = Vec<(Vec<u8>, Vec<u8>)>;
 /// Codes every stream of `input` that has bytes with both, and counts. Fails when the coder
 /// does not give a stream back byte for byte.
 pub fn bits(input: &[u8]) -> io::Result<Bits> {
-    let mut compressor = pack::compressor(&[])?;
+    let mut compressor = pack::compressor(&[], pack::LEVEL)?;
     let mut bits = Bits::default();
     let mut groups: [(Kind, Named); 7] = ALL.map(|kind| (kind, Vec::new()));
     let counted = pack::each_stream(input, |kind, name, stream| {
@@ -155,8 +156,8 @@ mod tests {
     fn every_stream_is_counted_once_by_its_kind() {
         let input = include_bytes!("../../fixtures/agent-c/timestamps-and-uuids.jsonl");
         let bits = bits(input).unwrap();
-        let [skeleton, values, store, codes, fallback, tar, index] = bits.streams.list();
-        assert_eq!((skeleton, index, tar, fallback), (1, 1, 0, 0));
+        let [skeleton, values, store, codes, fallback, tar, index, lines] = bits.streams.list();
+        assert_eq!((skeleton, index, tar, fallback, lines), (1, 1, 0, 0, 0));
         assert!(values > 1 && codes > 0 && store <= 2, "{bits:?}");
         let mut streams = Vec::new();
         pack::each_stream(input, |_, _, stream| {

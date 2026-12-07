@@ -38,17 +38,17 @@ pub struct Variant {
 
 /// Every context of ADR 0032, tables of up to 2^22 slots: `fields-cm`.
 pub const FULL: Variant = Variant {
-    magic: b"agentar-cm-1\n",
+    magic: b"agentar-cm-2\n",
     settings: cm::FULL,
 };
 /// Tables of up to 2^18 slots: `fields-cm-small`.
 pub const SMALL: Variant = Variant {
-    magic: b"agentar-cm-small-1\n",
+    magic: b"agentar-cm-small-2\n",
     settings: cm::SMALL,
 };
 /// Only the orders and the match model: `fields-cm-orders`.
 pub const ORDERS: Variant = Variant {
-    magic: b"agentar-cm-orders-1\n",
+    magic: b"agentar-cm-orders-2\n",
     settings: cm::ORDERS,
 };
 
@@ -221,7 +221,7 @@ mod tests {
         let archive = tar(&FIXTURES);
         let packed = pack(&archive, FULL).unwrap();
         assert!(packed.bytes.len() < archive.len() / 4);
-        let [skeleton, values, store, codes, _, tar_bytes, index] = packed.streams.list();
+        let [skeleton, values, store, codes, _, tar_bytes, index, _] = packed.streams.list();
         assert!(
             [skeleton, values, store, codes, tar_bytes, index]
                 .iter()
@@ -239,19 +239,19 @@ mod tests {
         let hex: Vec<String> = packed.iter().map(|byte| format!("{byte:02x}")).collect();
         assert_eq!(
             hex.concat(),
-            "6167656e7461722d636d2d310a0e0cffd9f0b3a7071bd8747a48b50000000b050b975a0b7f17a9bc92e867c905e9182221020100010001000100"
+            "6167656e7461722d636d2d320a0e0cffd9f0b3a7071bd8747a48b50000000b050b975a0b7f17a9bc92e867c905e9182221020100010001000100"
         );
     }
 
     #[test]
     fn the_variants_differ_in_their_magic() {
         let packed = pack(FIXTURES[0], SMALL).unwrap().bytes;
-        assert!(packed.starts_with(b"agentar-cm-small-1\n"));
+        assert!(packed.starts_with(b"agentar-cm-small-2\n"));
         for other in [FULL, ORDERS] {
             assert!(unpack(&packed, other).is_err());
         }
         let orders = pack(FIXTURES[0], ORDERS).unwrap().bytes;
-        assert!(orders.starts_with(b"agentar-cm-orders-1\n"));
+        assert!(orders.starts_with(b"agentar-cm-orders-2\n"));
     }
 
     #[test]
@@ -276,7 +276,7 @@ mod tests {
             );
         };
         refused(b"");
-        refused(b"agentar-cm-2\n");
+        refused(b"agentar-cm-1\n");
         // Cut off in the lengths, in the coded bytes, or with bytes left over.
         refused(&packed[..FULL.magic.len().wrapping_add(1)]);
         refused(&packed[..packed.len().wrapping_sub(1)]);

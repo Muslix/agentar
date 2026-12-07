@@ -13,7 +13,9 @@ use serde::{Deserialize, Serialize};
 
 use super::codes::{self, Codes, Kind, Reader};
 use super::json;
+use super::search::Text;
 use super::store::{self, Store};
+use super::timings::{Step, Timer};
 
 /// A file split into streams, with the BLAKE3 of the original to check the way back.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -56,6 +58,15 @@ impl Streams {
     /// refuses goes to the fallback unchanged; a skeleton is never empty, so an empty skeleton
     /// record marks it. Long strings go to `store`, which may hold strings of other files.
     pub fn split(file: &[u8], store: &mut Store) -> Self {
+        Self::split_timed(file, store, &mut Timer::off())
+    }
+
+    /// [`Self::split`], timed by `timer`: the BLAKE3 of `file` as [`Step::Checksum`], every
+    /// line and the streams of its values as [`Step::Split`], long strings as [`Step::Store`]
+    /// and every other value as [`Step::Codes`], whether it has a code or not.
+    pub fn split_timed(file: &[u8], store: &mut Store, timer: &mut Timer) -> Self {
+        let checksum = blake3::hash(file);
+        timer.lap(Step::Checksum);
         let mut streams = Self {
             skeletons: Vec::new(),
             fallback: Vec::new(),
@@ -69,14 +80,14 @@ impl Streams {
             timestamps: 0,
             uuids: 0,
             code_saved_bytes: 0,
-            checksum: blake3::hash(file),
+            checksum,
         };
         for line in records(file) {
             streams.lines = streams.lines.saturating_add(1);
             if let Some(split) = json::split(line) {
                 streams.skeletons.extend_from_slice(&split.skeleton);
                 for (path, value) in split.values {
-                    streams.push(path, value, store);
+                    streams.push(path, value, store, timer);
                 }
             } else {
                 streams.fallback_lines = streams.fallback_lines.saturating_add(1);
@@ -85,20 +96,24 @@ impl Streams {
             }
             streams.skeletons.push(b'\n');
         }
+        timer.lap(Step::Split);
         streams
     }
 
     /// Adds `value` to the stream of `path`: a long string as its reference into `store`, a
     /// UUID or timestamp as its code.
-    fn push(&mut self, path: Vec<u8>, value: &[u8], store: &mut Store) {
+    fn push(&mut self, path: Vec<u8>, value: &[u8], store: &mut Store, timer: &mut Timer) {
         let stream = self.values.entry(path).or_default();
+        timer.lap(Step::Split);
         let codes_before = stream.codes.len();
         if let Some(reference) = store.reference(value) {
+            timer.lap(Step::Store);
             stream.text.extend_from_slice(&reference);
             self.long_strings = self.long_strings.saturating_add(1);
             let saved = value.len().saturating_sub(reference.len());
             self.referenced_bytes = self.referenced_bytes.saturating_add(len_u64(saved));
         } else if let Some(record) = stream.codes.encode(value) {
+            timer.lap(Step::Codes);
             stream.text.extend_from_slice(&record);
             let count = match codes::kind(&record) {
                 Some(Kind::Timestamp) => &mut self.timestamps,
@@ -112,6 +127,7 @@ impl Streams {
                 .saturating_sub(code);
             self.code_saved_bytes = self.code_saved_bytes.saturating_add(len_u64(saved));
         } else {
+            timer.lap(Step::Codes);
             stream.text.extend_from_slice(value);
         }
         stream.text.push(b'\n');
@@ -121,6 +137,12 @@ impl Streams {
     /// stream ends too early, a skeleton is broken, a reference names no entry or a code is
     /// broken.
     pub fn rebuild(&self, store: &Store) -> Option<Vec<u8>> {
+        self.rebuild_timed(store, &mut Timer::off())
+    }
+
+    /// [`Self::rebuild`], timed by `timer`: every value from a code as [`Step::Codes`], the
+    /// rest, other values taken from the store or as written too, as [`Step::Join`].
+    pub fn rebuild_timed(&self, store: &Store, timer: &mut Timer) -> Option<Vec<u8>> {
         let mut out = Vec::with_capacity(usize::try_from(self.bytes).unwrap_or_default());
         let mut fallback = records(&self.fallback);
         let mut values: BTreeMap<&[u8], _> = self
@@ -139,7 +161,9 @@ impl Streams {
             } else {
                 let line = json::fill(skeleton, |path| {
                     let (records, codes) = values.get_mut(path)?;
-                    value(records.next()?, store, codes)
+                    let record = records.next()?;
+                    timer.lap(Step::Join);
+                    value(record, store, codes, timer)
                 })?;
                 out.extend_from_slice(&line);
             }
@@ -148,6 +172,7 @@ impl Streams {
         if self.unterminated {
             out.pop();
         }
+        timer.lap(Step::Join);
         Some(out)
     }
 
@@ -156,6 +181,43 @@ impl Streams {
     pub fn bit_exact(&self, store: &Store) -> bool {
         self.rebuild(store)
             .is_some_and(|file| blake3::hash(&file) == self.checksum)
+    }
+
+    /// The lines of the file and how many of them hold `text` as [`search`](super::search)
+    /// counts it, told without rebuilding a line: the skeletons name the path of each value, a
+    /// value is looked at as its value stream holds it, a long string by `found`, which tells
+    /// for every entry of the store whether it holds `text`, and a UUID or timestamp decoded
+    /// from its code. `None` when a stream ends too early, a skeleton or a code is broken, or
+    /// a reference names no entry of `found`.
+    pub fn search(&self, text: &Text, found: &[bool]) -> Option<(u64, u64)> {
+        let mut fallback = records(&self.fallback);
+        let mut values: BTreeMap<&[u8], _> = self
+            .values
+            .iter()
+            .map(|(path, stream)| {
+                (
+                    path.as_slice(),
+                    (records(&stream.text), stream.codes.reader()),
+                )
+            })
+            .collect();
+        let (mut lines, mut matching) = (0_u64, 0_u64);
+        for skeleton in records(&self.skeletons) {
+            let hit = if skeleton.is_empty() {
+                text.in_line(fallback.next()?)
+            } else {
+                let mut hit = false;
+                json::holes(skeleton, |path| {
+                    let (records, codes) = values.get_mut(path)?;
+                    hit |= holds(records.next()?, text, found, codes)?;
+                    Some(())
+                })?;
+                hit
+            };
+            lines = lines.saturating_add(1);
+            matching = matching.saturating_add(u64::from(hit));
+        }
+        Some((lines, matching))
     }
 
     /// The entry numbers of the store that each value stream refers to, path by path, each in
@@ -282,10 +344,20 @@ pub struct Counts {
     pub dedup_saved_bytes: i64,
     /// Stored strings that hold base64 ([`base64`](super::base64)).
     pub base64_strings: u64,
-    /// Their base64, without quotes and `data:` prefix: the bytes before unpacking.
+    /// Their base64 as written, without the text around it: the bytes before unpacking.
     pub base64_bytes: u64,
     /// The bytes that base64 decodes to: after unpacking, as the store keeps them.
     pub base64_binary_bytes: u64,
+    /// Pieces of that base64 that decode to a PNG, JPEG, GIF or WebP file, per format. Results
+    /// written before they were counted read as 0.
+    #[serde(default)]
+    pub base64_png: u64,
+    #[serde(default)]
+    pub base64_jpeg: u64,
+    #[serde(default)]
+    pub base64_gif: u64,
+    #[serde(default)]
+    pub base64_webp: u64,
 }
 
 impl Counts {
@@ -300,6 +372,10 @@ impl Counts {
             base64_strings: base64.strings,
             base64_bytes: base64.text_bytes,
             base64_binary_bytes: base64.binary_bytes,
+            base64_png: base64.png,
+            base64_jpeg: base64.jpeg,
+            base64_gif: base64.gif,
+            base64_webp: base64.webp,
             ..Self::default()
         }
     }
@@ -326,6 +402,10 @@ impl Counts {
             (&mut self.base64_strings, other.base64_strings),
             (&mut self.base64_bytes, other.base64_bytes),
             (&mut self.base64_binary_bytes, other.base64_binary_bytes),
+            (&mut self.base64_png, other.base64_png),
+            (&mut self.base64_jpeg, other.base64_jpeg),
+            (&mut self.base64_gif, other.base64_gif),
+            (&mut self.base64_webp, other.base64_webp),
         ] {
             *sum = sum.saturating_add(value);
         }
@@ -335,13 +415,35 @@ impl Counts {
     }
 }
 
-/// The value a record of a value stream stands for: decoded from the code stream of its path,
-/// taken from the store, or the record itself.
-fn value<'a>(record: &'a [u8], store: &'a Store, codes: &mut Reader) -> Option<Cow<'a, [u8]>> {
+/// The value a record of a value stream stands for: decoded from the code stream of its path
+/// (timed as [`Step::Codes`]), taken from the store, or the record itself (counted with the
+/// next lap, [`Step::Join`]).
+fn value<'a>(
+    record: &'a [u8],
+    store: &'a Store,
+    codes: &mut Reader,
+    timer: &mut Timer,
+) -> Option<Cow<'a, [u8]>> {
     if codes::kind(record).is_some() {
-        codes.decode(record).map(Cow::Owned)
+        let value = codes.decode(record).map(Cow::Owned);
+        timer.lap(Step::Codes);
+        value
     } else {
         store.value(record).map(Cow::Borrowed)
+    }
+}
+
+/// Whether the value a record of a value stream stands for holds `text` ([`Text::in_value`]):
+/// a long string as `found` tells for its entry, a UUID or timestamp decoded from `codes`,
+/// every other value as the record holds it. `None` when a reference names no entry of
+/// `found` or a code is broken.
+fn holds(record: &[u8], text: &Text, found: &[bool], codes: &mut Reader) -> Option<bool> {
+    if let Some(entry) = store::referenced(record) {
+        found.get(entry).copied()
+    } else if codes::kind(record).is_some() {
+        codes.decode(record).map(|value| text.in_value(&value))
+    } else {
+        Some(text.in_value(record))
     }
 }
 
@@ -447,6 +549,10 @@ mod tests {
                 base64_strings: 0,
                 base64_bytes: 0,
                 base64_binary_bytes: 0,
+                base64_png: 0,
+                base64_jpeg: 0,
+                base64_gif: 0,
+                base64_webp: 0,
             }
         );
         let mut sum = counts;

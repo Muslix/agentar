@@ -39,6 +39,25 @@ pub struct Values {
     /// without images are then the files themselves.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub runs_without_images: Vec<Run>,
+    /// The opaque base64 in the files (base64 that is not an image, see `analyze::opaque`) and
+    /// the baseline measured without it. Absent in a `values.json` written before it was
+    /// counted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub opaque_base64: Option<Opaque>,
+    /// The runs these values were merged from by `bench report --merge`, in the order given.
+    /// Empty, and absent from `values.json`, for the values of one `bench run`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub merged: Vec<Source>,
+}
+
+/// One run that merged values come from: its directory, its day, its machine and the runs taken
+/// from it, as `<tool> (<mode>)`.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+pub struct Source {
+    pub run: String,
+    pub date: String,
+    pub machine: Machine,
+    pub taken: Vec<String>,
 }
 
 /// The base64 images of the test set: of all files and of the measure split.
@@ -46,6 +65,19 @@ pub struct Values {
 pub struct Images {
     pub all: Found,
     pub measure: Found,
+}
+
+/// The opaque base64 of the test set: of all files and of the measure split, and the runs of
+/// the baseline without it.
+#[derive(Debug, Default, Deserialize, Serialize)]
+pub struct Opaque {
+    pub all: Found,
+    pub measure: Found,
+    /// The runs of the baseline again, in the order of `runs`, on the files with every image and
+    /// every opaque base64 string left out. Empty, and absent from `values.json`, when the files
+    /// hold no opaque base64: those files are then the files without images.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub runs: Vec<Run>,
 }
 
 /// The machine the run measured on.
@@ -60,7 +92,7 @@ pub struct Machine {
 }
 
 /// How the test set was split for training.
-#[derive(Debug, Deserialize, Serialize)]
+#[derive(Debug, PartialEq, Eq, Deserialize, Serialize)]
 pub struct SplitInfo {
     pub seed: String,
     pub measure_percent: usize,
@@ -96,9 +128,20 @@ pub struct ToolInfo {
     pub files: Files,
     pub modes: Vec<Mode>,
     pub train: Option<String>,
+    /// Empty for a tool that only appends.
     pub pack: String,
     pub unpack: String,
     pub search: Option<String>,
+    /// The commands of the mode appended; absent for a tool without them and in a
+    /// `values.json` written before they were measured.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub append: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unpack_archive: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fetch: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub search_archive: Option<String>,
 }
 
 /// Whether a tool gave every file back: byte for byte, only as the same JSON records, or not.
@@ -214,6 +257,44 @@ pub struct Measured {
     pub failed_bytes: u64,
     /// Why the first of them failed.
     pub failure: Option<String>,
+    /// Mode appended: the smallest, the median and the largest file fetched one at a time from
+    /// the archive. Empty, and absent from `values.json`, in the other modes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fetched: Vec<Fetched>,
+}
+
+/// One file fetched from the archive of a run in mode appended, byte for byte.
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+pub struct Fetched {
+    /// Which file of the run it is.
+    pub file: Pick,
+    /// Its size.
+    pub original_bytes: u64,
+    pub seconds: f64,
+    pub peak_kib: u64,
+    /// The bytes the fetch read, as it wrote them to `$READ`.
+    pub read_bytes: u64,
+}
+
+/// A file of a run by its size: the files sorted by size, ties in path order, the first, the
+/// one in the middle (the lower one of two) and the last.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Pick {
+    Smallest,
+    Median,
+    Largest,
+}
+
+impl Pick {
+    /// The name as written in `values.json`.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Smallest => "smallest",
+            Self::Median => "median",
+            Self::Largest => "largest",
+        }
+    }
 }
 
 /// Pretty-printed `values.json`, with a final newline.
@@ -248,12 +329,115 @@ pub fn markdown(values: &Values) -> String {
             values.inputs_changed
         ),
         runs(&values.runs),
+        appended(values),
         values.proto.as_ref().map_or_else(String::new, prototype),
         values
             .images
             .map_or_else(String::new, |found| images(values, found)),
+        values
+            .opaque_base64
+            .as_ref()
+            .map_or_else(String::new, |opaque| opaque_base64(values, opaque)),
     ]
     .concat()
+}
+
+/// The commands of the tools that append and the files fetched from their archives; empty when
+/// no tool appends.
+fn appended(values: &Values) -> String {
+    let commands: Vec<Vec<String>> = values
+        .tools
+        .iter()
+        .filter(|tool| tool.append.is_some())
+        .map(|tool| {
+            let mut row = vec![table::cell(&tool.name)];
+            row.extend(
+                [
+                    &tool.append,
+                    &tool.unpack_archive,
+                    &tool.fetch,
+                    &tool.search_archive,
+                ]
+                .map(|text| command(text.as_deref().unwrap_or_default())),
+            );
+            row
+        })
+        .collect();
+    if commands.is_empty() {
+        return String::new();
+    }
+    let header = strings([
+        "tool",
+        "append",
+        "unpack_archive",
+        "fetch",
+        "search_archive",
+    ]);
+    let fetched: Vec<Vec<String>> = values
+        .runs
+        .iter()
+        .flat_map(|run| {
+            match &run.outcome {
+                Outcome::Measured(measured) => measured.fetched.as_slice(),
+                Outcome::Failed { .. } => &[],
+            }
+            .iter()
+            .map(move |fetched| fetched_row(run, fetched))
+        })
+        .collect();
+    let columns = strings([
+        "tool",
+        "file",
+        "original bytes",
+        "fetch s",
+        "fetch peak MiB",
+        "bytes read",
+    ]);
+    format!(
+        "\n## Appended\n\nThe files appended one by one in path order, the archive unpacked \
+         whole, three files fetched one at a time and the archive searched once.\n\n{}\n{}",
+        table::markdown(&header, &commands),
+        table::markdown(&columns, &fetched)
+    )
+}
+
+/// One file fetched from the archive of `run`.
+fn fetched_row(run: &Run, fetched: &Fetched) -> Vec<String> {
+    vec![
+        table::cell(&run.tool),
+        fetched.file.name().to_owned(),
+        fetched.original_bytes.to_string(),
+        table::seconds(fetched.seconds),
+        table::tenths(fetched.peak_kib, 1024),
+        fetched.read_bytes.to_string(),
+    ]
+}
+
+/// The opaque base64 of all files and of the measure split, and the runs of the baseline
+/// without it.
+fn opaque_base64(values: &Values, opaque: &Opaque) -> String {
+    let split = &values.split;
+    let all = split.train_bytes.saturating_add(split.measure_bytes);
+    let mut out = format!(
+        "\n## Opaque base64\n\nAll files: strings {}, bytes {} ({} of {} bytes). Measure split: \
+         strings {}, bytes {} ({} of {} bytes).\n",
+        opaque.all.strings,
+        opaque.all.bytes,
+        table::percent(opaque.all.bytes, all),
+        all,
+        opaque.measure.strings,
+        opaque.measure.bytes,
+        table::percent(opaque.measure.bytes, split.measure_bytes),
+        split.measure_bytes,
+    );
+    if !opaque.runs.is_empty() {
+        out.push_str(
+            "\n## Runs of the baseline without images and opaque base64\n\nThe runs of the \
+             baseline on the files with every image and every opaque base64 string emptied.\n\n",
+        );
+        out.push_str(&runs(&opaque.runs));
+    }
+    out
 }
 
 /// The base64 images of all files and of the measure split, and the runs without them.
@@ -274,8 +458,8 @@ fn images(values: &Values, images: Images) -> String {
     );
     if !values.runs_without_images.is_empty() {
         out.push_str(
-            "\n## Runs without images\n\nThe same runs on the files with every image emptied to \
-             `\"data\":\"\"`.\n\n",
+            "\n## Runs without images\n\nThe same runs on the files with every image emptied \
+             (its base64 characters left out).\n\n",
         );
         out.push_str(&runs(&values.runs_without_images));
     }
@@ -505,6 +689,7 @@ mod tests {
                 fallback: 20,
                 tar: 10,
                 index: 20,
+                line_numbers: 0,
             })),
             dictionary_bytes: 100,
             total_bytes: 1000,
@@ -522,6 +707,93 @@ mod tests {
             files_failed: 1,
             failed_bytes: 500,
             failure: Some("unpack: ended with exit status: 2".to_owned()),
+            fetched: Vec::new(),
+        }
+    }
+
+    /// A tool that only appends, with the commands of `bench proto`.
+    fn appending() -> ToolInfo {
+        ToolInfo {
+            name: "bench proto archive".to_owned(),
+            version: Some("bench 0.0.0".to_owned()),
+            bit_exact: Some(BitExact::Yes),
+            threads: 1,
+            files: Files::All,
+            modes: vec![Mode::Appended],
+            train: None,
+            pack: String::new(),
+            unpack: String::new(),
+            search: None,
+            append: Some("bench proto append \"$ARCHIVE\" \"$NAME\"".to_owned()),
+            unpack_archive: Some("bench proto unpack-archive \"$ARCHIVE\" \"$OUT\"".to_owned()),
+            fetch: Some(
+                "bench proto fetch --read \"$READ\" \"$ARCHIVE\" \"$NAME\" \"$OUT\"".to_owned(),
+            ),
+            search_archive: Some("bench proto search --count \"$OUT\" \"$ARCHIVE\" x".to_owned()),
+        }
+    }
+
+    /// Its run: three files appended, unpacked, fetched and searched.
+    fn appended_run() -> Run {
+        let fetched = |file, original_bytes, seconds, read_bytes| Fetched {
+            file,
+            original_bytes,
+            seconds,
+            peak_kib: 2048,
+            read_bytes,
+        };
+        Run {
+            tool: "bench proto archive".to_owned(),
+            mode: Mode::Appended,
+            files: Files::All,
+            file_count: 3,
+            original_bytes: 3000,
+            threads: 1,
+            outcome: Outcome::Measured(Measured {
+                packed_bytes: 1200,
+                streams: None,
+                dictionary_bytes: 0,
+                total_bytes: 1200,
+                train_seconds: None,
+                train_peak_kib: None,
+                pack_seconds: 0.75,
+                pack_peak_kib: 3072,
+                unpack_seconds: 0.125,
+                unpack_peak_kib: 2048,
+                search_seconds: Some(0.0625),
+                search_peak_kib: Some(1024),
+                search_count: Some(3),
+                files_identical: 3,
+                files_json_equal: 0,
+                files_failed: 0,
+                failed_bytes: 0,
+                failure: None,
+                fetched: vec![
+                    fetched(Pick::Smallest, 500, 0.015_625, 400),
+                    fetched(Pick::Median, 1000, 0.03125, 700),
+                    fetched(Pick::Largest, 1500, 0.046_875, 1100),
+                ],
+            }),
+        }
+    }
+
+    /// A tool that trains, packs, unpacks and searches.
+    fn zstd() -> ToolInfo {
+        ToolInfo {
+            name: "zstd -D".to_owned(),
+            version: Some("v1".to_owned()),
+            bit_exact: Some(BitExact::No),
+            threads: 1,
+            files: Files::Measure,
+            modes: Mode::both(),
+            train: Some("zstd --train | x".to_owned()),
+            pack: "zstd \"$IN\"".to_owned(),
+            unpack: "zstd -d".to_owned(),
+            search: Some("zstd -dc \"$IN\" | grep -c x".to_owned()),
+            append: None,
+            unpack_archive: None,
+            fetch: None,
+            search_archive: None,
         }
     }
 
@@ -530,25 +802,10 @@ mod tests {
             format: FORMAT,
             testset: "demo|set".to_owned(),
             date: "2026-12-04".to_owned(),
-            machine: Machine {
-                cpu: Some("Invented CPU".to_owned()),
-                logical_cores: 4,
-                memory_kib: Some(8_000_000),
-            },
+            machine: machine(),
             split: SplitInfo::of(&[10, 20], &[30]),
             inputs_changed: 0,
-            tools: vec![ToolInfo {
-                name: "zstd -D".to_owned(),
-                version: Some("v1".to_owned()),
-                bit_exact: Some(BitExact::No),
-                threads: 1,
-                files: Files::Measure,
-                modes: Mode::both(),
-                train: Some("zstd --train | x".to_owned()),
-                pack: "zstd \"$IN\"".to_owned(),
-                unpack: "zstd -d".to_owned(),
-                search: Some("zstd -dc \"$IN\" | grep -c x".to_owned()),
-            }],
+            tools: vec![zstd(), appending()],
             runs: vec![
                 Run {
                     tool: "zstd -D".to_owned(),
@@ -571,6 +828,7 @@ mod tests {
                         lost: true,
                     },
                 },
+                appended_run(),
             ],
             proto: Some(Counts {
                 files: 3,
@@ -585,6 +843,31 @@ mod tests {
             }),
             images: Some(images()),
             runs_without_images: vec![run_without_images()],
+            opaque_base64: Some(opaque()),
+            merged: Vec::new(),
+        }
+    }
+
+    /// Invented opaque base64: two strings in all files, one of them in the measure split.
+    fn opaque() -> Opaque {
+        Opaque {
+            all: Found {
+                strings: 2,
+                bytes: 18,
+            },
+            measure: Found {
+                strings: 1,
+                bytes: 9,
+            },
+            runs: vec![run_without_opaque()],
+        }
+    }
+
+    fn machine() -> Machine {
+        Machine {
+            cpu: Some("Invented CPU".to_owned()),
+            logical_cores: 4,
+            memory_kib: Some(8_000_000),
         }
     }
 
@@ -625,6 +908,25 @@ mod tests {
         }
     }
 
+    /// The first run again, on the files without images and opaque base64.
+    fn run_without_opaque() -> Run {
+        Run {
+            original_bytes: 2676,
+            outcome: Outcome::Measured(Measured {
+                packed_bytes: 330,
+                streams: None,
+                total_bytes: 430,
+                files_identical: 3,
+                files_json_equal: 0,
+                files_failed: 0,
+                failed_bytes: 0,
+                failure: None,
+                ..measured()
+            }),
+            ..run_without_images()
+        }
+    }
+
     /// The exact outputs for the invented values above (ADR 0005). When an output changes on
     /// purpose, write the golden file again from the actual value of the failing test and
     /// review the diff.
@@ -642,8 +944,18 @@ mod tests {
     }
 
     #[test]
+    fn appended_only_with_a_tool_that_appends() {
+        let mut values = values();
+        assert!(markdown(&values).contains("\n## Appended\n"));
+        values.tools.truncate(1);
+        assert!(!markdown(&values).contains("## Appended"));
+    }
+
+    #[test]
     fn unknown_machine_values_and_missing_commands() {
         let mut values = values();
+        values.tools.truncate(1);
+        values.runs.truncate(2);
         values.machine = Machine {
             cpu: None,
             logical_cores: 1,
@@ -663,12 +975,24 @@ mod tests {
         });
         values.proto = None;
         values.runs_without_images.clear();
+        let opaque = values.opaque_base64.take().unwrap_or_default();
+        values.opaque_base64 = Some(Opaque {
+            runs: Vec::new(),
+            ..opaque
+        });
         let table = markdown(&values);
         assert!(!table.contains("## Prototype"), "{table}");
         assert!(!table.contains("## Runs without images"), "{table}");
         assert!(table.contains("All files: images 2, image bytes 24 (40.0 % of 60 bytes)"));
         values.images = None;
         assert!(!markdown(&values).contains("## Base64 images"));
+        assert!(table.contains("All files: strings 2, bytes 18 (30.0 % of 60 bytes)"));
+        assert!(
+            !table.contains("without images and opaque base64"),
+            "{table}"
+        );
+        values.opaque_base64 = None;
+        assert!(!markdown(&values).contains("## Opaque base64"));
         assert!(table.contains("| CPU           | unknown |"), "{table}");
         assert!(table.contains("| memory GiB    | unknown |"), "{table}");
         assert!(
@@ -686,36 +1010,72 @@ mod tests {
         );
     }
 
+    /// `values()` with `name` as every name and error, the given size, count and failure, and
+    /// train, pack and unpack times of `nanos` as `bench run` takes them (a `Duration` in
+    /// seconds): written as `values.json`, and the same read back and written again.
+    fn written_and_rewritten(
+        name: String,
+        bytes: u64,
+        nanos: [u64; 3],
+        count: Option<u64>,
+        failure: Option<String>,
+    ) -> (String, String) {
+        let [train, pack, unpack] = nanos.map(|nanos| Duration::from_nanos(nanos).as_secs_f64());
+        let mut values = values();
+        values.testset.clone_from(&name);
+        values.tools[0].version = Some(name.clone());
+        values.runs[1].outcome = Outcome::Failed {
+            error: name.clone(),
+            lost: false,
+        };
+        values.runs[0].tool = name;
+        values.runs[0].outcome = Outcome::Measured(Measured {
+            total_bytes: bytes,
+            train_seconds: Some(train),
+            pack_seconds: pack,
+            unpack_seconds: unpack,
+            search_count: count,
+            failure,
+            ..measured()
+        });
+        let text = json(&values).expect("serializable");
+        let read: Values = serde_json::from_str(&text).expect("reads back");
+        (text, json(&read).expect("serializable"))
+    }
+
     proptest! {
         /// Round trip for `bench report`: names of any characters, any sizes and counts, and
-        /// times as `bench run` takes them (a `Duration` in seconds) read back as written.
+        /// times as `bench run` takes them read back as written. Half of the times are below a
+        /// minute: without `float_roundtrip`, about one in 80 of those came back as another
+        /// float, but only one in 200 000 of times up to 11 days (LP-61).
         #[test]
         fn json_reads_back_any_values(
             name in any::<String>(),
             bytes in any::<u64>(),
-            nanos in prop::collection::vec(0_u64..1_000_000_000_000_000, 3),
+            nanos in prop::array::uniform3(prop_oneof![
+                0_u64..60_000_000_000,
+                0_u64..1_000_000_000_000_000,
+            ]),
             count in prop::option::of(any::<u64>()),
             failure in prop::option::of(any::<String>()),
         ) {
-            let seconds = |index: usize| Duration::from_nanos(nanos[index]).as_secs_f64();
-            let mut values = values();
-            values.testset.clone_from(&name);
-            values.tools[0].version = Some(name.clone());
-            values.runs[1].outcome = Outcome::Failed { error: name.clone(), lost: false };
-            values.runs[0].tool = name;
-            values.runs[0].outcome = Outcome::Measured(Measured {
-                total_bytes: bytes,
-                train_seconds: Some(seconds(0)),
-                pack_seconds: seconds(1),
-                unpack_seconds: seconds(2),
-                search_count: count,
-                failure,
-                ..measured()
-            });
-            let text = json(&values).expect("serializable");
-            let read: Values = serde_json::from_str(&text).expect("reads back");
-            prop_assert_eq!(json(&read).expect("serializable"), text);
+            let (text, again) = written_and_rewritten(name, bytes, nanos, count, failure);
+            prop_assert_eq!(again, text);
         }
+    }
+
+    /// Times read back bit for bit (LP-61, found by the property test above): 12 894 093 078 ns
+    /// are the float written as 12.894093078000001, which `serde_json` without the feature
+    /// `float_roundtrip` read back as another float, written again as 12.894093078.
+    #[test]
+    fn json_reads_back_times_bit_for_bit() {
+        let nanos = [0, 12_894_093_078, 0];
+        let (text, again) = written_and_rewritten(String::new(), 0, nanos, None, None);
+        assert!(
+            text.contains("\"pack_seconds\": 12.894093078000001,"),
+            "{text}"
+        );
+        assert_eq!(again, text);
     }
 
     #[test]

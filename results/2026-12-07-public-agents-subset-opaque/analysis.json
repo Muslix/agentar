@@ -1,0 +1,84 @@
+{
+  "sources": [
+    {
+      "source": "claude-code-mimo",
+      "files": 498,
+      "lines": 7076,
+      "lines_not_json": 0,
+      "lines_without_format": 0,
+      "bytes": 17959748,
+      "classes": {
+        "keys_and_syntax": 2755040,
+        "repeated_same_file": 4835710,
+        "repeated_other_file": 817356,
+        "base64": 0,
+        "tool_outputs": 3766948,
+        "timestamps": 133968,
+        "uuids": 840240,
+        "other": 4810486,
+        "not_json": 0
+      },
+      "base64_images": {
+        "strings": 0,
+        "bytes": 0
+      },
+      "opaque_base64": {
+        "strings": 0,
+        "bytes": 0
+      }
+    },
+    {
+      "source": "openhands-swe-bench-lite",
+      "files": 1,
+      "lines": 300,
+      "lines_not_json": 0,
+      "lines_without_format": 0,
+      "bytes": 82038213,
+      "classes": {
+        "keys_and_syntax": 12766300,
+        "repeated_same_file": 23731454,
+        "repeated_other_file": 0,
+        "base64": 0,
+        "tool_outputs": 27146471,
+        "timestamps": 674773,
+        "uuids": 611640,
+        "other": 17107575,
+        "not_json": 0
+      },
+      "base64_images": {
+        "strings": 0,
+        "bytes": 0
+      },
+      "opaque_base64": {
+        "strings": 0,
+        "bytes": 0
+      }
+    }
+  ],
+  "total": {
+    "files": 499,
+    "lines": 7376,
+    "lines_not_json": 0,
+    "lines_without_format": 0,
+    "bytes": 99997961,
+    "classes": {
+      "keys_and_syntax": 15521340,
+      "repeated_same_file": 28567164,
+      "repeated_other_file": 817356,
+      "base64": 0,
+      "tool_outputs": 30913419,
+      "timestamps": 808741,
+      "uuids": 1451880,
+      "other": 21918061,
+      "not_json": 0
+    },
+    "base64_images": {
+      "strings": 0,
+      "bytes": 0
+    },
+    "opaque_base64": {
+      "strings": 0,
+      "bytes": 0
+    }
+  }
+}

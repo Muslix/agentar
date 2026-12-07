@@ -1,13 +1,15 @@
-//! The charts of the benchmark block (ADR 0028): from the run on the subset, the packed size
+//! The charts of the benchmark block (ADR 0028): from the runs on the subset, the packed size
 //! against the baseline as one tar and file by file, and the time and peak memory to pack it
 //! as one tar; each as an SVG file for a light and for a dark page, shown by a `<picture>`
 //! element whose alternative text holds the same numbers. Every number is from the values, as
-//! in the tables: same names, same rounding. Pure.
+//! in the tables: same names, same rounding. Variants of a prototype are left out (ADR 0035).
+//! Pure.
 
+use super::merge::{Merged, Row};
 use super::svg::{self, Bar, Better, Chart, Line, Theme};
-use super::{by_ratio, duration, is_prototype, mib, mode_phrase, threads};
-use crate::report::render::{base, versus};
-use crate::run::{BitExact, Files, Measured, Mode, Outcome, Run, Values, packed_original};
+use super::{by_ratio, duration, mib, mode_phrase, threads};
+use crate::report::render::versus;
+use crate::run::{BitExact, Files, Measured, Mode, Outcome, Run, packed_original};
 use crate::table;
 
 /// The directory of the charts, relative to the README.
@@ -27,33 +29,25 @@ pub struct Image {
     pub svg: String,
 }
 
-/// The charts of the run on the subset: the Markdown that shows them, a sentence and the
+/// The charts of the runs on the subset: the Markdown that shows them, a sentence and the
 /// `<picture>` elements, and their files. A chart without bars is left out; both are empty
 /// when no chart has any.
-pub fn charts(values: &Values, bases: &[(Files, &str)]) -> (String, Vec<Image>) {
+pub fn charts(merged: &Merged) -> (String, Vec<Image>) {
+    let split = merged.split;
     let size = format!(
         "{} MB",
         table::tenths(
-            values
-                .split
-                .train_bytes
-                .saturating_add(values.split.measure_bytes),
+            split.train_bytes.saturating_add(split.measure_bytes),
             1_000_000
         )
     );
     let wide = [
-        (
-            "bench-size-tar",
-            size_chart(values, bases, Mode::Tar, &size),
-        ),
-        (
-            "bench-size-files",
-            size_chart(values, bases, Mode::PerFile, &size),
-        ),
+        ("bench-size-tar", size_chart(merged, Mode::Tar, &size)),
+        ("bench-size-files", size_chart(merged, Mode::PerFile, &size)),
     ];
     let half = [
-        ("bench-pack-time", pack_chart(values, Pack::Time, &size)),
-        ("bench-pack-memory", pack_chart(values, Pack::Memory, &size)),
+        ("bench-pack-time", pack_chart(merged, Pack::Time, &size)),
+        ("bench-pack-memory", pack_chart(merged, Pack::Memory, &size)),
     ];
     let mut images = Vec::new();
     let mut groups = Vec::new();
@@ -77,10 +71,15 @@ pub fn charts(values: &Values, bases: &[(Files, &str)]) -> (String, Vec<Image>) 
     if groups.is_empty() {
         return (String::new(), images);
     }
+    let variants = if merged.tools.iter().any(|tool| tool.variant) {
+        "; variants of a prototype are in the tables only"
+    } else {
+        ""
+    };
     let markdown = format!(
         "The charts show the subset `{}` from the tables below, agentar's prototypes \
-         highlighted.\n\n{}\n\n",
-        table::cell(&values.testset),
+         highlighted{variants}.\n\n{}\n\n",
+        table::cell(merged.testset),
         groups.join("\n\n")
     );
     (markdown, images)
@@ -103,28 +102,31 @@ fn picture(name: &str, shown: &str, chart: &Chart) -> String {
     )
 }
 
-/// The packed size of every run on all files in `mode` against the baseline, best first, as
-/// in the table; `None` without a run that has a measured baseline.
-fn size_chart(values: &Values, bases: &[(Files, &str)], mode: Mode, size: &str) -> Option<Chart> {
-    let runs = runs(values, mode);
-    let bars: Vec<Bar> = by_ratio(&runs)
+/// The packed size of every run on all files in `mode` against the baseline of its own run,
+/// best first, as in the table; `None` without a run that has a measured baseline.
+fn size_chart(merged: &Merged, mode: Mode, size: &str) -> Option<Chart> {
+    let rows = rows(merged, mode);
+    let bars: Vec<Bar> = by_ratio(&rows)
         .into_iter()
-        .filter_map(|(run, numbers)| {
-            let (base_run, base_numbers) = base(&values.runs, bases, run)?;
+        .filter_map(|(row, numbers)| {
+            let run = row.run;
+            let (base_run, base_numbers) = row.base?;
             Some(Bar {
                 name: run.tool.clone(),
                 value: times(run, numbers, base_run, base_numbers),
                 label: format!("{}×", versus(run, numbers, base_run, base_numbers)),
-                note: note(values, run, numbers, run.tool == base_run.tool),
-                highlight: prototype(values, &run.tool),
+                note: note(merged, run, numbers, run.tool == base_run.tool),
+                highlight: merged.prototype(&run.tool),
             })
         })
         .collect();
-    let (_, baseline) = bases.first()?;
     (!bars.is_empty()).then(|| Chart {
         title: format!("Packed size against zstd, {size} {}", mode_phrase(mode)),
         better: Better::Higher,
-        unit: format!("times smaller than {baseline} on the same files"),
+        unit: format!(
+            "times smaller than {} on the same files",
+            merged.baselines.join(", ")
+        ),
         width: WIDE,
         bars,
         lines: THRESHOLDS
@@ -160,19 +162,18 @@ impl Pack {
 
 /// The pack time or the peak memory while packing of every run on all files as one tar,
 /// lowest first; `None` without a measured run.
-fn pack_chart(values: &Values, pack: Pack, size: &str) -> Option<Chart> {
-    let runs = runs(values, Mode::Tar);
-    let mut bars: Vec<Bar> = runs
+fn pack_chart(merged: &Merged, pack: Pack, size: &str) -> Option<Chart> {
+    let mut bars: Vec<Bar> = rows(merged, Mode::Tar)
         .iter()
-        .filter_map(|&run| match &run.outcome {
+        .filter_map(|row| match &row.run.outcome {
             Outcome::Measured(numbers) => {
                 let (value, label) = pack.of(numbers);
                 Some(Bar {
-                    name: run.tool.clone(),
+                    name: row.run.tool.clone(),
                     value,
                     label,
-                    note: note(values, run, numbers, false),
-                    highlight: prototype(values, &run.tool),
+                    note: note(merged, row.run, numbers, false),
+                    highlight: merged.prototype(&row.run.tool),
                 })
             }
             Outcome::Failed { .. } => None,
@@ -182,7 +183,10 @@ fn pack_chart(values: &Values, pack: Pack, size: &str) -> Option<Chart> {
     let (title, unit, suffix) = match pack {
         Pack::Time => (
             format!("Time to pack {size} as one tar"),
-            format!("seconds, {}", threads(values.tools.iter())),
+            format!(
+                "seconds, {}",
+                threads(merged.tools.iter().map(|tool| tool.info))
+            ),
             " s",
         ),
         Pack::Memory => (
@@ -202,12 +206,14 @@ fn pack_chart(values: &Values, pack: Pack, size: &str) -> Option<Chart> {
     })
 }
 
-/// The runs on all files in `mode`.
-fn runs(values: &Values, mode: Mode) -> Vec<&Run> {
-    values
-        .runs
+/// The runs on all files in `mode`, variants of a prototype left out.
+fn rows<'a, 'b>(merged: &'b Merged<'a>, mode: Mode) -> Vec<&'b Row<'a>> {
+    merged
+        .rows
         .iter()
-        .filter(|run| run.mode == mode && run.files == Files::All)
+        .filter(|row| {
+            row.run.mode == mode && row.run.files == Files::All && !merged.variant(&row.run.tool)
+        })
         .collect()
 }
 
@@ -225,9 +231,9 @@ fn times(run: &Run, numbers: &Measured, base: &Run, base_numbers: &Measured) -> 
 
 /// The note under the name of a run: a prototype, the baseline, a tool that gave the files
 /// back only as the same JSON or not at all, failed files.
-fn note(values: &Values, run: &Run, numbers: &Measured, baseline: bool) -> String {
+fn note(merged: &Merged, run: &Run, numbers: &Measured, baseline: bool) -> String {
     let mut parts = Vec::new();
-    if prototype(values, &run.tool) {
+    if merged.prototype(&run.tool) {
         parts.push("agentar prototype".to_owned());
     }
     if baseline {
@@ -242,12 +248,4 @@ fn note(values: &Values, run: &Run, numbers: &Measured, baseline: bool) -> Strin
         parts.push(format!("{} failed", numbers.files_failed));
     }
     parts.join(", ")
-}
-
-/// Whether the tool named so is a prototype of agentar.
-pub(super) fn prototype(values: &Values, tool: &str) -> bool {
-    values
-        .tools
-        .iter()
-        .any(|info| info.name == tool && is_prototype(info))
 }

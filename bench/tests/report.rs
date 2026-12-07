@@ -57,16 +57,19 @@ fn golden(name: &str) -> String {
 
 #[test]
 fn invented_values_give_the_golden_report() {
-    let dir = Dir::new("golden", Some(&golden("report-values.json")));
-    let out = dir.report();
-    assert!(out.status.success(), "{out:?}");
-    assert!(out.stderr.is_empty(), "{out:?}");
-    let expected = golden("report.md");
-    assert_eq!(String::from_utf8(out.stdout).unwrap(), expected);
-    assert_eq!(
-        fs::read_to_string(dir.0.join("report.md")).unwrap(),
-        expected
-    );
+    for name in ["report", "report-speed", "report-appended"] {
+        let values = golden(&format!("{name}-values.json"));
+        let dir = Dir::new(&format!("golden-{name}"), Some(&values));
+        let out = dir.report();
+        assert!(out.status.success(), "{out:?}");
+        assert!(out.stderr.is_empty(), "{out:?}");
+        let expected = golden(&format!("{name}.md"));
+        assert_eq!(String::from_utf8(out.stdout).unwrap(), expected);
+        assert_eq!(
+            fs::read_to_string(dir.0.join("report.md")).unwrap(),
+            expected
+        );
+    }
 }
 
 #[test]
@@ -260,4 +263,189 @@ fn readme_and_the_whole_test_set_need_each_other() {
         );
     }
     assert_eq!(fs::read_to_string(dir.0.join("README.md")).unwrap(), README);
+}
+
+/// Two runs: the golden values as one, and the same values with only the first run of zstd.
+fn merge_dirs(name: &str) -> (Dir, Dir, Dir) {
+    let whole = golden("report-values.json");
+    let mut values: serde_json::Value = serde_json::from_str(&whole).unwrap();
+    values["tools"] = serde_json::json!([values["tools"][0].clone()]);
+    values["tools"][0]["modes"] = serde_json::json!(["tar"]);
+    values["runs"] = serde_json::json!([values["runs"][0].clone()]);
+    values["runs_without_images"] = serde_json::json!([values["runs_without_images"][0].clone()]);
+    let part = Dir::new(&format!("{name}-zstd"), Some(&values.to_string()));
+    let all = Dir::new(&format!("{name}-all"), Some(&whole));
+    let out = Dir::new(&format!("{name}-out"), None);
+    (part, all, out)
+}
+
+#[test]
+fn merged_runs_give_one_values_json_and_its_report() {
+    let (part, all, out) = merge_dirs("merge");
+    let target = out.0.join("merged");
+    let result = report_in(
+        &out,
+        &[
+            target.to_str().unwrap(),
+            "--merge",
+            part.0.to_str().unwrap(),
+            all.0.to_str().unwrap(),
+        ],
+    );
+    assert!(result.status.success(), "{result:?}");
+    let report = String::from_utf8(result.stdout).unwrap();
+    assert_eq!(
+        fs::read_to_string(target.join("report.md")).unwrap(),
+        report
+    );
+    let values: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(target.join("values.json")).unwrap()).unwrap();
+    let taken = &values["merged"][0]["taken"];
+    assert_eq!(taken, &serde_json::json!(["zstd -19 --long=31 (tar)"]));
+    assert_eq!(values["runs"].as_array().unwrap().len(), 15);
+    assert!(
+        report.contains("Merged by `bench report --merge`"),
+        "{report}"
+    );
+}
+
+/// Adds the run `name` with the invented values of a later run on the same test set to `dir`.
+fn later_run(dir: &Dir, name: &str) {
+    fs::create_dir(dir.0.join(name)).unwrap();
+    fs::write(
+        dir.0.join(name).join("values.json"),
+        golden("report-values-later.json"),
+    )
+    .unwrap();
+}
+
+/// The block in the README of `dir`, the line with the command left out.
+fn without_command(dir: &Dir) -> String {
+    fs::read_to_string(dir.0.join("README.md"))
+        .unwrap()
+        .lines()
+        .filter(|line| !line.contains("This block is written by"))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+#[test]
+fn runs_on_the_subset_are_merged_and_the_newest_wins_whatever_the_order() {
+    let dir = readme_dir("readme-merged", Some(README), &["subset", "whole"]);
+    later_run(&dir, "later");
+    let out = report_in(&dir, &["--readme", "README.md", "subset", "later", "whole"]);
+    assert!(out.status.success(), "{out:?}");
+    assert!(out.stderr.is_empty(), "{out:?}");
+    let block = golden("readme-block-merged.stdout");
+    assert_eq!(String::from_utf8(out.stdout).unwrap(), block);
+    let merged = without_command(&dir);
+    // The later run named first: the same block but for the command.
+    let out = report_in(&dir, &["--readme", "README.md", "later", "subset", "whole"]);
+    assert!(out.status.success(), "{out:?}");
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    assert!(
+        stdout.contains("`bench report --readme README.md later subset whole`"),
+        "{stdout}"
+    );
+    assert_eq!(without_command(&dir), merged);
+    // xz -9e is in both runs: the numbers of the later one.
+    assert!(
+        merged.contains("| xz -9e   ") && merged.contains("| 0.08 MB | 12.8× |    1.26 |"),
+        "{merged}"
+    );
+}
+
+#[test]
+fn runs_on_another_machine_are_not_merged_and_the_readme_stays() {
+    let dir = readme_dir("readme-machine", Some(README), &["subset", "whole"]);
+    later_run(&dir, "later");
+    let values =
+        golden("report-values-later.json").replace("\"logical_cores\": 4", "\"logical_cores\": 8");
+    fs::write(dir.0.join("later/values.json"), values).unwrap();
+    let out = report_in(&dir, &["--readme", "README.md", "subset", "later", "whole"]);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert!(out.stdout.is_empty(), "{out:?}");
+    assert_eq!(
+        String::from_utf8(out.stderr).unwrap(),
+        "bench report: later: another machine than subset; only runs on the same test set, \
+         machine and split are merged\n"
+    );
+    assert_eq!(fs::read_to_string(dir.0.join("README.md")).unwrap(), README);
+    assert!(!dir.0.join("docs").exists());
+}
+
+#[test]
+fn missing_values_of_a_further_run_on_the_subset_are_an_error() {
+    let dir = readme_dir("readme-further", Some(README), &["subset", "whole"]);
+    let out = report_in(&dir, &["--readme", "README.md", "subset", "gone", "whole"]);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert_eq!(
+        String::from_utf8(out.stderr).unwrap(),
+        "bench report: gone/values.json: No such file or directory (os error 2)\n"
+    );
+    assert_eq!(fs::read_to_string(dir.0.join("README.md")).unwrap(), README);
+}
+
+#[test]
+fn runs_of_the_same_day_are_not_merged_and_the_readme_stays() {
+    let dir = readme_dir(
+        "readme-same-day",
+        Some(README),
+        &["subset", "again", "whole"],
+    );
+    let out = report_in(&dir, &["--readme", "README.md", "subset", "again", "whole"]);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert!(out.stdout.is_empty(), "{out:?}");
+    assert_eq!(
+        String::from_utf8(out.stderr).unwrap(),
+        "bench report: again: measured on the same day as subset (2026-12-04); which run is \
+         newer is unknown, so only runs of different days are merged\n"
+    );
+    assert_eq!(fs::read_to_string(dir.0.join("README.md")).unwrap(), README);
+    assert!(!dir.0.join("docs").exists());
+}
+
+#[test]
+fn runs_that_cannot_be_merged_are_an_error() {
+    let (part, all, out) = merge_dirs("unmerged");
+    let result = report_in(
+        &out,
+        &[
+            out.0.to_str().unwrap(),
+            "--merge",
+            part.0.to_str().unwrap(),
+            out.0.to_str().unwrap(),
+        ],
+    );
+    assert_eq!(result.status.code(), Some(1), "{result:?}");
+    let expected = format!(
+        "bench report: {}: No such file or directory (os error 2)\n",
+        out.0.join("values.json").display()
+    );
+    assert_eq!(String::from_utf8(result.stderr).unwrap(), expected);
+    fs::write(all.0.join("values.json"), golden("run-values.json")).unwrap();
+    let result = report_in(
+        &out,
+        &[
+            out.0.to_str().unwrap(),
+            "--merge",
+            part.0.to_str().unwrap(),
+            all.0.to_str().unwrap(),
+        ],
+    );
+    assert_eq!(result.status.code(), Some(1), "{result:?}");
+    let stderr = String::from_utf8(result.stderr).unwrap();
+    assert!(stderr.contains("another test set than"), "{stderr}");
+    let file = out.0.join("file");
+    fs::write(&file, "").unwrap();
+    let result = report_in(
+        &out,
+        &[
+            file.join("merged").to_str().unwrap(),
+            "--merge",
+            part.0.to_str().unwrap(),
+            part.0.to_str().unwrap(),
+        ],
+    );
+    assert_eq!(result.status.code(), Some(1), "{result:?}");
 }

@@ -1,0 +1,59 @@
+{
+  "tools": [
+    {
+      "name": "zstd -19 --long=31",
+      "version": "zstd -qV",
+      "threads": 1,
+      "files": "all",
+      "modes": [
+        "tar"
+      ],
+      "pack": "zstd -q -19 --long=31 -T\"$THREADS\" \"$IN\" -o \"$OUT\"",
+      "unpack": "zstd -q -d --long=31 \"$IN\" -o \"$OUT\""
+    },
+    {
+      "name": "bench proto, zstd -3 per stream, timed, run 1",
+      "version": "bench --version",
+      "threads": 1,
+      "files": "all",
+      "modes": [
+        "tar"
+      ],
+      "pack": "bench proto pack --prototype fields-zstd --level 3 --timings results/raw/timings/level-3-run-1-pack.json \"$IN\" \"$OUT\"",
+      "unpack": "bench proto unpack --prototype fields-zstd --timings results/raw/timings/level-3-run-1-unpack.json \"$IN\" \"$OUT\""
+    },
+    {
+      "name": "bench proto, zstd -3 per stream, timed, run 2",
+      "version": "bench --version",
+      "threads": 1,
+      "files": "all",
+      "modes": [
+        "tar"
+      ],
+      "pack": "bench proto pack --prototype fields-zstd --level 3 --timings results/raw/timings/level-3-run-2-pack.json \"$IN\" \"$OUT\"",
+      "unpack": "bench proto unpack --prototype fields-zstd --timings results/raw/timings/level-3-run-2-unpack.json \"$IN\" \"$OUT\""
+    },
+    {
+      "name": "bench proto, zstd -19 per stream, timed, run 1",
+      "version": "bench --version",
+      "threads": 1,
+      "files": "all",
+      "modes": [
+        "tar"
+      ],
+      "pack": "bench proto pack --prototype fields-zstd --level 19 --timings results/raw/timings/level-19-run-1-pack.json \"$IN\" \"$OUT\"",
+      "unpack": "bench proto unpack --prototype fields-zstd --timings results/raw/timings/level-19-run-1-unpack.json \"$IN\" \"$OUT\""
+    },
+    {
+      "name": "bench proto, zstd -19 per stream, timed, run 2",
+      "version": "bench --version",
+      "threads": 1,
+      "files": "all",
+      "modes": [
+        "tar"
+      ],
+      "pack": "bench proto pack --prototype fields-zstd --level 19 --timings results/raw/timings/level-19-run-2-pack.json \"$IN\" \"$OUT\"",
+      "unpack": "bench proto unpack --prototype fields-zstd --timings results/raw/timings/level-19-run-2-unpack.json \"$IN\" \"$OUT\""
+    }
+  ]
+}

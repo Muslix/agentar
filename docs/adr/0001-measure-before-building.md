@@ -79,3 +79,41 @@ them. The decision text above is otherwise unchanged.
 Phase 0 compares several prototypes with different packing methods under the same rules, and
 the go/no-go uses the best result per class of logs:
 [ADR 0022](0022-competing-prototypes-the-best-result-wins.md).
+
+## Addendum (2026-12-06): speed, read and archive tier, archive scenario
+
+The decision above judges size only. agentar is meant to be used, not only to be small: as fast
+as possible, as slow as necessary. The go/no-go therefore also judges speed and what sets
+agentar apart from zstd (appending, reading one file, searching), by these rules, fixed before
+the measurements that apply them:
+
+1. **The size thresholds stay.** Go at 2× or more, no-go below 1.3× against
+   `zstd -19 --long=31`, per class of logs (first addendum). No threshold moves.
+2. **Equally fast (`vs equally fast`).** Every prototype entry is also compared with the
+   smallest third-party tool of the bar that packs at least as fast in the same run and mode:
+   that tool's size divided by the entry's size. For this the bar holds zstd at levels 3, 9 and
+   19, each with `--long=31`. An entry at 1.00 or below there does not count for the decision:
+   an existing tool is then as small or smaller and as fast or faster. An entry that no
+   third-party tool packs as fast as is not ruled out by this rule.
+3. **Read tier and archive tier.** An entry belongs to the read tier when it takes at most 10
+   times as long to unpack as `zstd -19 --long=31` in the same run and mode. Slower entries are
+   archive tier: they count only for the size of a repack in the background, not for appending
+   and search.
+4. **Archive scenario.** Sessions are appended to an archive one after another, a single one is
+   fetched back, and the archive is searched. The comparison is `zstd -19 --long=31` file by
+   file, which can be appended to and read one file at a time. The second way to a go above
+   (appending and search) counts as met when an entry of the read tier, appended:
+   - is at least 1.3× smaller than this comparison,
+   - gets a single file of the test set back in at most 1 s, measured on its smallest, median
+     and largest file, and
+   - searches the archive no slower than `zstd -d | grep` file by file.
+5. **Times for the decision** come from runs on a machine without other load, and all entries
+   of one comparison come from the same machine. Sizes do not depend on the machine.
+6. **Said openly:** this addendum was written after the first sizes of prototypes A and B on
+   `public-agents-subset` were known. It moves no size threshold. It adds speed and the archive
+   scenario, which were missing, and makes the second way to a go stricter: until now, about the
+   same size as OpenZL was enough.
+
+Measuring this is follow-up work: zstd at levels 3 and 9 in the bar (LP-70), the columns
+`vs equally fast` and `tier` in `bench report` (LP-71), and the archive scenario (LP-78). The
+comparison report of phase 0 (LP-54) and the decision apply these rules.

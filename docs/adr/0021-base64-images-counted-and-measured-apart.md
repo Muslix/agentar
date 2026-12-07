@@ -1,6 +1,6 @@
 # 0021: Base64 images counted and every set measured again without them
 
-- Status: accepted
+- Status: accepted; the rule of the first point superseded by [0036](0036-images-found-by-their-file-signature.md)
 - Date: 2026-12-04
 
 ## Context
@@ -44,3 +44,19 @@ Rejected:
   without images, agent logs with screenshots on the runs with them (addendum to ADR 0001).
 - Images are only counted and left out; turning base64 into binary or recoding images is the
   later work of the packer.
+
+## Addendum (2026-12-07): opaque base64
+
+Images are not the only base64 that a packer of text cannot shrink: thinking blocks carry a
+`signature` of random bytes as base64, and other fields carry hashes and binary data so. Opaque
+base64 is a JSON string value that the class base64 of `bench analyze` takes (64 characters or
+more, see [analysis.md](../analysis.md)) and that holds no image by the rule of the images
+(`bench/src/analyze/opaque.rs`, [measuring.md](../measuring.md#opaque-base64)). `bench analyze`
+counts it per source below the images, every string, also one seen before. `bench run` counts it
+per file and, when there is any, measures only the baseline again, in both modes, on the files
+with every image and every opaque base64 string emptied (`"signature":""`); its share of the
+output is `(without images - without both) / with`. The other tools are not measured a third
+time: the share needs only zstd, and a set with screenshots already takes twice as long. The new
+field `opaque_base64` of `values.json` is optional, so its `format` stays 1, and the report of an
+older `values.json` stays as it was. The prototypes already keep such strings as bytes
+([0037](0037-base64-block-forms-and-images-inside-strings.md)).

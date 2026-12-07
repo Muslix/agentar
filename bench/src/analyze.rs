@@ -1,5 +1,6 @@
 //! `bench analyze`: where the bytes of agent logs are, by class (keys and syntax, repeated
-//! long strings, base64, tool outputs, timestamps, UUIDs, other values, lines not JSON); with
+//! long strings, base64, tool outputs, timestamps, UUIDs, other values, lines not JSON), and how
+//! much of them are base64 images and opaque base64 (base64 that is not an image); with
 //! `--near-duplicates`, how many bytes of the long strings repeat an earlier one exactly or
 //! almost, and what deltas against the earlier one save.
 
@@ -7,6 +8,7 @@ mod classify;
 mod formats;
 mod json;
 mod near;
+pub mod opaque;
 mod render;
 
 use std::fs::{self, File};

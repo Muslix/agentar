@@ -30,8 +30,9 @@
 #               ADR 0016); runs bench report on invented values, compared with its golden
 #               file, and on the results of that run (ADR 0015); checks that the benchmark
 #               block of README.md and its charts in docs/img/ are what bench report --readme
-#               writes from the results it names, and that a changed number or chart is red
-#               (ADR 0027, ADR 0028)
+#               writes from the results it names, also with the runs on the subset in reverse
+#               order, and that a changed number or chart and a run on another machine are red
+#               (ADR 0027, ADR 0028, ADR 0035)
 #   changes     path filter for the `changes` job (xtask changes, ADR 0008): prints only the
 #               line code=false when nothing but documentation changed since <base> (LICENSE-*,
 #               Markdown below docs/ except docs/img/bench-*; README.md and results/ are code,
@@ -102,8 +103,8 @@ HOLDOUT_MIN_BYTES=200000000
 HOLDOUT_MAX_BYTES=600000000
 
 # Runs of the built-in list of bench run (bench/tools.json), checked by the acceptance: two per
-# tool, one for clp-s, which runs file by file only.
-RUNS=43
+# tool, one for clp-s, which runs file by file only, and one for each entry that only appends.
+RUNS=49
 
 usage() {
   echo "usage: scripts/ci.sh [all|docs|static|tests|acceptance|changes [<base>]|gate <result>...]" >&2
@@ -820,6 +821,7 @@ check_acceptance() {
   check_fetch_acceptance
   check_run_acceptance
   check_readme_acceptance
+  check_merged_acceptance
 
   step "acceptance: a wrong output is red"
   # Checks the check: a golden file with one byte more than bench prints must fail.
@@ -883,21 +885,23 @@ check_run_acceptance() {
   echo "acceptance: a changed byte is caught"
 }
 
-# check_report_acceptance <dir>: bench report with the release binary $bin. On a copy of the
-# invented values in $GOLDEN it must print and write exactly the golden report.md. On <dir>, the
-# results of bench run on the fixtures, it must print and write the report.md bench run wrote,
-# compare with both baselines of the built-in list and name no fixture file. Scratch files go
-# to $out.
+# check_report_acceptance <dir>: bench report with the release binary $bin. On a copy of each
+# set of invented values in $GOLDEN (<name>-values.json) it must print and write exactly the
+# golden <name>.md. On <dir>, the results of bench run on the fixtures, it must print and write
+# the report.md bench run wrote, compare with both baselines of the built-in list and name no
+# fixture file. Scratch files go to $out.
 check_report_acceptance() {
-  local dir="$1"
-  step "acceptance: bench report on invented values, compared with ${GOLDEN}/report.md"
-  mkdir -p "$out/report"
-  cp "${GOLDEN}/report-values.json" "$out/report/values.json"
-  expect_output "${GOLDEN}/report.md" report "$out/report"
-  if ! diff -u "${GOLDEN}/report.md" "$out/report/report.md" >&2; then
-    echo "acceptance: bench report did not write the report it printed" >&2
-    exit 1
-  fi
+  local dir="$1" name
+  for name in report report-speed report-appended; do
+    step "acceptance: bench report on invented values, compared with ${GOLDEN}/${name}.md"
+    mkdir -p "$out/${name}"
+    cp "${GOLDEN}/${name}-values.json" "$out/${name}/values.json"
+    expect_output "${GOLDEN}/${name}.md" report "$out/${name}"
+    if ! diff -u "${GOLDEN}/${name}.md" "$out/${name}/report.md" >&2; then
+      echo "acceptance: bench report did not write the report it printed" >&2
+      exit 1
+    fi
+  done
 
   step "acceptance: bench report on the results of bench run fixtures"
   # bench run wrote report.md; bench report must print and write the same.
@@ -919,14 +923,27 @@ check_report_acceptance() {
   echo "acceptance: bench report wrote the report of bench run fixtures"
 }
 
-# The benchmark block of README.md and its charts (ADR 0027, ADR 0028): bench report --readme
-# with the release binary $bin, run on a copy of README.md with the directories the block names,
-# must give README.md and docs/img/bench-* byte for byte. Then the check is checked: a README
-# with one number changed in the block, one whose block names no command, a chart with one
-# value changed and a chart missing must each be red. Scratch files go to $out.
+# The benchmark block of README.md and its charts (ADR 0027, ADR 0028, ADR 0035): bench report
+# --readme with the release binary $bin, run on a copy of README.md with the directories the
+# block names, must give README.md and docs/img/bench-* byte for byte, and the same with the
+# runs on the subset named in reverse order. Then the check is checked: a README with one
+# number changed in the block, one whose block names no command, one that names a run on
+# another machine too, a chart with one value changed and a chart missing must each be red.
+# Scratch files go to $out.
 check_readme_acceptance() {
   step "acceptance: the benchmark block of README.md and its charts are what bench report --readme writes"
   check_readme README.md || exit 1
+  check_readme_order
+
+  step "acceptance: a run on the subset from another machine is not merged"
+  local first
+  first="$(sed -n 's/.*`bench report --readme README\.md \([^ `]*\) .*/\1/p' README.md)"
+  mkdir -p "$out/probe/machine"
+  sed 's/"logical_cores": \([0-9]*\)/"logical_cores": 1\1/' "${first}/values.json" \
+    >"$out/probe/machine/values.json"
+  sed "s|\`bench report --readme README\.md ${first} |&${out}/probe/machine |" README.md \
+    >"$out/probe/README.md"
+  expect_readme_red "${out}/probe/machine: another machine than"
 
   step "acceptance: a changed number in the benchmark block or its charts is red"
   mkdir -p "$out/probe/docs/img"
@@ -957,6 +974,84 @@ check_readme_acceptance() {
   expect_readme_red "are not the ones bench report --readme writes"
 }
 
+# check_merged_acceptance: every merged values.json under results/, one with `merged`, and its
+# report.md are what `bench report --merge` writes from the runs it names (ADR 0038). Then a
+# changed number in a copy of the first one, and a changed line in its report, must be red.
+check_merged_acceptance() {
+  step "acceptance: the merged runs under results/ are what bench report --merge writes"
+  local values dir merged=()
+  for values in results/*/values.json; do
+    if grep -q '^  "merged": \[$' "$values"; then
+      merged+=("$(dirname "$values")")
+    fi
+  done
+  if [ "${#merged[@]}" -eq 0 ]; then
+    echo "acceptance: no merged runs under results/"
+    return
+  fi
+  for dir in "${merged[@]}"; do
+    check_merged "$dir" || exit 1
+  done
+
+  step "acceptance: a changed number in merged runs or their report is red"
+  local probe="$out/probe-merged/${merged[0]##*/}"
+  mkdir -p "$probe"
+  cp "${merged[0]}/report.md" "$probe/"
+  # The first total of bytes gets a digit more: 123 becomes 1123.
+  sed -E '0,/^      "total_bytes": [0-9]/s/^(      "total_bytes": )/\11/' \
+    "${merged[0]}/values.json" >"$probe/values.json"
+  if cmp -s "${merged[0]}/values.json" "$probe/values.json"; then
+    echo "acceptance: the probe found no total of bytes in ${merged[0]}/values.json to change" >&2
+    exit 1
+  fi
+  expect_merged_red "$probe" "values.json differs from what bench report --merge writes"
+  cp "${merged[0]}/values.json" "$probe/"
+  printf 'one line more\n' >>"$probe/report.md"
+  expect_merged_red "$probe" "report.md differs from what bench report --merge writes"
+}
+
+# expect_merged_red <dir> <message>: check_merged on <dir> must be red and print <message>.
+expect_merged_red() {
+  local output
+  if output="$(check_merged "$1" 2>&1)"; then
+    echo "acceptance: the probe went unnoticed, expected: $2" >&2
+    exit 1
+  fi
+  if ! grep -q -F -- "$2" <<<"$output"; then
+    echo "acceptance: expected '$2', got:" >&2
+    echo "$output" >&2
+    exit 1
+  fi
+  echo "acceptance: red as expected: $2"
+}
+
+# check_merged <dir>: `bench report --merge` with $bin, from the runs that <dir>/values.json
+# names in `merged`, in that order, as directories in results/, must succeed without a word on
+# standard error and write the values.json and report.md of <dir>. Prints the result, what
+# differs to standard error; returns 1 when it differs. Scratch files go to $out.
+check_merged() {
+  local dir="$1" runs status=0 file
+  runs="$(sed -n 's/^      "run": "\(.*\)",$/results\/\1/p' "$dir/values.json" | paste -sd ' ')"
+  rm -rf "$out/merged"
+  # Word splitting on purpose: the directories of the runs.
+  # shellcheck disable=SC2086
+  "$bin" report "$out/merged" --merge $runs >/dev/null 2>"$out/stderr" || status=$?
+  if [ "$status" -ne 0 ] || [ -s "$out/stderr" ]; then
+    echo "acceptance: bench report --merge for ${dir} exited with status ${status}:" >&2
+    cat "$out/stderr" >&2
+    return 1
+  fi
+  for file in values.json report.md; do
+    if ! diff -u "${dir}/${file}" "${out}/merged/${file}" >&2; then
+      echo "acceptance: ${dir}/${file} differs from what bench report --merge writes" \
+        "(-${dir} +bench); write it again with:" \
+        "cargo run -p bench -- report ${dir} --merge ${runs}" >&2
+      return 1
+    fi
+  done
+  echo "acceptance: ${dir} is what bench report --merge writes from ${runs}"
+}
+
 # expect_readme_red <message>: check_readme on $out/probe/README.md must be red and print
 # <message>.
 expect_readme_red() {
@@ -973,8 +1068,33 @@ expect_readme_red() {
   echo "acceptance: red as expected: $1"
 }
 
+# check_readme_order: bench report --readme with the runs on the subset that the block of
+# README.md names in reverse order gives the same README but for the command, and the same
+# charts: a tool in several runs counts from the newest run, not from the one named last.
+check_readme_order() {
+  local runs dir reversed=""
+  runs="$(sed -n 's/.*`bench report --readme README\.md \([^`]*\)`.*/\1/p' README.md)"
+  for dir in ${runs% *}; do reversed="${dir} ${reversed}"; done
+  rm -rf "$out/order"
+  mkdir -p "$out/order"
+  cp README.md "$out/order/README.md"
+  # Word splitting on purpose: the directories, the run on the whole test set last.
+  # shellcheck disable=SC2086
+  "$bin" report --readme "$out/order/README.md" $reversed ${runs##* } >/dev/null || exit 1
+  if ! diff -u <(grep -v 'This block is written by' README.md) \
+    <(grep -v 'This block is written by' "$out/order/README.md") >&2; then
+    echo "acceptance: the runs on the subset in reverse order give another block" \
+      "(-README.md +reverse order); the newest run must win" >&2
+    exit 1
+  fi
+  for dir in $(charts "$out/order"); do
+    cmp "$dir" "$out/order/$dir" || exit 1
+  done
+  echo "acceptance: the runs on the subset in reverse order (${reversed% }) give the same block"
+}
+
 # check_readme <file>: the benchmark block of <file> names the command that writes it,
-# `bench report --readme README.md <subset> <whole set>`; that command, run with $bin on a copy
+# `bench report --readme README.md <subset>... <whole set>`; that command, run with $bin on a copy
 # named README.md in an empty directory, must succeed without a word on standard error and leave
 # the copy equal to <file>, and the charts it writes there, docs/img/bench-*, equal to those
 # next to <file>, no more and no fewer. Prints the result, what differs to standard error;
@@ -985,13 +1105,13 @@ check_readme() {
   runs="$(sed -n 's/.*`bench report --readme README\.md \([^`]*\)`.*/\1/p' "$readme")"
   if [ -z "$runs" ] || [ "$(wc -l <<<"$runs")" -ne 1 ]; then
     echo "acceptance: ${readme}: the benchmark block must name its command once:" \
-      "\`bench report --readme README.md <subset> <whole set>\`" >&2
+      "\`bench report --readme README.md <subset>... <whole set>\`" >&2
     return 1
   fi
   rm -rf "$out/readme"
   mkdir -p "$out/readme"
   cp "$readme" "$out/readme/README.md"
-  # Word splitting on purpose: the two directories the block names.
+  # Word splitting on purpose: the directories the block names.
   # shellcheck disable=SC2086
   "$bin" report --readme "$out/readme/README.md" $runs >/dev/null 2>"$out/stderr" || status=$?
   if [ "$status" -ne 0 ] || [ -s "$out/stderr" ]; then

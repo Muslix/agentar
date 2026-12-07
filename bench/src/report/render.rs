@@ -2,13 +2,19 @@
 //! tool names and versions only, never a file name or line content; it describes and does not
 //! rate. Pure.
 
+use super::appended;
+use super::speed::{equally_fast, throughput, tier};
 use crate::images::Found;
 use crate::proto::KINDS;
 use crate::run::{
-    BitExact, Files, Images, Measured, Mode, Outcome, Run, ToolInfo, Values, machine_table,
-    packed_original, ratio, strings,
+    BitExact, Files, Images, Measured, Mode, Opaque, Outcome, Run, Source, ToolInfo, Values,
+    machine_table, packed_original, ratio, strings,
 };
 use crate::table;
+
+/// A tool whose pack command starts so is a prototype of agentar (`bench proto`); every other
+/// tool is a third-party tool.
+const PROTOTYPE: &str = "bench proto ";
 
 /// The paragraph under the title.
 const INTRO: &str = "Made by `bench report`, which `bench run` also runs at its end, from the \
@@ -23,7 +29,14 @@ const COLUMNS: &str = "\n## Columns\n\n\
 each byte of the files; lower is better.\n\
 - **vs baseline**: the ratio over the ratio of the baseline in the same mode on the same \
 files; 2.00 is half the size of the baseline.\n\
-- **s**: wall-clock seconds. **peak MiB**: the largest resident set (GNU time).\n\
+- **vs equally fast**: the ratio over the ratio of the smallest other third-party tool (not \
+`bench proto`) that packed the same files in the same mode at least as fast, per byte, in the \
+same run, whatever its verdict in **bit-exact**; above 1.00 is smaller than every such tool. \
+`-`: no such tool.\n\
+- **s**: wall-clock seconds. **MB/s**: (original bytes - bytes of failed files) / s, in \
+1,000,000 bytes per second. **peak MiB**: the largest resident set (GNU time).\n\
+- **tier**: `read` when the run takes at most 10 times as long to unpack as the baseline in the \
+same mode on the same files, per byte, in the same run; else `archive`. `-`: no such baseline.\n\
 - **bit-exact**: per run, `yes` when every file came back byte-identical, `json-equal` when \
 every other file came back with the same JSON records, else `no`. `(N failed)`: N files failed \
 to pack or unpack and are left out of the sizes and times. `failed: ...`: the step that failed; \
@@ -34,10 +47,23 @@ fallback lines, the tar frame and the index, each with its framing, so they add 
 packed bytes (the dictionary not included); their share of it in parentheses.\n\
 - **matches**: counted by the search of each tool, which counts different things; compare \
 search times within a mode, and counts only between runs of the same tool.\n\
-- **image share**: the bytes of base64 images (`\"data\":\"...\"` strings of 1000 or more base64 \
-characters) over all bytes of the files. **images in the output**: (total bytes - total bytes \
-without images) / total bytes of the baseline. **without images**: the same tool on the files \
-with every image emptied to `\"data\":\"\"`, compared with the baseline on those files.\n";
+- **image share**: the bytes of base64 images (runs of 1000 or more base64 characters, under any \
+key, that decode to the start of a PNG, JPEG, GIF or WebP file) over all bytes of the files. \
+**images in the output**: (total bytes - total bytes without images) / total bytes of the \
+baseline. **without images**: the same tool on the files with every image emptied (its base64 \
+characters left out), compared with the baseline on those files.\n";
+
+/// What the columns on opaque base64 mean, for values that count it.
+const OPAQUE_COLUMNS: &str = "- **opaque base64**: JSON string values of at least 64 base64 \
+characters that are not images (signatures of thinking blocks, for example), as the class base64 \
+of `bench analyze` takes them. **opaque base64 in the output**: (total bytes without images - \
+total bytes without images or opaque base64) / total bytes of the baseline, measured on the \
+baseline only.\n";
+
+/// What the column of the line numbers means, for runs that have it.
+const LINE_NUMBERS_COLUMNS: &str = "- **line_numbers**: what a prototype that takes the line \
+numbers of file views out of its long strings (`--transforms line-numbers`, ADR 0041) keeps to \
+put them back, part of the packed bytes per kind of stream.\n";
 
 /// The section on images of a `values.json` written before they were counted.
 const NOT_COUNTED: &str = "\n## Base64 images\n\nNot counted: this `values.json` is older than \
@@ -51,7 +77,7 @@ pub fn markdown(values: &Values) -> String {
         "# bench report: {}, {}\n\n{INTRO}\n## Machine\n\n{}\n## Tools\n\n{}",
         table::cell(&values.testset),
         values.date,
-        machine_table(&values.machine),
+        machine(values),
         tools(&values.tools),
     );
     out.push_str(&testset(values));
@@ -60,6 +86,7 @@ pub fn markdown(values: &Values) -> String {
     for mode in Mode::both() {
         out.push_str(&results(values, mode, &baselines));
     }
+    out.push_str(&appended::table(values, &baselines));
     out.push_str(&values.images.map_or_else(
         || NOT_COUNTED.to_owned(),
         |found| images(values, found, &baselines),
@@ -68,13 +95,74 @@ pub fn markdown(values: &Values) -> String {
     out.push_str(&training(values));
     out.push_str(&search(&values.runs));
     out.push_str(COLUMNS);
+    if values.opaque_base64.is_some() {
+        out.push_str(OPAQUE_COLUMNS);
+    }
+    if line_numbers(&values.runs) {
+        out.push_str(LINE_NUMBERS_COLUMNS);
+    }
+    if values.runs.iter().any(|run| run.mode == Mode::Appended) {
+        out.push_str(appended::COLUMNS);
+    }
     out
+}
+
+/// Whether a measured run has packed bytes of line numbers: only then does the report show
+/// them, so that reports of runs before them stay as they were.
+fn line_numbers(runs: &[Run]) -> bool {
+    runs.iter().any(|run| match &run.outcome {
+        Outcome::Measured(measured) => measured
+            .streams
+            .as_deref()
+            .is_some_and(|streams| streams.line_numbers > 0),
+        Outcome::Failed { .. } => false,
+    })
+}
+
+/// The machine of the run; for merged values, every run they come from with its machine.
+fn machine(values: &Values) -> String {
+    if values.merged.is_empty() {
+        return machine_table(&values.machine);
+    }
+    let rows: Vec<Vec<String>> = values.merged.iter().map(merged_row).collect();
+    let head = strings([
+        "run",
+        "date",
+        "CPU",
+        "logical cores",
+        "memory GiB",
+        "runs taken",
+    ]);
+    format!(
+        "Merged by `bench report --merge` from these runs, in this order; each tool and mode is \
+         from the first run that has it, so its times are those of that run's machine.\n\n{}",
+        table::markdown(&head, &rows)
+    )
+}
+
+fn merged_row(source: &Source) -> Vec<String> {
+    let unknown = || "unknown".to_owned();
+    vec![
+        table::cell(&source.run),
+        source.date.clone(),
+        source
+            .machine
+            .cpu
+            .as_deref()
+            .map_or_else(unknown, table::cell),
+        source.machine.logical_cores.to_string(),
+        source
+            .machine
+            .memory_kib
+            .map_or_else(unknown, |kib| table::tenths(kib, 1_048_576)),
+        table::cell(&source.taken.join(", ")),
+    ]
 }
 
 /// The baseline of each set of files: of the tools that train nothing and pack and unpack with
 /// the commands of the first tool of the list (`zstd -19 --long=31` in the built-in list), the
 /// first one measured on that set.
-pub(super) fn baselines(tools: &[ToolInfo]) -> Vec<(Files, &str)> {
+pub fn baselines(tools: &[ToolInfo]) -> Vec<(Files, &str)> {
     tools.first().map_or_else(Vec::new, |first| {
         [Files::All, Files::Measure]
             .into_iter()
@@ -159,7 +247,7 @@ fn results(values: &Values, mode: Mode, baselines: &[(Files, &str)]) -> String {
         .runs
         .iter()
         .filter(|run| run.mode == mode)
-        .map(|run| result_row(run, base(&values.runs, baselines, run)))
+        .map(|run| result_row(values, run, base(&values.runs, baselines, run)))
         .collect();
     if rows.is_empty() {
         return String::new();
@@ -172,8 +260,12 @@ fn results(values: &Values, mode: Mode, baselines: &[(Files, &str)]) -> String {
         "ratio",
         "bits/byte",
         "vs baseline",
+        "vs equally fast",
         "pack s",
         "unpack s",
+        "pack MB/s",
+        "unpack MB/s",
+        "tier",
         "pack peak MiB",
         "unpack peak MiB",
         "bit-exact",
@@ -196,7 +288,11 @@ pub(super) fn base<'a>(
 }
 
 /// The run of `tool` in `mode`, if it was measured.
-fn measured<'a>(runs: &'a [Run], tool: &str, mode: Mode) -> Option<(&'a Run, &'a Measured)> {
+pub(super) fn measured<'a>(
+    runs: &'a [Run],
+    tool: &str,
+    mode: Mode,
+) -> Option<(&'a Run, &'a Measured)> {
     runs.iter().find_map(|run| match &run.outcome {
         Outcome::Measured(measured) if run.tool == tool && run.mode == mode => {
             Some((run, measured))
@@ -237,45 +333,103 @@ fn images(values: &Values, images: Images, baselines: &[(Files, &str)]) -> Strin
     } else {
         (
             &values.runs_without_images,
-            "Every tool was measured again on the files with every image emptied to \
-             `\"data\":\"\"`.",
+            "Every tool was measured again on the files with every image emptied: its base64 \
+             characters left out, so `\"data\":\"...\"` became `\"data\":\"\"`.",
         )
     };
     let mut out = format!(
         "\n## Base64 images\n\n{}\n{how}\n",
         table::markdown(&header, &rows)
     );
-    out.push_str(&in_the_output(&values.runs, without, baselines));
+    let opaque = values.opaque_base64.as_ref();
+    out.push_str(&opaque.map_or_else(String::new, |opaque| opaque_base64(values, opaque)));
+    // Without opaque base64, the files without images or opaque base64 are those without images.
+    let least = opaque.map(|opaque| {
+        if opaque.all.bytes == 0 {
+            without
+        } else {
+            opaque.runs.as_slice()
+        }
+    });
+    out.push_str(&in_the_output(&values.runs, without, least, baselines));
     for mode in Mode::both() {
         out.push_str(&with_and_without(&values.runs, without, mode, baselines));
     }
     out
 }
 
+/// The opaque base64 of all files and of the measure split, and how the baseline was measured
+/// without it.
+fn opaque_base64(values: &Values, opaque: &Opaque) -> String {
+    let split = &values.split;
+    let row = |name: &str, found: Found, bytes: u64| {
+        vec![
+            name.to_owned(),
+            found.strings.to_string(),
+            found.bytes.to_string(),
+            bytes.to_string(),
+            table::percent(found.bytes, bytes),
+        ]
+    };
+    let rows = [
+        row(
+            "all",
+            opaque.all,
+            split.train_bytes.saturating_add(split.measure_bytes),
+        ),
+        row("measure", opaque.measure, split.measure_bytes),
+    ];
+    let header = strings([
+        "files",
+        "opaque base64 strings",
+        "opaque base64 bytes",
+        "bytes",
+        "opaque base64 share",
+    ]);
+    let how = if opaque.all.bytes == 0 {
+        "The files hold no opaque base64, so without images or opaque base64 they are the files \
+         without images: opaque base64 is none of the output."
+    } else {
+        "The baseline was measured again on the files with every image and every opaque base64 \
+         string emptied, so `\"signature\":\"...\"` became `\"signature\":\"\"`."
+    };
+    format!("\n{}\n{how}\n", table::markdown(&header, &rows))
+}
+
 /// What the images are of the output of each baseline, per mode: its total bytes with and
-/// without them. Empty without a baseline measured both ways.
-fn in_the_output(runs: &[Run], without: &[Run], baselines: &[(Files, &str)]) -> String {
+/// without them; with `opaque`, the runs without images and opaque base64, also what the opaque
+/// base64 is of it. Empty without a baseline measured both ways.
+fn in_the_output(
+    runs: &[Run],
+    without: &[Run],
+    opaque: Option<&[Run]>,
+    baselines: &[(Files, &str)],
+) -> String {
     let rows: Vec<Vec<String>> = Mode::both()
         .into_iter()
         .flat_map(|mode| {
             baselines.iter().filter_map(move |&(files, name)| {
                 let (_, with) = measured(runs, name, mode)?;
                 let (_, less) = measured(without, name, mode)?;
-                Some(vec![
+                let mut row = vec![
                     table::cell(name),
                     mode.name().to_owned(),
                     files.name().to_owned(),
                     with.total_bytes.to_string(),
                     less.total_bytes.to_string(),
-                    output_share(with.total_bytes, less.total_bytes),
-                ])
+                    output_share(with.total_bytes, less.total_bytes, with.total_bytes),
+                ];
+                if let Some(opaque) = opaque {
+                    row.extend(opaque_cells(opaque, name, mode, with, less));
+                }
+                Some(row)
             })
         })
         .collect();
     if rows.is_empty() {
         return String::new();
     }
-    let header = strings([
+    let mut header = strings([
         "baseline",
         "mode",
         "files",
@@ -283,14 +437,37 @@ fn in_the_output(runs: &[Run], without: &[Run], baselines: &[(Files, &str)]) -> 
         "total bytes without images",
         "images in the output",
     ]);
+    if opaque.is_some() {
+        header.extend(strings([
+            "total bytes without images or opaque base64",
+            "opaque base64 in the output",
+        ]));
+    }
     format!("\n{}", table::markdown(&header, &rows))
 }
 
-/// `with - without` over `with` in percent; negative when the output without images is larger.
-fn output_share(with: u64, without: u64) -> String {
+/// The total bytes of the baseline `name` in `mode` without images and opaque base64, and what
+/// the opaque base64 is of its output `with`; empty when it was not measured so.
+fn opaque_cells(
+    opaque: &[Run],
+    name: &str,
+    mode: Mode,
+    with: &Measured,
+    less: &Measured,
+) -> [String; 2] {
+    measured(opaque, name, mode).map_or_else(Default::default, |(_, least)| {
+        [
+            least.total_bytes.to_string(),
+            output_share(less.total_bytes, least.total_bytes, with.total_bytes),
+        ]
+    })
+}
+
+/// `with - without` over `of` in percent; negative when the output without is larger.
+fn output_share(with: u64, without: u64, of: u64) -> String {
     with.checked_sub(without).map_or_else(
-        || format!("-{}", table::percent(without.saturating_sub(with), with)),
-        |less| table::percent(less, with),
+        || format!("-{}", table::percent(without.saturating_sub(with), of)),
+        |less| table::percent(less, of),
     )
 }
 
@@ -370,7 +547,7 @@ fn outcome(run: &Run) -> String {
     }
 }
 
-fn result_row(run: &Run, base: Option<(&Run, &Measured)>) -> Vec<String> {
+fn result_row(values: &Values, run: &Run, base: Option<(&Run, &Measured)>) -> Vec<String> {
     let mut row = vec![
         table::cell(&run.tool),
         run.files.name().to_owned(),
@@ -384,18 +561,27 @@ fn result_row(run: &Run, base: Option<(&Run, &Measured)>) -> Vec<String> {
             base.map_or_else(String::new, |(base, numbers)| {
                 versus(run, measured, base, numbers)
             }),
+            equally_fast(values, run, measured),
             table::seconds(measured.pack_seconds),
             table::seconds(measured.unpack_seconds),
+            throughput(run, measured, measured.pack_seconds),
+            throughput(run, measured, measured.unpack_seconds),
+            tier(values, run, measured, base),
             table::tenths(measured.pack_peak_kib, 1024),
             table::tenths(measured.unpack_peak_kib, 1024),
             verdict(run.file_count, measured),
         ]),
         Outcome::Failed { error, .. } => {
-            row.extend(std::iter::repeat_n(String::new(), 8));
+            row.extend(std::iter::repeat_n(String::new(), 12));
             row.push(format!("failed: {}", table::cell(error)));
         }
     }
     row
+}
+
+/// Whether a tool is a prototype of agentar.
+pub(super) fn is_prototype(tool: &ToolInfo) -> bool {
+    tool.pack.starts_with(PROTOTYPE)
 }
 
 /// The bits a run spends per byte of its files, three decimals: `total * 8 / original`, the
@@ -418,7 +604,7 @@ pub(super) fn versus(run: &Run, measured: &Measured, base: &Run, numbers: &Measu
 }
 
 /// Whether the files of one run came back, and how many failed.
-fn verdict(count: usize, measured: &Measured) -> String {
+pub(super) fn verdict(count: usize, measured: &Measured) -> String {
     let verdict = BitExact::of_run(count, measured).name();
     if measured.files_failed == 0 {
         verdict.to_owned()
@@ -428,8 +614,10 @@ fn verdict(count: usize, measured: &Measured) -> String {
 }
 
 /// One row per measured run whose pack reported its bytes per kind of stream: each kind with
-/// its share of the packed bytes; empty when no run did.
+/// its share of the packed bytes, the line numbers only when a run has some; empty when no run
+/// did.
 fn streams(runs: &[Run]) -> String {
+    let kinds = KINDS.len().saturating_sub(usize::from(!line_numbers(runs)));
     let rows: Vec<Vec<String>> = runs
         .iter()
         .filter_map(|run| match &run.outcome {
@@ -443,6 +631,8 @@ fn streams(runs: &[Run]) -> String {
                 row.extend(
                     streams
                         .list()
+                        .into_iter()
+                        .take(kinds)
                         .map(|bytes| format!("{bytes} ({})", table::percent(bytes, packed))),
                 );
                 row.push(packed.to_string());
@@ -455,7 +645,7 @@ fn streams(runs: &[Run]) -> String {
         return String::new();
     }
     let mut header = strings(["tool", "mode", "files"]);
-    header.extend(KINDS.map(str::to_owned));
+    header.extend(KINDS.into_iter().take(kinds).map(str::to_owned));
     header.push("packed bytes".to_owned());
     format!(
         "\n## Packed bytes per kind of stream\n\n{}",
@@ -533,6 +723,7 @@ fn search(runs: &[Run]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::run::Machine;
 
     /// An invented `values.json` with every case the report shows, and the report made from it
     /// (ADR 0005). When the report changes on purpose, write `report.md` again from the actual
@@ -597,6 +788,8 @@ mod tests {
             "100000",
             "100000",
             "0.0 %",
+            "47000",
+            "53.0 %",
         ];
         assert!(row(&zstd), "{report}");
         let xz = [
@@ -609,11 +802,98 @@ mod tests {
         assert!(!report.contains("with and without images"), "{report}");
     }
 
+    /// Values written before opaque base64 was counted: the report shows none of it, and the
+    /// images as before.
+    #[test]
+    fn without_a_count_of_opaque_base64_the_report_shows_none() {
+        let mut values = values();
+        values.opaque_base64 = None;
+        let report = markdown(&values);
+        assert!(!report.contains("opaque base64"), "{report}");
+        assert!(report.contains(" images in the output |\n"), "{report}");
+    }
+
+    /// The packed bytes of line numbers show as a column, with what it means, only when a
+    /// run has some.
+    #[test]
+    fn line_numbers_show_only_when_a_run_has_some() {
+        let mut values = values();
+        assert!(!markdown(&values).contains("line_numbers"));
+        for run in &mut values.runs {
+            if let Outcome::Measured(measured) = &mut run.outcome {
+                measured.streams = measured.streams.take().map(|mut streams| {
+                    streams.line_numbers = 900;
+                    streams
+                });
+            }
+        }
+        let report = markdown(&values);
+        assert!(
+            report.contains("|       index | line_numbers | packed bytes |\n"),
+            "{report}"
+        );
+        assert!(
+            report.contains("| 100 (0.1 %) |  900 (1.0 %) |        90000 |\n"),
+            "{report}"
+        );
+        assert!(report.ends_with(LINE_NUMBERS_COLUMNS), "{report}");
+    }
+
+    #[test]
+    fn merged_values_name_every_run_with_its_machine() {
+        let mut values = values();
+        let taken = ["zstd -19 --long=31 (tar)", "xz -9e (tar)"];
+        values.merged = vec![
+            Source {
+                run: "run|a".to_owned(),
+                date: "2026-12-04".to_owned(),
+                machine: values.machine.clone(),
+                taken: taken.map(str::to_owned).to_vec(),
+            },
+            Source {
+                run: "run-b".to_owned(),
+                date: "2026-12-05".to_owned(),
+                machine: Machine {
+                    cpu: None,
+                    logical_cores: 24,
+                    memory_kib: None,
+                },
+                taken: Vec::new(),
+            },
+        ];
+        let report = markdown(&values);
+        let rows: Vec<Vec<&str>> = report
+            .lines()
+            .map(|line| {
+                line.split(" | ")
+                    .map(|cell| cell.trim_matches(['|', ' ']))
+                    .collect()
+            })
+            .collect();
+        let first = [
+            "run\\|a",
+            "2026-12-04",
+            "Invented CPU @ 2.0 GHz",
+            "4",
+            "7.8",
+            "zstd -19 --long=31 (tar), xz -9e (tar)",
+        ];
+        assert!(rows.contains(&first.to_vec()), "{report}");
+        let second = ["run-b", "2026-12-05", "unknown", "24", "unknown", ""];
+        assert!(rows.contains(&second.to_vec()), "{report}");
+        assert!(
+            report.contains("Merged by `bench report --merge` from these runs"),
+            "{report}"
+        );
+        assert!(!report.contains("| logical cores |   "), "{report}");
+    }
+
     #[test]
     fn images_in_the_output_of_the_baseline() {
-        assert_eq!(output_share(1000, 400), "60.0 %");
-        assert_eq!(output_share(1000, 1100), "-10.0 %");
-        assert_eq!(output_share(0, 0), "-");
+        assert_eq!(output_share(1000, 400, 1000), "60.0 %");
+        assert_eq!(output_share(1000, 1100, 1000), "-10.0 %");
+        assert_eq!(output_share(0, 0, 0), "-");
+        assert_eq!(output_share(400, 300, 1000), "10.0 %");
     }
 
     #[test]
