@@ -1,0 +1,226 @@
+{
+  "format": 1,
+  "testset": "public-agents-holdout",
+  "date": "2026-12-07",
+  "machine": {
+    "cpu": "Intel(R) Core(TM) Ultra 9 285K",
+    "logical_cores": 24,
+    "memory_kib": 46232484
+  },
+  "split": {
+    "seed": "agentar-split-1",
+    "measure_percent": 20,
+    "train_files": 591,
+    "train_bytes": 398609667,
+    "measure_files": 148,
+    "measure_bytes": 81562155
+  },
+  "inputs_changed": 0,
+  "tools": [
+    {
+      "name": "zstd -19 --long=31",
+      "version": "1.6.0",
+      "bit_exact": "yes",
+      "threads": 1,
+      "files": "all",
+      "modes": [
+        "per-file"
+      ],
+      "train": null,
+      "pack": "zstd -q -19 --long=31 -T\"$THREADS\" \"$IN\" -o \"$OUT\"",
+      "unpack": "zstd -q -d --long=31 \"$IN\" -o \"$OUT\"",
+      "search": "rm -f \"$OUT.failed\"; { zstd -q -d -c --long=31 \"$IN\" || : > \"$OUT.failed\"; } | { grep -F -c error; test $? -le 1; } > \"$OUT\" && test ! -e \"$OUT.failed\""
+    },
+    {
+      "name": "zpaq -m5",
+      "version": "7.15+repack-1",
+      "bit_exact": "yes",
+      "threads": 1,
+      "files": "all",
+      "modes": [
+        "per-file"
+      ],
+      "train": null,
+      "pack": "rm -f \"$OUT.zpaq\" && zpaq a \"$OUT.zpaq\" \"$IN\" -m5 -t\"$THREADS\" && mv \"$OUT.zpaq\" \"$OUT\"",
+      "unpack": "rm -rf \"$OUT.d\" \"$OUT.zpaq\" && ln \"$IN\" \"$OUT.zpaq\" && zpaq x \"$OUT.zpaq\" -to \"$OUT.d\" -t\"$THREADS\" && find \"$OUT.d\" -type f -exec mv {} \"$OUT\" \\; && rm -rf \"$OUT.d\" \"$OUT.zpaq\"",
+      "search": null
+    }
+  ],
+  "runs": [
+    {
+      "tool": "zstd -19 --long=31",
+      "mode": "per-file",
+      "files": "all",
+      "file_count": 739,
+      "original_bytes": 480171822,
+      "threads": 1,
+      "packed_bytes": 70527489,
+      "dictionary_bytes": 0,
+      "total_bytes": 70527489,
+      "train_seconds": null,
+      "train_peak_kib": null,
+      "pack_seconds": 217.67374131,
+      "pack_peak_kib": 106464,
+      "unpack_seconds": 4.276877637,
+      "unpack_peak_kib": 15616,
+      "search_seconds": 5.895713986,
+      "search_peak_kib": 15704,
+      "search_count": 58687,
+      "files_identical": 739,
+      "files_json_equal": 0,
+      "files_failed": 0,
+      "failed_bytes": 0,
+      "failure": null
+    },
+    {
+      "tool": "zpaq -m5",
+      "mode": "per-file",
+      "files": "all",
+      "file_count": 739,
+      "original_bytes": 480171822,
+      "threads": 1,
+      "packed_bytes": 57269799,
+      "dictionary_bytes": 0,
+      "total_bytes": 57269799,
+      "train_seconds": null,
+      "train_peak_kib": null,
+      "pack_seconds": 1029.613097937,
+      "pack_peak_kib": 306276,
+      "unpack_seconds": 1035.0625395,
+      "unpack_peak_kib": 305368,
+      "search_seconds": null,
+      "search_peak_kib": null,
+      "search_count": null,
+      "files_identical": 739,
+      "files_json_equal": 0,
+      "files_failed": 0,
+      "failed_bytes": 0,
+      "failure": null
+    }
+  ],
+  "proto": {
+    "files": 739,
+    "files_bit_exact": 739,
+    "lines": 210625,
+    "fallback_lines": 0,
+    "value_streams": 48682,
+    "bytes": 480171822,
+    "skeleton_bytes": 81405322,
+    "value_bytes": 47791342,
+    "fallback_bytes": 0,
+    "timestamps": 205098,
+    "uuids": 745884,
+    "code_bytes": 12337786,
+    "code_saved_bytes": 20385050,
+    "long_strings": 310751,
+    "stored_strings": 190122,
+    "store_bytes": 263736225,
+    "dedup_saved_bytes": 64451737,
+    "base64_strings": 1257,
+    "base64_bytes": 6118364,
+    "base64_binary_bytes": 4587560,
+    "base64_png": 12,
+    "base64_jpeg": 0,
+    "base64_gif": 0,
+    "base64_webp": 0
+  },
+  "images": {
+    "all": {
+      "strings": 7,
+      "bytes": 2332184
+    },
+    "measure": {
+      "strings": 0,
+      "bytes": 0
+    }
+  },
+  "runs_without_images": [
+    {
+      "tool": "zstd -19 --long=31",
+      "mode": "per-file",
+      "files": "all",
+      "file_count": 739,
+      "original_bytes": 477839638,
+      "threads": 1,
+      "packed_bytes": 68941754,
+      "dictionary_bytes": 0,
+      "total_bytes": 68941754,
+      "train_seconds": null,
+      "train_peak_kib": null,
+      "pack_seconds": 166.861816724,
+      "pack_peak_kib": 106192,
+      "unpack_seconds": 3.733057878,
+      "unpack_peak_kib": 15608,
+      "search_seconds": 4.551239578,
+      "search_peak_kib": 15548,
+      "search_count": 58687,
+      "files_identical": 739,
+      "files_json_equal": 0,
+      "files_failed": 0,
+      "failed_bytes": 0,
+      "failure": null
+    },
+    {
+      "tool": "zpaq -m5",
+      "mode": "per-file",
+      "files": "all",
+      "file_count": 739,
+      "original_bytes": 477839638,
+      "threads": 1,
+      "packed_bytes": 55769801,
+      "dictionary_bytes": 0,
+      "total_bytes": 55769801,
+      "train_seconds": null,
+      "train_peak_kib": null,
+      "pack_seconds": 970.14934403,
+      "pack_peak_kib": 305916,
+      "unpack_seconds": 968.555386126,
+      "unpack_peak_kib": 305376,
+      "search_seconds": null,
+      "search_peak_kib": null,
+      "search_count": null,
+      "files_identical": 739,
+      "files_json_equal": 0,
+      "files_failed": 0,
+      "failed_bytes": 0,
+      "failure": null
+    }
+  ],
+  "opaque_base64": {
+    "all": {
+      "strings": 1246,
+      "bytes": 3785830
+    },
+    "measure": {
+      "strings": 63,
+      "bytes": 101140
+    },
+    "runs": [
+      {
+        "tool": "zstd -19 --long=31",
+        "mode": "per-file",
+        "files": "all",
+        "file_count": 739,
+        "original_bytes": 474053808,
+        "threads": 1,
+        "packed_bytes": 66048107,
+        "dictionary_bytes": 0,
+        "total_bytes": 66048107,
+        "train_seconds": null,
+        "train_peak_kib": null,
+        "pack_seconds": 159.69876252,
+        "pack_peak_kib": 106264,
+        "unpack_seconds": 3.039959106,
+        "unpack_peak_kib": 14892,
+        "search_seconds": 4.22884662,
+        "search_peak_kib": 15768,
+        "search_count": 58687,
+        "files_identical": 739,
+        "files_json_equal": 0,
+        "files_failed": 0,
+        "failed_bytes": 0,
+        "failure": null
+      }
+    ]
+  }
+}

@@ -1,0 +1,226 @@
+{
+  "format": 1,
+  "testset": "public-agents-holdout",
+  "date": "2026-12-07",
+  "machine": {
+    "cpu": "Intel(R) Core(TM) Ultra 9 285K",
+    "logical_cores": 24,
+    "memory_kib": 46232484
+  },
+  "split": {
+    "seed": "agentar-split-1",
+    "measure_percent": 20,
+    "train_files": 591,
+    "train_bytes": 398609667,
+    "measure_files": 148,
+    "measure_bytes": 81562155
+  },
+  "inputs_changed": 0,
+  "tools": [
+    {
+      "name": "zstd -19 --long=31",
+      "version": "1.6.0",
+      "bit_exact": "yes",
+      "threads": 1,
+      "files": "all",
+      "modes": [
+        "per-file"
+      ],
+      "train": null,
+      "pack": "zstd -q -19 --long=31 -T\"$THREADS\" \"$IN\" -o \"$OUT\"",
+      "unpack": "zstd -q -d --long=31 \"$IN\" -o \"$OUT\"",
+      "search": "rm -f \"$OUT.failed\"; { zstd -q -d -c --long=31 \"$IN\" || : > \"$OUT.failed\"; } | { grep -F -c error; test $? -le 1; } > \"$OUT\" && test ! -e \"$OUT.failed\""
+    },
+    {
+      "name": "xz -9e",
+      "version": "xz (XZ Utils) 5.8.1",
+      "bit_exact": "yes",
+      "threads": 1,
+      "files": "all",
+      "modes": [
+        "per-file"
+      ],
+      "train": null,
+      "pack": "xz -9e -T\"$THREADS\" -c \"$IN\" > \"$OUT\"",
+      "unpack": "xz -d -c \"$IN\" > \"$OUT\"",
+      "search": null
+    }
+  ],
+  "runs": [
+    {
+      "tool": "zstd -19 --long=31",
+      "mode": "per-file",
+      "files": "all",
+      "file_count": 739,
+      "original_bytes": 480171822,
+      "threads": 1,
+      "packed_bytes": 70527489,
+      "dictionary_bytes": 0,
+      "total_bytes": 70527489,
+      "train_seconds": null,
+      "train_peak_kib": null,
+      "pack_seconds": 182.891637754,
+      "pack_peak_kib": 106592,
+      "unpack_seconds": 3.450799415,
+      "unpack_peak_kib": 14904,
+      "search_seconds": 4.917471826,
+      "search_peak_kib": 15780,
+      "search_count": 58687,
+      "files_identical": 739,
+      "files_json_equal": 0,
+      "files_failed": 0,
+      "failed_bytes": 0,
+      "failure": null
+    },
+    {
+      "tool": "xz -9e",
+      "mode": "per-file",
+      "files": "all",
+      "file_count": 739,
+      "original_bytes": 480171822,
+      "threads": 1,
+      "packed_bytes": 67783984,
+      "dictionary_bytes": 0,
+      "total_bytes": 67783984,
+      "train_seconds": null,
+      "train_peak_kib": null,
+      "pack_seconds": 205.626717723,
+      "pack_peak_kib": 168248,
+      "unpack_seconds": 5.646497514,
+      "unpack_peak_kib": 12892,
+      "search_seconds": null,
+      "search_peak_kib": null,
+      "search_count": null,
+      "files_identical": 739,
+      "files_json_equal": 0,
+      "files_failed": 0,
+      "failed_bytes": 0,
+      "failure": null
+    }
+  ],
+  "proto": {
+    "files": 739,
+    "files_bit_exact": 739,
+    "lines": 210625,
+    "fallback_lines": 0,
+    "value_streams": 48682,
+    "bytes": 480171822,
+    "skeleton_bytes": 81405322,
+    "value_bytes": 47791342,
+    "fallback_bytes": 0,
+    "timestamps": 205098,
+    "uuids": 745884,
+    "code_bytes": 12337786,
+    "code_saved_bytes": 20385050,
+    "long_strings": 310751,
+    "stored_strings": 190122,
+    "store_bytes": 263736225,
+    "dedup_saved_bytes": 64451737,
+    "base64_strings": 1257,
+    "base64_bytes": 6118364,
+    "base64_binary_bytes": 4587560,
+    "base64_png": 12,
+    "base64_jpeg": 0,
+    "base64_gif": 0,
+    "base64_webp": 0
+  },
+  "images": {
+    "all": {
+      "strings": 7,
+      "bytes": 2332184
+    },
+    "measure": {
+      "strings": 0,
+      "bytes": 0
+    }
+  },
+  "runs_without_images": [
+    {
+      "tool": "zstd -19 --long=31",
+      "mode": "per-file",
+      "files": "all",
+      "file_count": 739,
+      "original_bytes": 477839638,
+      "threads": 1,
+      "packed_bytes": 68941754,
+      "dictionary_bytes": 0,
+      "total_bytes": 68941754,
+      "train_seconds": null,
+      "train_peak_kib": null,
+      "pack_seconds": 177.438465059,
+      "pack_peak_kib": 106332,
+      "unpack_seconds": 3.522679433,
+      "unpack_peak_kib": 15368,
+      "search_seconds": 4.948884002,
+      "search_peak_kib": 15292,
+      "search_count": 58687,
+      "files_identical": 739,
+      "files_json_equal": 0,
+      "files_failed": 0,
+      "failed_bytes": 0,
+      "failure": null
+    },
+    {
+      "tool": "xz -9e",
+      "mode": "per-file",
+      "files": "all",
+      "file_count": 739,
+      "original_bytes": 477839638,
+      "threads": 1,
+      "packed_bytes": 66227336,
+      "dictionary_bytes": 0,
+      "total_bytes": 66227336,
+      "train_seconds": null,
+      "train_peak_kib": null,
+      "pack_seconds": 212.183798039,
+      "pack_peak_kib": 168008,
+      "unpack_seconds": 5.7231531879999995,
+      "unpack_peak_kib": 12956,
+      "search_seconds": null,
+      "search_peak_kib": null,
+      "search_count": null,
+      "files_identical": 739,
+      "files_json_equal": 0,
+      "files_failed": 0,
+      "failed_bytes": 0,
+      "failure": null
+    }
+  ],
+  "opaque_base64": {
+    "all": {
+      "strings": 1246,
+      "bytes": 3785830
+    },
+    "measure": {
+      "strings": 63,
+      "bytes": 101140
+    },
+    "runs": [
+      {
+        "tool": "zstd -19 --long=31",
+        "mode": "per-file",
+        "files": "all",
+        "file_count": 739,
+        "original_bytes": 474053808,
+        "threads": 1,
+        "packed_bytes": 66048107,
+        "dictionary_bytes": 0,
+        "total_bytes": 66048107,
+        "train_seconds": null,
+        "train_peak_kib": null,
+        "pack_seconds": 171.843740794,
+        "pack_peak_kib": 106388,
+        "unpack_seconds": 3.276790927,
+        "unpack_peak_kib": 14924,
+        "search_seconds": 4.616956292,
+        "search_peak_kib": 15872,
+        "search_count": 58687,
+        "files_identical": 739,
+        "files_json_equal": 0,
+        "files_failed": 0,
+        "failed_bytes": 0,
+        "failure": null
+      }
+    ]
+  }
+}

@@ -1,0 +1,156 @@
+{
+  "format": 1,
+  "testset": "public-agents-rest",
+  "date": "2026-12-07",
+  "machine": {
+    "cpu": "Intel(R) Core(TM) Ultra 9 285K",
+    "logical_cores": 24,
+    "memory_kib": 46232484
+  },
+  "split": {
+    "seed": "agentar-split-1",
+    "measure_percent": 20,
+    "train_files": 391,
+    "train_bytes": 407733357,
+    "measure_files": 98,
+    "measure_bytes": 102018749
+  },
+  "inputs_changed": 0,
+  "tools": [
+    {
+      "name": "zstd -19 --long=31",
+      "version": "1.6.0",
+      "bit_exact": "yes",
+      "threads": 1,
+      "files": "all",
+      "modes": [
+        "per-file"
+      ],
+      "train": null,
+      "pack": "zstd -q -19 --long=31 -T\"$THREADS\" \"$IN\" -o \"$OUT\"",
+      "unpack": "zstd -q -d --long=31 \"$IN\" -o \"$OUT\"",
+      "search": "rm -f \"$OUT.failed\"; { zstd -q -d -c --long=31 \"$IN\" || : > \"$OUT.failed\"; } | { grep -F -c error; test $? -le 1; } > \"$OUT\" && test ! -e \"$OUT.failed\""
+    },
+    {
+      "name": "bench proto lz, best of zstd, LZMA2, brotli per stream",
+      "version": "bench 0.0.0",
+      "bit_exact": "yes",
+      "threads": 1,
+      "files": "all",
+      "modes": [
+        "per-file"
+      ],
+      "train": null,
+      "pack": "bench proto pack --prototype fields-lz --streams \"$STREAMS\" \"$IN\" \"$OUT\"",
+      "unpack": "bench proto unpack --prototype fields-lz \"$IN\" \"$OUT\"",
+      "search": null
+    }
+  ],
+  "runs": [
+    {
+      "tool": "zstd -19 --long=31",
+      "mode": "per-file",
+      "files": "all",
+      "file_count": 489,
+      "original_bytes": 509752106,
+      "threads": 1,
+      "packed_bytes": 32268595,
+      "dictionary_bytes": 0,
+      "total_bytes": 32268595,
+      "train_seconds": null,
+      "train_peak_kib": null,
+      "pack_seconds": 259.841685325,
+      "pack_peak_kib": 456804,
+      "unpack_seconds": 2.855982342,
+      "unpack_peak_kib": 236144,
+      "search_seconds": 3.8662451989999997,
+      "search_peak_kib": 236500,
+      "search_count": 6550,
+      "files_identical": 489,
+      "files_json_equal": 0,
+      "files_failed": 0,
+      "failed_bytes": 0,
+      "failure": null
+    },
+    {
+      "tool": "bench proto lz, best of zstd, LZMA2, brotli per stream",
+      "mode": "per-file",
+      "files": "all",
+      "file_count": 489,
+      "original_bytes": 509752106,
+      "threads": 1,
+      "packed_bytes": 30072897,
+      "streams": {
+        "skeleton": 245642,
+        "values": 2218663,
+        "store": 27069597,
+        "codes": 294945,
+        "fallback": 0,
+        "tar": 1467,
+        "index": 242583
+      },
+      "dictionary_bytes": 0,
+      "total_bytes": 30072897,
+      "train_seconds": null,
+      "train_peak_kib": null,
+      "pack_seconds": 1155.70960908,
+      "pack_peak_kib": 2670504,
+      "unpack_seconds": 5.566559986,
+      "unpack_peak_kib": 744836,
+      "search_seconds": null,
+      "search_peak_kib": null,
+      "search_count": null,
+      "files_identical": 489,
+      "files_json_equal": 0,
+      "files_failed": 0,
+      "failed_bytes": 0,
+      "failure": null
+    }
+  ],
+  "proto": {
+    "files": 489,
+    "files_bit_exact": 489,
+    "lines": 10991,
+    "fallback_lines": 0,
+    "value_streams": 28626,
+    "bytes": 509752106,
+    "skeleton_bytes": 22643841,
+    "value_bytes": 16418628,
+    "fallback_bytes": 0,
+    "timestamps": 6724,
+    "uuids": 26064,
+    "code_bytes": 433589,
+    "code_saved_bytes": 695015,
+    "long_strings": 321821,
+    "stored_strings": 230759,
+    "store_bytes": 400054948,
+    "dedup_saved_bytes": 72387693,
+    "base64_strings": 6,
+    "base64_bytes": 184197,
+    "base64_binary_bytes": 135755,
+    "base64_png": 11,
+    "base64_jpeg": 0,
+    "base64_gif": 0,
+    "base64_webp": 0
+  },
+  "images": {
+    "all": {
+      "strings": 0,
+      "bytes": 0
+    },
+    "measure": {
+      "strings": 0,
+      "bytes": 0
+    }
+  },
+  "opaque_base64": {
+    "all": {
+      "strings": 0,
+      "bytes": 0
+    },
+    "measure": {
+      "strings": 0,
+      "bytes": 0
+    }
+  }
+}

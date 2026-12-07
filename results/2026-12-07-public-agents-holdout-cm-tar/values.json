@@ -1,0 +1,244 @@
+{
+  "format": 1,
+  "testset": "public-agents-holdout",
+  "date": "2026-12-07",
+  "machine": {
+    "cpu": "Intel(R) Core(TM) Ultra 9 285K",
+    "logical_cores": 24,
+    "memory_kib": 46232484
+  },
+  "split": {
+    "seed": "agentar-split-1",
+    "measure_percent": 20,
+    "train_files": 591,
+    "train_bytes": 398609667,
+    "measure_files": 148,
+    "measure_bytes": 81562155
+  },
+  "inputs_changed": 0,
+  "tools": [
+    {
+      "name": "zstd -19 --long=31",
+      "version": "1.6.0",
+      "bit_exact": "yes",
+      "threads": 1,
+      "files": "all",
+      "modes": [
+        "tar"
+      ],
+      "train": null,
+      "pack": "zstd -q -19 --long=31 -T\"$THREADS\" \"$IN\" -o \"$OUT\"",
+      "unpack": "zstd -q -d --long=31 \"$IN\" -o \"$OUT\"",
+      "search": "rm -f \"$OUT.failed\"; { zstd -q -d -c --long=31 \"$IN\" || : > \"$OUT.failed\"; } | { grep -F -c error; test $? -le 1; } > \"$OUT\" && test ! -e \"$OUT.failed\""
+    },
+    {
+      "name": "bench proto cm, context mixing per kind of stream",
+      "version": "bench 0.0.0",
+      "bit_exact": "yes",
+      "threads": 1,
+      "files": "all",
+      "modes": [
+        "tar"
+      ],
+      "train": null,
+      "pack": "bench proto pack --prototype fields-cm --streams \"$STREAMS\" \"$IN\" \"$OUT\"",
+      "unpack": "bench proto unpack --prototype fields-cm \"$IN\" \"$OUT\"",
+      "search": null
+    }
+  ],
+  "runs": [
+    {
+      "tool": "zstd -19 --long=31",
+      "mode": "tar",
+      "files": "all",
+      "file_count": 739,
+      "original_bytes": 480171822,
+      "threads": 1,
+      "packed_bytes": 57586944,
+      "dictionary_bytes": 0,
+      "total_bytes": 57586944,
+      "train_seconds": null,
+      "train_peak_kib": null,
+      "pack_seconds": 285.226005446,
+      "pack_peak_kib": 836200,
+      "unpack_seconds": 0.867766851,
+      "unpack_peak_kib": 474108,
+      "search_seconds": 1.158412545,
+      "search_peak_kib": 473784,
+      "search_count": 58687,
+      "files_identical": 739,
+      "files_json_equal": 0,
+      "files_failed": 0,
+      "failed_bytes": 0,
+      "failure": null
+    },
+    {
+      "tool": "bench proto cm, context mixing per kind of stream",
+      "mode": "tar",
+      "files": "all",
+      "file_count": 739,
+      "original_bytes": 480171822,
+      "threads": 1,
+      "packed_bytes": 46788877,
+      "streams": {
+        "skeleton": 289472,
+        "values": 3045601,
+        "store": 37795294,
+        "codes": 5637182,
+        "fallback": 2,
+        "tar": 12525,
+        "index": 8801
+      },
+      "dictionary_bytes": 0,
+      "total_bytes": 46788877,
+      "train_seconds": null,
+      "train_peak_kib": null,
+      "pack_seconds": 1851.914351188,
+      "pack_peak_kib": 2639660,
+      "unpack_seconds": 921.460737681,
+      "unpack_peak_kib": 1773256,
+      "search_seconds": null,
+      "search_peak_kib": null,
+      "search_count": null,
+      "files_identical": 739,
+      "files_json_equal": 0,
+      "files_failed": 0,
+      "failed_bytes": 0,
+      "failure": null
+    }
+  ],
+  "proto": {
+    "files": 739,
+    "files_bit_exact": 739,
+    "lines": 210625,
+    "fallback_lines": 0,
+    "value_streams": 48682,
+    "bytes": 480171822,
+    "skeleton_bytes": 81405322,
+    "value_bytes": 47791342,
+    "fallback_bytes": 0,
+    "timestamps": 205098,
+    "uuids": 745884,
+    "code_bytes": 12337786,
+    "code_saved_bytes": 20385050,
+    "long_strings": 310751,
+    "stored_strings": 190122,
+    "store_bytes": 263736225,
+    "dedup_saved_bytes": 64451737,
+    "base64_strings": 1257,
+    "base64_bytes": 6118364,
+    "base64_binary_bytes": 4587560,
+    "base64_png": 12,
+    "base64_jpeg": 0,
+    "base64_gif": 0,
+    "base64_webp": 0
+  },
+  "images": {
+    "all": {
+      "strings": 7,
+      "bytes": 2332184
+    },
+    "measure": {
+      "strings": 0,
+      "bytes": 0
+    }
+  },
+  "runs_without_images": [
+    {
+      "tool": "zstd -19 --long=31",
+      "mode": "tar",
+      "files": "all",
+      "file_count": 739,
+      "original_bytes": 477839638,
+      "threads": 1,
+      "packed_bytes": 56005445,
+      "dictionary_bytes": 0,
+      "total_bytes": 56005445,
+      "train_seconds": null,
+      "train_peak_kib": null,
+      "pack_seconds": 270.279979829,
+      "pack_peak_kib": 831764,
+      "unpack_seconds": 0.974549288,
+      "unpack_peak_kib": 471856,
+      "search_seconds": 0.784089358,
+      "search_peak_kib": 471896,
+      "search_count": 58687,
+      "files_identical": 739,
+      "files_json_equal": 0,
+      "files_failed": 0,
+      "failed_bytes": 0,
+      "failure": null
+    },
+    {
+      "tool": "bench proto cm, context mixing per kind of stream",
+      "mode": "tar",
+      "files": "all",
+      "file_count": 739,
+      "original_bytes": 477839638,
+      "threads": 1,
+      "packed_bytes": 45345846,
+      "streams": {
+        "skeleton": 289472,
+        "values": 3045636,
+        "store": 36352229,
+        "codes": 5637182,
+        "fallback": 2,
+        "tar": 12524,
+        "index": 8801
+      },
+      "dictionary_bytes": 0,
+      "total_bytes": 45345846,
+      "train_seconds": null,
+      "train_peak_kib": null,
+      "pack_seconds": 1691.645831499,
+      "pack_peak_kib": 2622316,
+      "unpack_seconds": 537.223318123,
+      "unpack_peak_kib": 1760500,
+      "search_seconds": null,
+      "search_peak_kib": null,
+      "search_count": null,
+      "files_identical": 739,
+      "files_json_equal": 0,
+      "files_failed": 0,
+      "failed_bytes": 0,
+      "failure": null
+    }
+  ],
+  "opaque_base64": {
+    "all": {
+      "strings": 1246,
+      "bytes": 3785830
+    },
+    "measure": {
+      "strings": 63,
+      "bytes": 101140
+    },
+    "runs": [
+      {
+        "tool": "zstd -19 --long=31",
+        "mode": "tar",
+        "files": "all",
+        "file_count": 739,
+        "original_bytes": 474053808,
+        "threads": 1,
+        "packed_bytes": 53116800,
+        "dictionary_bytes": 0,
+        "total_bytes": 53116800,
+        "train_seconds": null,
+        "train_peak_kib": null,
+        "pack_seconds": 156.450433495,
+        "pack_peak_kib": 826580,
+        "unpack_seconds": 0.415764827,
+        "unpack_peak_kib": 467888,
+        "search_seconds": 0.398694942,
+        "search_peak_kib": 468080,
+        "search_count": 58687,
+        "files_identical": 739,
+        "files_json_equal": 0,
+        "files_failed": 0,
+        "failed_bytes": 0,
+        "failure": null
+      }
+    ]
+  }
+}

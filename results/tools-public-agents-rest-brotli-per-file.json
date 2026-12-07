@@ -1,0 +1,27 @@
+{
+  "tools": [
+    {
+      "name": "zstd -19 --long=31",
+      "version": "zstd -qV",
+      "threads": 1,
+      "files": "all",
+      "pack": "zstd -q -19 --long=31 -T\"$THREADS\" \"$IN\" -o \"$OUT\"",
+      "unpack": "zstd -q -d --long=31 \"$IN\" -o \"$OUT\"",
+      "search": "rm -f \"$OUT.failed\"; { zstd -q -d -c --long=31 \"$IN\" || : > \"$OUT.failed\"; } | { grep -F -c error; test $? -le 1; } > \"$OUT\" && test ! -e \"$OUT.failed\"",
+      "modes": [
+        "per-file"
+      ]
+    },
+    {
+      "name": "brotli -q 11 --large_window=30",
+      "version": "brotli --version",
+      "threads": 1,
+      "files": "all",
+      "pack": "brotli -c -q 11 --large_window=30 \"$IN\" > \"$OUT\"",
+      "unpack": "brotli -d -c \"$IN\" > \"$OUT\"",
+      "modes": [
+        "per-file"
+      ]
+    }
+  ]
+}

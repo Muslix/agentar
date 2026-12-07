@@ -1,0 +1,27 @@
+{
+  "tools": [
+    {
+      "name": "zstd -19 --long=31",
+      "version": "zstd -qV",
+      "threads": 1,
+      "files": "all",
+      "pack": "zstd -q -19 --long=31 -T\"$THREADS\" \"$IN\" -o \"$OUT\"",
+      "unpack": "zstd -q -d --long=31 \"$IN\" -o \"$OUT\"",
+      "search": "rm -f \"$OUT.failed\"; { zstd -q -d -c --long=31 \"$IN\" || : > \"$OUT.failed\"; } | { grep -F -c error; test $? -le 1; } > \"$OUT\" && test ! -e \"$OUT.failed\"",
+      "modes": [
+        "per-file"
+      ]
+    },
+    {
+      "name": "zpaq -m5",
+      "version": "dpkg-query -W -f '${Version}' zpaq",
+      "threads": 1,
+      "files": "all",
+      "pack": "rm -f \"$OUT.zpaq\" && zpaq a \"$OUT.zpaq\" \"$IN\" -m5 -t\"$THREADS\" && mv \"$OUT.zpaq\" \"$OUT\"",
+      "unpack": "rm -rf \"$OUT.d\" \"$OUT.zpaq\" && ln \"$IN\" \"$OUT.zpaq\" && zpaq x \"$OUT.zpaq\" -to \"$OUT.d\" -t\"$THREADS\" && find \"$OUT.d\" -type f -exec mv {} \"$OUT\" \\; && rm -rf \"$OUT.d\" \"$OUT.zpaq\"",
+      "modes": [
+        "per-file"
+      ]
+    }
+  ]
+}
