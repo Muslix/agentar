@@ -31,27 +31,23 @@ pub fn windows(tokens: &[u32], size: usize, count: usize) -> Vec<&[u32]> {
 /// over `threads` threads; the result does not depend on the number of threads.
 pub fn measure(model: &Model, windows: &[&[u32]], threads: usize, start: u32) -> Summary {
     let threads = threads.max(1);
-    let mut results: Vec<(usize, f64, u64)> = std::thread::scope(|scope| {
-        let spawned: Vec<_> = (0..threads)
-            .map(|first| {
-                scope.spawn(move || {
-                    let mine = windows.iter().enumerate().skip(first).step_by(threads);
-                    mine.map(|(i, window)| (i, cost(model, window, start)))
-                        .map(|(i, (bits, digest))| (i, bits, digest))
-                        .collect::<Vec<_>>()
-                })
-            })
-            .collect();
-        spawned
-            .into_iter()
-            .flat_map(|thread| thread.join().unwrap_or_default())
-            .collect()
+    // Each thread fills its own part and is joined by the scope, which panics when a thread
+    // panicked: no window drops out of the sum unnoticed.
+    let mut parts: Vec<Vec<(usize, (f64, u64))>> = vec![Vec::new(); threads];
+    std::thread::scope(|scope| {
+        for (first, part) in parts.iter_mut().enumerate() {
+            scope.spawn(move || {
+                let mine = windows.iter().enumerate().skip(first).step_by(threads);
+                part.extend(mine.map(|(i, window)| (i, cost(model, window, start))));
+            });
+        }
     });
-    results.sort_by_key(|&(i, _, _)| i);
+    let mut results: Vec<(usize, (f64, u64))> = parts.into_iter().flatten().collect();
+    results.sort_by_key(|&(i, _)| i);
     Summary {
         tokens: windows.iter().map(|w| w.len()).sum(),
-        bits: results.iter().map(|&(_, bits, _)| bits).sum(),
-        digest: results.iter().fold(FNV_OFFSET, |hash, &(_, _, digest)| {
+        bits: results.iter().map(|&(_, (bits, _))| bits).sum(),
+        digest: results.iter().fold(FNV_OFFSET, |hash, &(_, (_, digest))| {
             (hash ^ digest).wrapping_mul(FNV_PRIME)
         }),
     }
