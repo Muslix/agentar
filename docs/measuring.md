@@ -502,6 +502,40 @@ its BLAKE3. It prints the number of segments of the archive and their bytes, the
 archive. `bench proto unpack-archive ARCHIVE OUT` writes every file under OUT by its name,
 checking its BLAKE3, and never overwrites a file. Other prototypes refuse to append.
 
+`bench proto fetch ARCHIVE PATH OUT` writes the one file the archive holds under the name PATH,
+as it was appended, to OUT, a new file, checking its BLAKE3, without unpacking the others. The
+archive has no index, so it reads the head of each segment from the first on until it finds the
+name, then the rest of that segment, and of the earlier segments only the store frames of those
+that hold a long string the file refers to; it never reads the streams of another file. Each
+segment is read only as far as needed. It prints one row:
+
+| column | what it counts |
+| :--- | :--- |
+| `heads read` | segments whose head it read, up to and with the segment of the file |
+| `segments read` | segments it read more of than the head: the file's own and the earlier ones whose store frames it needed |
+| `bytes read` | bytes it read from the archive, the heads included |
+| `archive bytes` | bytes of all segments of the archive |
+| `share` | `bytes read` of `archive bytes` |
+
+#### Fetching one file, against zstd
+
+`bench run` does not measure fetching yet. By hand, on an archive of a test set appended in path
+order, with every file in the page cache and the tools of the benchmark image:
+
+1. The files sorted by size, ties by path: the first (smallest), the one in the middle (median,
+   the 250th of 499) and the last (largest).
+2. Prototype 1: `bench proto fetch ARCHIVE PATH OUT`, `bytes read` as it prints it.
+3. `zstd -19 --long=31` as one tar: the files in path order as a ustar tar with fixed metadata
+   (`tar --format=ustar --owner=0 --group=0 --numeric-owner --mtime=@0 --mode=0644
+   --no-recursion -cf SET.tar -T LIST`), packed with `zstd -q -19 --long=31 -T1`, fetched with
+   `zstd -q -d -c --long=31 SET.tar.zst | tar -xOf - PATH > OUT`. That unpacks the whole
+   archive, so the bytes read are those of `SET.tar.zst`.
+4. `zstd -19 --long=31` file by file: `zstd -q -19 --long=31 -T1 PATH -o ONE.zst`, fetched with
+   `zstd -q -d -c --long=31 ONE.zst > OUT`; the bytes read are those of `ONE.zst`.
+
+Each fetch runs five times; the time is the median of the wall clock around the command, the
+start of the processes included. Every fetched file is compared byte for byte with the original.
+
 ### Time per step
 
 `bench proto pack --timings FILE` and `bench proto unpack --timings FILE` write the time each
