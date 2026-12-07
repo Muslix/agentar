@@ -52,6 +52,11 @@ a PNG, JPEG, GIF or WebP file, in any line, JSON or not; the rule is in
 [measuring.md](measuring.md#base64-images). Its bytes are also in a class,
 usually base64 or, when the same image came before, a long string seen before.
 
+Below them, the **opaque base64** of each source: the JSON string values of the class base64 that
+hold no image, such as signatures of thinking blocks; their number, their bytes and their share
+of all bytes (`opaque_base64` with `strings` and `bytes` in the JSON). Every one counts, also one
+seen before; the rule is in [measuring.md](measuring.md#opaque-base64).
+
 ## Tool output fields per format
 
 Which fields hold tool outputs depends on the agent. The built-in list is

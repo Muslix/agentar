@@ -324,6 +324,38 @@ the same machine as its tools, for comparing their times.
 How much smaller the images get when tools repack them losslessly, measured on the images taken
 out of these logs with `bench proto images`: [analysis.md](analysis.md#lossless-image-recompression).
 
+## Opaque base64
+
+Sessions also carry long base64 that is not an image, such as the `signature` of every thinking
+block: random bytes that no packer makes much smaller, whatever it does with the text. So, as for
+the images, every measurement shows how much of the files and of the output of the baseline they
+are; only then does a ratio against zstd say how much a packer of text can still gain
+([ADR 0021](adr/0021-base64-images-counted-and-measured-apart.md#addendum-2026-12-07-opaque-base64)).
+
+**The rule** (`bench/src/analyze/opaque.rs`). Opaque base64 is a JSON string value that the class
+base64 of `bench analyze` takes ([analysis.md](analysis.md)): at least 64 characters of the
+standard or the URL alphabet with optional padding, alone or after a `data:…;base64,` prefix,
+with an uppercase letter, a lowercase letter and a digit; and in which the rule of the images
+finds no image. Every such string counts, also one seen before, which the classes count as a
+repeated long string. Its bytes are its base64 characters, without the prefix. Only lines that
+are JSON hold any, and only whole values count: base64 in a key, in a longer text or in JSON
+escaped inside a string does not.
+
+`bench analyze` shows per source and in total the number of opaque base64 strings, their bytes and
+their share of all bytes, below the images. `bench run` counts them in every file and writes them
+to `values.json`. When a file holds any, it writes every file again with the characters of every
+image **and** of every opaque base64 string left out (`"signature":"…"` becomes
+`"signature":""`, a `data:…;base64,` prefix stays) and measures **the baseline only** again on
+those files, in both modes: the share in the output of zstd needs only zstd, and the other tools
+are not measured a third time. When no file holds opaque base64, those files are the files
+without images, and nothing is measured again. The prototypes keep these strings as bytes
+already, as every base64 of the class ([ADR 0037](adr/0037-base64-block-forms-and-images-inside-strings.md)).
+
+The public subset holds none: `bench analyze testdata/public-agents-subset` counts 0 strings, and
+the run of the baseline alone,
+`scripts/bench-image.sh --run public-agents-subset --tools results/tools-public-agents-subset-opaque.json`,
+measured nothing again ([results](../results/2026-12-07-public-agents-subset-opaque/report.md)).
+
 ## What is measured
 
 | Value | How |
@@ -561,6 +593,12 @@ the measure split (`measure`), each as `strings` and `bytes` (absent in an older
 the files with every image left out: `original_bytes` there are the bytes of those files. It is
 absent when the files hold no image.
 
+`opaque_base64` holds the opaque base64 ([Opaque base64](#opaque-base64)) of all files (`all`)
+and of the measure split (`measure`), each as `strings` and `bytes`, and in `runs` the runs of the
+baseline again, in the order of `runs` and with the same fields, on the files with every image
+and every opaque base64 string left out; `runs` is absent when the files hold no opaque base64.
+The field is new and optional, so `format` stays 1; it is absent in an older `values.json`.
+
 `merged` holds, only in the values of `bench report --merge`, every run they were merged from:
 its directory name as `run`, its `date`, its `machine` and the runs taken from it as `taken`
 (`<tool> (<mode>)`).
@@ -581,7 +619,8 @@ in its runs like those of every tool.
 `values.md` has the same numbers as Markdown tables: machine, tools with versions, verdicts and
 commands, split and changed inputs, and one row per run with the ratio
 `(original bytes - failed bytes) / total bytes`, the matches and the failed files; then the
-images and, when there are any, the runs without them in the same table.
+images and, when there are any, the runs without them in the same table; then the opaque base64
+and, when there is any, the runs of the baseline without images and opaque base64.
 
 `scripts/ci.sh tests` runs `bench run` on the fixtures with stand-ins for the tools, and
 `scripts/ci.sh acceptance` does the same with the release build and checks `values.json`,
@@ -608,7 +647,7 @@ gives [`report.md`](../bench/tests/golden/report.md). The sections:
 | Tools | name, version, threads, files, modes and the verdict `bit_exact` of every tool |
 | Test set | files and bytes of all files, of the measure split and of the train split; the seed; changed inputs |
 | Sizes and times | one table per mode: original and total bytes, ratio, bits per byte, ratio against the baseline and against the smallest third-party tool as fast (`vs equally fast`), pack and unpack time and throughput, the tier, peak memory of each, and per run whether every file came back |
-| Base64 images | the images of all files and of the measure split: count, bytes, share of all bytes; for each baseline and mode its total bytes with and without images and the share of the images in its output (`(with - without) / with`); one table per mode with the total bytes, the ratio and the ratio against the baseline of every tool, each with and without images, and whether the files without images came back. Without images, a tool is compared with the baseline on the files without images. When the files hold no image, the numbers without images are those with them and the share is 0.0 %; a `values.json` older than the count says so |
+| Base64 images | the images of all files and of the measure split: count, bytes, share of all bytes; for each baseline and mode its total bytes with and without images and the share of the images in its output (`(with - without) / with`); one table per mode with the total bytes, the ratio and the ratio against the baseline of every tool, each with and without images, and whether the files without images came back. Without images, a tool is compared with the baseline on the files without images. When the files hold no image, the numbers without images are those with them and the share is 0.0 %; a `values.json` older than the count says so. With a count of opaque base64, also its count, bytes and share, and next to the share of the images, per baseline and mode, its total bytes without images and opaque base64 and the share of the opaque base64 in its output (`(without images - without both) / with`); 0.0 % when the files hold none. A `values.json` older than that count shows none of it |
 | Training | per tool that trains: training time, its peak memory and the dictionary bytes |
 | Search | per run with a search: its time, peak memory and the matches |
 | Columns | what the columns mean |
@@ -667,11 +706,12 @@ the results of its `bench run` on the fixtures writes the same `report.md` as `b
 test set into `<dir>/values.json` and writes its `report.md` there
 ([ADR 0038](adr/0038-several-runs-merged-into-one.md)): a list that takes longer than one run
 is measured as several shorter lists, on one machine or on several. The runs must have the
-same test set, split, images and prototype counts, no changed input, and must not be merged
-themselves. Each tool keeps its entry of the first run that lists it, and a later run must list
+same test set, split, counts of images and opaque base64 and prototype counts, no changed input,
+and must not be merged themselves. Each tool keeps its entry of the first run that lists it, and a later run must list
 it the same way but for its modes; each tool and mode takes its run, with and without images,
 from the first run that has it, and a later run of it must have been measured with the same
-total bytes, else the runs disagree and nothing is written. The runs are ordered as the tools,
+total bytes, else the runs disagree and nothing is written; so must a run of the baseline
+without images and opaque base64. The runs are ordered as the tools,
 tar before per file, so the baseline is the first tool of the first run. The date is the latest,
 `machine` that of the first run, and `merged` names every run with its day, its machine and the
 runs taken from it; the report shows them instead of the machine, and compares speeds
