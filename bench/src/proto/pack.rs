@@ -23,10 +23,10 @@
 //!
 //! The packed bytes: the magic of the [`Variant`] (prototype 1, with line numbers taken out, with
 //! the store coded by bsc, or A), then frames, each a kind byte ([`STORED`], [`ZSTD`], [`LZMA2`],
-//! [`BROTLI`] or [`BSC`]), the length
-//! before and the length after compression ([`bytes::put_len`]) and the bytes. The first frame
-//! is the index: [`FILE`] or [`TAR`], the number of members and per member its lines and whether
-//! its last line has no newline, then the names of the streams. Then the frame of the tar
+//! [`BROTLI`] or [`BSC`]), the length before and the length after compression
+//! ([`bytes::put_len`]) and the bytes. The first frame is the index: [`FILE`] or [`TAR`], the
+//! number of members and per member its lines and whether its last line has no newline, then
+//! the names of the streams. Then the frame of the tar
 //! headers, the two of the store (three with deltas: the copies follow; three with line numbers:
 //! their descriptions follow) and one per stream, in the order of the index. Unpacking refuses a
 //! frame that gives another length than it states, index bytes left over and frames after the
