@@ -1132,3 +1132,57 @@ fn fetch_refuses_what_it_cannot_read_or_write() {
         assert!(stderr.contains(error), "{stderr}");
     }
 }
+
+/// Runs `bench proto search <archive> <text>` in `dir`.
+fn search(dir: &Path, archive: &str, text: &str) -> Output {
+    let args = ["search", archive, text].map(std::ffi::OsStr::new);
+    proto_in(dir, &args)
+}
+
+/// `bench proto search` counts the lines of an archive with the text in a string value and
+/// prints the segments, the lines, the long strings and the lines with the text.
+#[test]
+fn search_counts_the_lines_with_the_text_in_a_string_value() {
+    let scratch = Scratch::new("search");
+    let names = copied_fixtures(&scratch);
+    let all: Vec<&str> = names.iter().map(String::as_str).collect();
+    let out = append(&scratch.0, "fields-zstd", "archive", &all);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let header = "| segments | lines | long strings | lines with the text |\n\
+                  | ---: | ---: | ---: | ---: |\n";
+    // `grep -c` counts 21, 19, 7 and 0 lines: keys and whole lines count there.
+    let counts = [
+        ("type", "1"),
+        ("2026-11-0", "19"),
+        ("result", "6"),
+        ("no such text", "0"),
+    ];
+    for (text, matching) in counts {
+        let out = search(&scratch.0, "archive", text);
+        assert_eq!(out.status.code(), Some(0), "{out:?}");
+        assert!(
+            String::from_utf8(out.stdout.clone())
+                .unwrap()
+                .starts_with(header)
+        );
+        assert_eq!(last_row(&out), ["5", "42", "8", matching], "{text}");
+    }
+}
+
+/// `search` refuses an archive without a segment and a segment that is broken.
+#[test]
+fn search_refuses_what_it_cannot_read() {
+    let scratch = Scratch::new("search-errors");
+    let names = copied_fixtures(&scratch);
+    let out = append(&scratch.0, "fields-zstd", "archive", &[names[0].as_str()]);
+    assert!(out.status.success(), "{out:?}");
+    let missing = stderr(search(&scratch.0, "missing", "a"));
+    assert!(
+        missing.contains("missing: no segment 00000000.seg"),
+        "{missing}"
+    );
+    fs::write(scratch.0.join("archive/00000001.seg"), b"agentar-proto-2\n").unwrap();
+    let out = search(&scratch.0, "archive", "a");
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert!(stderr(out).contains("not a segment of bench proto append"));
+}

@@ -23,8 +23,10 @@ use std::path::{Component, Path};
 
 use super::bytes::{put_len, take, take_len};
 use super::pack;
+use super::search::Text;
 use super::store::Store;
 use super::streams::Streams;
+use super::timings::Timer;
 
 /// The start of every segment, with its version.
 const MAGIC: &[u8] = b"agentar-segment-1\n";
@@ -100,6 +102,22 @@ pub fn append(name: &str, file: &[u8], store: &mut Store, level: i32) -> io::Res
 /// file does not come back with the BLAKE3 its head names.
 pub fn read(segment: &[u8], store: &mut Store) -> io::Result<(String, Vec<u8>)> {
     Parts::new(segment)?.rebuild(store)
+}
+
+/// The lines of the file of `segment` and how many of them hold `text` as
+/// [`search`](super::search) counts it, without rebuilding them ([`Streams::search`]):
+/// `found` tells for every entry of the earlier segments whether it holds `text`, and
+/// afterwards for the entries `segment` adds too, each searched once, here. Fails when the
+/// segment is broken or follows other segments than those of `found`.
+pub fn search(segment: &[u8], text: &Text, found: &mut Vec<bool>) -> io::Result<(u64, u64)> {
+    let parts = Parts::new(segment)?;
+    (parts.head.first == found.len())
+        .then_some(())
+        .ok_or_else(broken)?;
+    let [stored, binary] = &parts.store;
+    let store = Store::decode(stored, binary, &mut Timer::off()).ok_or_else(broken)?;
+    found.extend(store.entries().map(|entry| text.in_value(entry)));
+    parts.streams.search(text, found).ok_or_else(broken)
 }
 
 /// A segment taken apart without the store of the archive: its head, the two frames of the
@@ -647,6 +665,94 @@ mod tests {
         assert!(err.to_string().contains("did not come back"), "{err}");
     }
 
+    /// The lines of `segments` and how many hold `text`, as `bench proto search` counts them,
+    /// and the long strings it searched.
+    fn searched(segments: &[Vec<u8>], text: &[u8]) -> (u64, u64, usize) {
+        let text = Text::new(text);
+        let mut found = Vec::new();
+        let (mut lines, mut matching) = (0_u64, 0_u64);
+        for segment in segments {
+            let (more, hits) = search(segment, &text, &mut found).unwrap();
+            lines = lines.saturating_add(more);
+            matching = matching.saturating_add(hits);
+        }
+        (lines, matching, found.len())
+    }
+
+    /// The reference: every file rebuilt, every line read and split again, and a line counted
+    /// when a string value holds `text`, or, when it does not split, the line itself.
+    fn rebuilt(segments: &[Vec<u8>], text: &[u8]) -> (u64, u64) {
+        let text = Text::new(text);
+        let (mut lines, mut matching) = (0_u64, 0_u64);
+        for (_, file) in unpacked(segments) {
+            for line in file.split_inclusive(|&byte| byte == b'\n') {
+                let line = line.strip_suffix(b"\n").unwrap_or(line);
+                let hit = super::super::json::split(line).map_or_else(
+                    || text.in_line(line),
+                    |split| split.values.iter().any(|(_, value)| text.in_value(value)),
+                );
+                lines = lines.saturating_add(1);
+                matching = matching.saturating_add(u64::from(hit));
+            }
+        }
+        (lines, matching)
+    }
+
+    /// A line counts by its string values: not by a key, a number or a match across two
+    /// values, but by a long string that an earlier segment brought, a UUID from its code and
+    /// a line that is not JSON.
+    #[test]
+    fn a_line_counts_by_its_string_values() {
+        let long = "an error long enough for the store of long strings, ".repeat(2);
+        let first = format!("{{\"text\":\"{long}\"}}\n{{\"error\":1}}\nnot json, error\n");
+        let uuid = "123e4567-e89b-12d3-a456-426614174000";
+        let second = format!(
+            "{{\"id\":\"{uuid}\",\"x\":\"err\",\"y\":\"or\"}}\n[\"{long}\"]\n{{\"n\":404}}"
+        );
+        let files = [
+            ("a".to_owned(), first.into_bytes()),
+            ("b".to_owned(), second.into_bytes()),
+        ];
+        let segments = appended(&files, &[]);
+        assert_eq!(
+            Parts::new(&segments[1]).unwrap().earlier(&[0]),
+            BTreeSet::from([0])
+        );
+        let counts = [
+            ("error", 3),
+            ("4567-e89b", 1),
+            ("404", 0),
+            ("\"", 0),
+            ("", 4),
+        ];
+        for (text, matching) in counts {
+            let counted = searched(&segments, text.as_bytes());
+            assert_eq!(counted, (6, matching, 1), "{text}");
+            assert_eq!(rebuilt(&segments, text.as_bytes()), (6, matching), "{text}");
+        }
+    }
+
+    /// A segment searched out of order, or with its store or its skeletons broken, is refused.
+    #[test]
+    fn searching_refuses_broken_segments() {
+        let (name, file) = FIXTURES[1];
+        let segment = append(name, file, &mut Store::default(), pack::LEVEL).unwrap();
+        let text = Text::new(b"a");
+        assert!(search(&segment, &text, &mut Vec::new()).is_ok());
+        let edits: [Edit; 3] = [
+            Box::new(|_| {}),
+            Box::new(|frames| frames[1] = b"\"no newline\"".to_vec()),
+            Box::new(|frames| frames[3].extend_from_slice(b"\x00\n")),
+        ];
+        for (at, edit) in edits.into_iter().enumerate() {
+            let mut frames = frames_of(&segment);
+            edit(&mut frames);
+            let mut found = vec![false; usize::from(at == 0)];
+            let err = search(&segment_of(&frames), &text, &mut found).unwrap_err();
+            assert_eq!(err.to_string(), broken().to_string());
+        }
+    }
+
     proptest! {
         /// Every file fetched on its own from an archive comes back byte for byte.
         #[test]
@@ -662,6 +768,30 @@ mod tests {
             for (name, file) in &named {
                 prop_assert_eq!(&fetched(&segments, name).0, file);
             }
+        }
+
+        /// Searching an archive of the fixtures and invented files without rebuilding a line
+        /// counts what the reference counts that rebuilds every line, for a text cut from the
+        /// files.
+        #[test]
+        fn searching_counts_what_rebuilding_every_line_counts(
+            files in prop::collection::vec(file(), 0..4),
+            start in any::<prop::sample::Index>(),
+            len in 0_usize..12,
+        ) {
+            let mut named = fixtures();
+            named.extend(
+                files
+                    .into_iter()
+                    .enumerate()
+                    .map(|(at, file)| (format!("dir/file-{at}.jsonl"), file)),
+            );
+            let all: Vec<u8> = named.iter().flat_map(|(_, file)| file.clone()).collect();
+            let at = start.index(all.len());
+            let text = &all[at..all.len().min(at.saturating_add(len))];
+            let segments = appended(&named, &[]);
+            let (lines, matching, _) = searched(&segments, text);
+            prop_assert_eq!((lines, matching), rebuilt(&segments, text));
         }
 
         /// Files appended in any split into calls come back byte for byte and give the same

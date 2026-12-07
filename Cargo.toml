@@ -26,6 +26,9 @@ zstd = { version = "0.13.6", default-features = false, features = ["zdict_builde
 # the same on every machine.
 brotli = { version = "9.1.5", default-features = false, features = ["std"] }
 lzma-rust2 = { version = "0.26.0", default-features = false, features = ["std", "encoder", "optimization"] }
+# memchr 2.8.3 (pure Rust, already in the tree through serde_json) for `bench proto search`: finds
+# a fixed text in values and long strings with SIMD instead of comparing at every byte.
+memchr = { version = "2.8.3", default-features = false, features = ["std"] }
 proptest = { version = "1.11.0", default-features = false, features = ["std"] }
 
 # The lint gate, run by `scripts/ci.sh static` with `-D warnings`. Every crate inherits it with

@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 
 use super::codes::{self, Codes, Kind, Reader};
 use super::json;
+use super::search::Text;
 use super::store::{self, Store};
 use super::timings::{Step, Timer};
 
@@ -180,6 +181,43 @@ impl Streams {
     pub fn bit_exact(&self, store: &Store) -> bool {
         self.rebuild(store)
             .is_some_and(|file| blake3::hash(&file) == self.checksum)
+    }
+
+    /// The lines of the file and how many of them hold `text` as [`search`](super::search)
+    /// counts it, told without rebuilding a line: the skeletons name the path of each value, a
+    /// value is looked at as its value stream holds it, a long string by `found`, which tells
+    /// for every entry of the store whether it holds `text`, and a UUID or timestamp decoded
+    /// from its code. `None` when a stream ends too early, a skeleton or a code is broken, or
+    /// a reference names no entry of `found`.
+    pub fn search(&self, text: &Text, found: &[bool]) -> Option<(u64, u64)> {
+        let mut fallback = records(&self.fallback);
+        let mut values: BTreeMap<&[u8], _> = self
+            .values
+            .iter()
+            .map(|(path, stream)| {
+                (
+                    path.as_slice(),
+                    (records(&stream.text), stream.codes.reader()),
+                )
+            })
+            .collect();
+        let (mut lines, mut matching) = (0_u64, 0_u64);
+        for skeleton in records(&self.skeletons) {
+            let hit = if skeleton.is_empty() {
+                text.in_line(fallback.next()?)
+            } else {
+                let mut hit = false;
+                json::holes(skeleton, |path| {
+                    let (records, codes) = values.get_mut(path)?;
+                    hit |= holds(records.next()?, text, found, codes)?;
+                    Some(())
+                })?;
+                hit
+            };
+            lines = lines.saturating_add(1);
+            matching = matching.saturating_add(u64::from(hit));
+        }
+        Some((lines, matching))
     }
 
     /// The entry numbers of the store that each value stream refers to, path by path, each in
@@ -392,6 +430,20 @@ fn value<'a>(
         value
     } else {
         store.value(record).map(Cow::Borrowed)
+    }
+}
+
+/// Whether the value a record of a value stream stands for holds `text` ([`Text::in_value`]):
+/// a long string as `found` tells for its entry, a UUID or timestamp decoded from `codes`,
+/// every other value as the record holds it. `None` when a reference names no entry of
+/// `found` or a code is broken.
+fn holds(record: &[u8], text: &Text, found: &[bool], codes: &mut Reader) -> Option<bool> {
+    if let Some(entry) = store::referenced(record) {
+        found.get(entry).copied()
+    } else if codes::kind(record).is_some() {
+        codes.decode(record).map(|value| text.in_value(&value))
+    } else {
+        Some(text.in_value(record))
     }
 }
 

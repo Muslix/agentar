@@ -45,41 +45,74 @@ pub fn fill<V: AsRef<[u8]>>(
     mut value: impl FnMut(&[u8]) -> Option<V>,
 ) -> Option<Vec<u8>> {
     let mut out = Vec::with_capacity(skeleton.len());
+    walk(skeleton, |piece| {
+        match piece {
+            Piece::Bytes(bytes) => out.extend_from_slice(bytes),
+            Piece::Hole(path) => out.extend_from_slice(value(path)?.as_ref()),
+        }
+        Some(())
+    })?;
+    Some(out)
+}
+
+/// Calls `value(path)` for each hole of a skeleton made by [`split`], in line order, without
+/// building the line: what searching the values of a line needs. `None` when `value` gives
+/// `None` or the skeleton is not one that [`split`] makes.
+pub fn holes(skeleton: &[u8], mut value: impl FnMut(&[u8]) -> Option<()>) -> Option<()> {
+    walk(skeleton, |piece| match piece {
+        Piece::Bytes(_) => Some(()),
+        Piece::Hole(path) => value(path),
+    })
+}
+
+/// A piece of a skeleton as [`walk`] gives it.
+enum Piece<'a> {
+    /// Bytes of the line as written: brackets, keys, colons, commas, whitespace.
+    Bytes(&'a [u8]),
+    /// A hole, with the path of its value.
+    Hole(&'a [u8]),
+}
+
+/// Calls `piece` for every piece of a skeleton made by [`split`], in line order, keeping track
+/// of the path of each hole. `None` when `piece` gives `None` or the skeleton is not one that
+/// [`split`] makes.
+fn walk(skeleton: &[u8], mut piece: impl FnMut(Piece<'_>) -> Option<()>) -> Option<()> {
     let mut path = Vec::new();
     // The path length at each open object or array.
     let mut open = Vec::new();
     let mut rest = skeleton;
-    while let Some((&byte, tail)) = rest.split_first() {
+    while let Some((byte, tail)) = rest.split_first() {
+        let one = std::slice::from_ref(byte);
         rest = tail;
-        match byte {
-            HOLE => out.extend_from_slice(value(&path)?.as_ref()),
+        match *byte {
+            HOLE => piece(Piece::Hole(&path))?,
             b'"' => {
                 // Outside of values, the only strings are keys.
                 let len = string_len(rest)?;
                 path.truncate(*open.last()?);
                 path.push(KEY);
                 path.extend_from_slice(rest.get(..len)?);
-                out.push(byte);
-                out.extend_from_slice(rest.get(..=len)?);
+                piece(Piece::Bytes(one))?;
+                piece(Piece::Bytes(rest.get(..=len)?))?;
                 rest = rest.get(len..)?.get(1..)?;
             }
             b'{' => {
                 open.push(path.len());
-                out.push(byte);
+                piece(Piece::Bytes(one))?;
             }
             b'[' => {
                 open.push(path.len());
                 path.push(ITEM);
-                out.push(byte);
+                piece(Piece::Bytes(one))?;
             }
             b'}' | b']' => {
                 path.truncate(open.pop()?);
-                out.push(byte);
+                piece(Piece::Bytes(one))?;
             }
-            _ => out.push(byte),
+            _ => piece(Piece::Bytes(one))?,
         }
     }
-    Some(out)
+    Some(())
 }
 
 /// What the parser expects next.

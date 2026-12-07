@@ -220,6 +220,15 @@ output is `/dev/null`, and the search would then end early. The zstd command als
 lines whose raw bytes match, keys included; KQL counts records with a matching decoded value),
 so compare the times of the same mode, and the counts only between runs of the same tool.
 
+`bench proto search ARCHIVE TEXT` searches an archive of prototype 1
+([Archive of segments](#archive-of-segments)) and counts like clp-s, not like `grep -c`: a line
+counts when one of its string values holds TEXT between its quotes, its bytes as written
+(escapes are not decoded, so `\u0065rror` is not `error`). A key never counts, nor a number or
+a literal, nor TEXT across the end of one value and the start of the next (`"err","or"`), all of
+which `grep -c` counts. A line that prototype 1 keeps unchanged because it is not JSON counts
+when it holds TEXT anywhere, as with `grep -c`. On `public-agents-subset` that gives 783 lines
+with `error`, the count of clp-s, where `grep -c` counts 2826.
+
 ## Split
 
 Tools that train a dictionary train on 80 % of the files and are measured on the other 20 %,
@@ -535,6 +544,34 @@ order, with every file in the page cache and the tools of the benchmark image:
 
 Each fetch runs five times; the time is the median of the wall clock around the command, the
 start of the processes included. Every fetched file is compared byte for byte with the original.
+
+#### Searching the archive, against zstd
+
+`bench proto search ARCHIVE TEXT` counts the lines of the archive with TEXT in a string value,
+as [Search](#search) says, without rebuilding a line. It reads every segment whole. The long
+strings of its store frames are searched once each, in the segment that brings them, which
+gives one bit per entry of the store. Then the value streams are read along the skeletons, which
+name the path of each value, without writing the line: a reference to a long string takes the
+bit of its entry, a UUID or a timestamp is decoded from its code and searched, and every other
+string value is searched as its value stream holds it. It prints one row:
+
+| column | what it counts |
+| :--- | :--- |
+| `segments` | segments of the archive, all of them read |
+| `lines` | lines of all files of the archive |
+| `long strings` | entries of the store, each searched once |
+| `lines with the text` | lines with TEXT in a string value, or anywhere in a line kept unchanged |
+
+`bench run` does not measure it yet. By hand, on the archive and the files of
+[Fetching one file](#fetching-one-file-against-zstd), each search five times, the time the
+median of the wall clock around the command:
+
+1. Prototype 1: `bench proto search ARCHIVE error`.
+2. `zstd -19 --long=31` as one tar: `zstd -q -d -c --long=31 SET.tar.zst | grep -F -c error`.
+3. `zstd -19 --long=31` file by file: the same for every `ONE.zst` in path order, one after the
+   other, the counts added up.
+
+Steps 2 and 3 are what `bench run` measures as the search of zstd in its two modes.
 
 ### Time per step
 
