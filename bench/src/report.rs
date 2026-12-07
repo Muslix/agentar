@@ -16,6 +16,9 @@ use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 
+/// The baseline of each set of files, for `bench run`.
+pub use render::baselines;
+
 use crate::run::{FORMAT, Values, json};
 
 /// Arguments of `bench report`.

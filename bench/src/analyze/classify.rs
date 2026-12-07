@@ -6,8 +6,8 @@
 //! file), base64, timestamp, UUID, tool output, other. Numbers are timestamps, tool outputs
 //! or other; `true`, `false` and `null` are tool outputs or other. Every byte of a line that
 //! is not JSON is in the class not JSON. Apart from the classes, the base64 images of every
-//! line are counted as [`images`] finds them. Counters saturate at `u64::MAX` instead of
-//! overflowing.
+//! line are counted as [`images`] finds them, and the opaque base64 strings of every JSON line
+//! as [`opaque`] finds them. Counters saturate at `u64::MAX` instead of overflowing.
 
 use std::collections::HashMap;
 use std::io::{self, BufRead};
@@ -16,6 +16,7 @@ use sha2::{Digest, Sha256};
 
 use super::formats::{Formats, Rule};
 use super::json::{self, Value};
+use super::opaque;
 use crate::images::{self, Found};
 
 /// A string of at least this many bytes between its quotes is long: seen again, it counts as
@@ -73,6 +74,8 @@ pub struct Counts {
     pub lines_without_format: u64,
     /// Base64 images in every line, JSON or not; their bytes are also in the classes.
     pub images: Found,
+    /// Opaque base64 strings in every JSON line; their bytes are also in the classes.
+    pub opaque: Found,
     bytes: [u64; Class::ALL.len()],
 }
 
@@ -106,6 +109,7 @@ impl Counts {
             .lines_without_format
             .saturating_add(other.lines_without_format);
         self.images = self.images.and(other.images);
+        self.opaque = self.opaque.and(other.opaque);
         for class in Class::ALL {
             self.add(class, other.bytes(class));
         }
@@ -137,6 +141,7 @@ impl Counts {
             self.add(Class::NotJson, len(line));
             return;
         };
+        self.opaque = self.opaque.and(opaque::found(&value));
         let rules = context.formats.rules_for(&value);
         if rules.is_none() {
             self.lines_without_format = self.lines_without_format.saturating_add(1);
@@ -237,7 +242,7 @@ impl Walk<'_> {
 /// Base64 (standard or URL-safe alphabet, padding optional) of at least [`BASE64_MIN`]
 /// characters, alone or after a `data:…;base64,` prefix. It must hold an uppercase letter, a
 /// lowercase letter and a digit, so hex digests and long words do not count.
-fn is_base64(text: &[u8]) -> bool {
+pub(super) fn is_base64(text: &[u8]) -> bool {
     let payload = data_uri_payload(text).unwrap_or(text);
     let alphabet = |byte: &u8| byte.is_ascii_alphanumeric() || b"+/-_".contains(byte);
     let length = payload.iter().take_while(|byte| alphabet(byte)).count();
@@ -251,7 +256,7 @@ fn is_base64(text: &[u8]) -> bool {
 }
 
 /// The part after `data:<media type>;base64,`.
-fn data_uri_payload(text: &[u8]) -> Option<&[u8]> {
+pub(super) fn data_uri_payload(text: &[u8]) -> Option<&[u8]> {
     let rest = text.strip_prefix(b"data:")?;
     let comma = rest.iter().position(|&byte| byte == b',')?;
     let (head, payload) = rest.split_at_checked(comma)?;

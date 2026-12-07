@@ -28,6 +28,9 @@ fn part(keep: impl Fn(&str, Mode) -> bool) -> Values {
         tool.modes.retain(|&mode| keep(&name, mode));
     }
     values.tools.retain(|tool| !tool.modes.is_empty());
+    let mut opaque = values.opaque_base64.take().expect("opaque base64");
+    opaque.runs.retain(|run| keep(&run.tool, run.mode));
+    values.opaque_base64 = Some(opaque);
     values
 }
 
@@ -73,6 +76,7 @@ fn two_lists_merge_back_into_the_whole_list() {
         text(&merged.runs_without_images),
         text(&whole.runs_without_images)
     );
+    assert_eq!(text(&merged.opaque_base64), text(&whole.opaque_base64));
     assert_eq!(merged.date, "2026-12-05");
     assert_eq!(merged.machine, whole.machine);
     let names: Vec<&str> = merged.merged.iter().map(|run| run.run.as_str()).collect();
@@ -151,6 +155,42 @@ fn runs_that_do_not_fit_together_are_named() {
         merge(first, rest).expect_err("changed"),
         "run-tar: 1 input files changed during the run"
     );
+}
+
+#[test]
+fn opaque_base64_that_does_not_fit_is_named() {
+    let cases: Vec<(Spoil, &str)> = vec![
+        (
+            Box::new(|values: &mut Values| values.opaque_base64 = None),
+            "run-rest: another count of opaque base64 than run-tar",
+        ),
+        (
+            Box::new(|values: &mut Values| {
+                let opaque = values.opaque_base64.as_mut().expect("opaque base64");
+                if let Outcome::Measured(measured) = &mut opaque.runs[0].outcome {
+                    measured.total_bytes += 1;
+                }
+            }),
+            "run-rest: tool 'zstd -19 --long=31' in mode tar has other total bytes without images \
+             and opaque base64 than in an earlier run",
+        ),
+    ];
+    for (spoil, message) in cases {
+        let (first, mut rest) = parts();
+        spoil(&mut rest[0].1);
+        assert_eq!(merge(first, rest).expect_err(message), message);
+    }
+}
+
+/// Values written before opaque base64 was counted merge without it.
+#[test]
+fn values_without_opaque_base64_merge_without_it() {
+    let (mut first, mut rest) = parts();
+    first.1.opaque_base64 = None;
+    rest[0].1.opaque_base64 = None;
+    let merged = merge(first, rest).expect("merged");
+    assert!(merged.opaque_base64.is_none());
+    assert_eq!(text(&merged.runs), text(&golden().runs));
 }
 
 #[test]

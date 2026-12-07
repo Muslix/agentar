@@ -4,7 +4,9 @@
 //! `analysis.json`, `analysis.md`, `values.json`, `values.md` and the `report.md` of
 //! `bench report`: one directory, one date. `values.json` also holds what the field-stream
 //! prototype (`bench proto`) finds in the test set, the base64 images in it, and, when there are
-//! any, every run again on the files with the images left out.
+//! any, every run again on the files with the images left out; and the opaque base64 in it (base64
+//! that is not an image) and, when there is any, the runs of the baseline again on the files with
+//! the images and the opaque base64 left out.
 
 mod equal;
 mod exec;
@@ -15,7 +17,7 @@ mod tar;
 mod tools;
 
 use std::fs::{self, File};
-use std::io::{self, BufReader, BufWriter, Write};
+use std::io::{self, BufRead, BufReader, BufWriter, Write};
 use std::path::{Path, PathBuf};
 
 /// The clock of `bench proto --timings`.
@@ -24,15 +26,19 @@ use measure::{Bench, Input};
 /// The layout of `values.json` and the cells `values.md` shares with the report, for
 /// `bench report`.
 pub use render::{
-    BitExact, FORMAT, Images, Machine, Measured, Outcome, Run, Source, SplitInfo, ToolInfo, Values,
-    json, machine_table, packed_original, ratio, strings,
+    BitExact, FORMAT, Images, Machine, Measured, Opaque, Outcome, Run, Source, SplitInfo, ToolInfo,
+    Values, json, machine_table, packed_original, ratio, strings,
 };
 use split::Split;
 use tools::Tool;
 pub use tools::{Files, Mode};
 
+use crate::analyze::opaque;
 use crate::images::{self, Found};
 use crate::{analyze, proto, report, sources, testset};
+
+/// How the files of a run are written again: [`images::strip_all`] or [`opaque::strip_all`].
+type Strip = fn(&mut dyn BufRead, &mut dyn Write) -> io::Result<Found>;
 
 /// Arguments of `bench run`.
 #[derive(Debug, Clone, PartialEq, Eq, clap::Args)]
@@ -77,8 +83,9 @@ pub fn run(args: &Args) -> Result<String, String> {
         tools: Vec::new(),
         runs: Vec::new(),
         proto: Some(proto),
-        images: Some(bench.images()),
+        images: Some(bench.found(|input| input.images)),
         runs_without_images: Vec::new(),
+        opaque_base64: None,
         merged: Vec::new(),
     };
     at(&work, scratch(&work))?;
@@ -89,6 +96,18 @@ pub fn run(args: &Args) -> Result<String, String> {
     }
     let without = without_images(&tools, &inputs, &split, &work);
     values.runs_without_images = at(&work, without)?;
+    let names = report::baselines(&values.tools);
+    let baselines: Vec<&Tool> = tools
+        .iter()
+        .filter(|tool| names.iter().any(|&(_, name)| name == tool.name))
+        .collect();
+    let found = bench.found(|input| input.opaque);
+    let without = without_opaque(&baselines, &inputs, &split, &work);
+    values.opaque_base64 = Some(Opaque {
+        all: found.all,
+        measure: found.measure,
+        runs: at(&work, without)?,
+    });
     let _ = fs::remove_dir_all(&work);
     values.inputs_changed = changed(&inputs);
     let table = render::markdown(&values);
@@ -109,14 +128,43 @@ fn without_images(
     if inputs.iter().all(|input| input.images.bytes == 0) {
         return Ok(Vec::new());
     }
-    let files = work.join("without-images");
+    let tools: Vec<&Tool> = tools.iter().collect();
+    let dir = work.join("without-images");
+    again(&tools, inputs, split, &dir, images::strip_all)
+}
+
+/// Measures the baselines again on the files with the characters of every base64 image and of
+/// every opaque base64 string left out ([`opaque`]), written to and worked on in `work`. No runs
+/// when no file holds opaque base64: those files are then the files without images.
+fn without_opaque(
+    baselines: &[&Tool],
+    inputs: &[Input],
+    split: &Split,
+    work: &Path,
+) -> io::Result<Vec<Run>> {
+    if inputs.iter().all(|input| input.opaque.bytes == 0) {
+        return Ok(Vec::new());
+    }
+    let dir = work.join("without-opaque");
+    again(baselines, inputs, split, &dir, opaque::strip_all)
+}
+
+/// Measures `tools` again on the files of `inputs` as `strip` writes them, in `dir`.
+fn again(
+    tools: &[&Tool],
+    inputs: &[Input],
+    split: &Split,
+    dir: &Path,
+    strip: Strip,
+) -> io::Result<Vec<Run>> {
+    let files = dir.join("files");
     fs::create_dir_all(&files)?;
     let mut stripped = Vec::with_capacity(inputs.len());
     for (index, input) in inputs.iter().enumerate() {
         let source = files.join(index.to_string());
         let mut writer = BufWriter::new(File::create(&source)?);
         let mut reader = BufReader::new(File::open(&input.source)?);
-        images::strip_all(&mut reader, &mut writer)?;
+        strip(&mut reader, &mut writer)?;
         writer.flush()?;
         let (bytes, sha256) = measure::digest(File::open(&source)?)?;
         stripped.push(Input {
@@ -125,9 +173,10 @@ fn without_images(
             bytes,
             sha256,
             images: Found::default(),
+            opaque: Found::default(),
         });
     }
-    let scratch = work.join("without-images-work");
+    let scratch = dir.join("work");
     fs::create_dir_all(&scratch)?;
     let bench = Bench::new(&scratch, &stripped, split);
     Ok(tools
@@ -144,7 +193,14 @@ fn verdict(
     results: &Path,
     table: String,
 ) -> Result<String, String> {
-    let runs = || values.runs.iter().chain(&values.runs_without_images);
+    let opaque = values.opaque_base64.iter().flat_map(|opaque| &opaque.runs);
+    let runs = || {
+        values
+            .runs
+            .iter()
+            .chain(&values.runs_without_images)
+            .chain(opaque.clone())
+    };
     let failed = runs()
         .filter(|run| matches!(run.outcome, Outcome::Failed { .. }))
         .count();
@@ -181,14 +237,15 @@ fn changed(inputs: &[Input]) -> usize {
         .count()
 }
 
-/// Every regular file below `dir`, sorted by its path below `dir`, with size, SHA-256 and its
-/// base64 images.
+/// Every regular file below `dir`, sorted by its path below `dir`, with size, SHA-256, its
+/// base64 images and its opaque base64.
 fn inputs(dir: &Path) -> io::Result<Vec<Input>> {
     let mut inputs = Vec::new();
     for source in sources::list(dir)? {
         for file in source.files {
             let (bytes, sha256) = measure::digest(File::open(&file)?)?;
             let images = images::count_all(&mut BufReader::new(File::open(&file)?))?;
+            let opaque = opaque::count_all(&mut BufReader::new(File::open(&file)?))?;
             let path = file.strip_prefix(dir).unwrap_or(&file);
             inputs.push(Input {
                 path: path.to_string_lossy().into_owned(),
@@ -196,6 +253,7 @@ fn inputs(dir: &Path) -> io::Result<Vec<Input>> {
                 bytes,
                 sha256,
                 images,
+                opaque,
             });
         }
     }
