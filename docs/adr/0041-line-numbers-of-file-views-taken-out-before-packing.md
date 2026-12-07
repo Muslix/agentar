@@ -44,7 +44,7 @@ when it is wired into prototype 1 (LP-77); this ADR fixes the method.
   the largest one, so a broken description cannot ask for unbounded output.
 - **Not wired yet.** The block is compiled for its tests only until LP-77 puts it into
   prototype 1 behind a switch, with the descriptions in a stream of their own and a magic of
-  their own.
+  their own. *Done: see the [addendum](#addendum-2026-12-07-wired-into-prototype-1-and-measured-on-the-subset).*
 
 Not taken out, on purpose:
 
@@ -56,6 +56,7 @@ Not taken out, on purpose:
   Each is rare in the logs seen so far, and each would need a form in the description.
 - *Line numbers in strings escaped twice* (a tool output holding JSON, where a line break is
   `\\n`) and in diff hunks: other forms of the same content, for other blocks of prototype T.
+  *No such block follows: see the [second addendum](#addendum-2026-12-07-prototype-t-ends-with-this-block).*
 - *Fields wider than 32*: no tool pads that far; the limit keeps descriptions small and safe.
 
 ## Consequences
@@ -65,7 +66,7 @@ Not taken out, on purpose:
 - A table whose first column counts up with a tab after it (`1\tfoo`) looks like a file view
   and loses its numbers too; it still comes back byte for byte.
 - LP-77 wires it into prototype 1, measures it on and off on the subset, and adds the numbers
-  to this ADR.
+  to this ADR. *Done: see the [addendum](#addendum-2026-12-07-wired-into-prototype-1-and-measured-on-the-subset).*
 
 ## Addendum (2026-12-07): wired into prototype 1 and measured on the subset
 
@@ -110,3 +111,19 @@ Not taken out, on purpose:
   through `bench proto pack --prototype fields-zstd --level 3 --transforms line-numbers`, then
   `bench proto unpack --prototype fields-zstd` and `cmp`, file by file in the image; no sizes are
   reported there (ADR 0022).
+
+## Addendum (2026-12-07): prototype T ends with this block
+
+Prototype T was to make three more forms of the same content alike before packing. Each was
+first tried in a throwaway spike outside the repository, its way back checked byte for byte:
+strings escaped once more and JSON inside strings (LP-84), the prefix column of diff hunks
+(LP-85), and the second copy of a tool result that Claude Code sessions write next to the text
+the model saw (LP-86). None reached the gain fixed before the spikes ran, an output of
+`zstd -19 --long=31` 2 % smaller on the subset or on the text of private logs, so none is
+built: under the budget of [ADR 0022](0022-competing-prototypes-the-best-result-wins.md)
+prototype T ends with this block. The spikes did not run through `bench`, so their numbers
+are not reported here.
+
+With one transform only, `--transforms` takes one, once. `bench proto train` takes it too, so
+a dictionary for prototype 1 with the line numbers taken out learns the streams that pack
+compresses.
