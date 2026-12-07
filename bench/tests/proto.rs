@@ -1015,3 +1015,120 @@ fn unpack_archive_refuses_what_it_cannot_write() {
         assert!(stderr(out).contains("Is a directory"));
     }
 }
+
+/// Runs `bench proto fetch <archive> <path> <out>` in `dir`.
+fn fetch(dir: &Path, archive: &str, path: &str, out: &str) -> Output {
+    let args = ["fetch", archive, path, out].map(std::ffi::OsStr::new);
+    proto_in(dir, &args)
+}
+
+/// The cells of the last row of the Markdown table `bench proto` printed.
+fn last_row(out: &Output) -> Vec<String> {
+    let text = String::from_utf8(out.stdout.clone()).unwrap();
+    let row = text.lines().last().unwrap();
+    row.trim_matches('|')
+        .split('|')
+        .map(|cell| cell.trim().to_owned())
+        .collect()
+}
+
+/// `bench proto fetch` gives every file of an archive back on its own and prints what it read:
+/// the heads up to the segment of the file, the segment, and the store frames of only the
+/// earlier segments it refers to. A copy of a fixture appended last refers to the long strings
+/// of the fixture's segment.
+#[test]
+fn fetch_gives_each_file_back_and_counts_what_it_read() {
+    let scratch = Scratch::new("fetch");
+    let mut names = copied_fixtures(&scratch);
+    scratch.file(
+        "in/copy.jsonl",
+        &fs::read(scratch.0.join(&names[1])).unwrap(),
+    );
+    names.push("in/copy.jsonl".to_owned());
+    let all: Vec<&str> = names.iter().map(String::as_str).collect();
+    let out = append(&scratch.0, "fields-zstd", "archive", &all);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let segments = files_in(&scratch.0.join("archive"));
+    let sizes: Vec<usize> = segments.iter().map(|(_, segment)| segment.len()).collect();
+    let total: usize = sizes.iter().sum();
+    let header = "| heads read | segments read | bytes read | archive bytes | share |\n\
+                  | ---: | ---: | ---: | ---: | ---: |\n";
+    for (number, name) in names.iter().enumerate() {
+        let back = format!("back-{number}");
+        let out = fetch(&scratch.0, "archive", name, &back);
+        assert_eq!(out.status.code(), Some(0), "{out:?}");
+        assert!(
+            String::from_utf8(out.stdout.clone())
+                .unwrap()
+                .starts_with(header)
+        );
+        let file = fs::read(scratch.0.join(back)).unwrap();
+        assert_eq!(file, fs::read(scratch.0.join(name)).unwrap(), "{name}");
+        let row = last_row(&out);
+        assert_eq!(row[0], number.saturating_add(1).to_string(), "{row:?}");
+        assert_eq!(row[3], total.to_string(), "{row:?}");
+        let read: usize = row[2].parse().unwrap();
+        assert!(read >= sizes[number] && read < total, "{row:?}");
+        if number == 0 {
+            let tenths = (sizes[0].saturating_mul(1000))
+                .saturating_add(total.div_euclid(2))
+                .div_euclid(total);
+            let share = format!("{}.{} %", tenths.div_euclid(10), tenths.rem_euclid(10));
+            assert_eq!(
+                row,
+                ["1", "1", &sizes[0].to_string(), &total.to_string(), &share]
+            );
+        }
+    }
+    let copy = last_row(&fetch(&scratch.0, "archive", "in/copy.jsonl", "back-copy"));
+    let segments_read: usize = copy[1].parse().unwrap();
+    assert!(segments_read >= 2, "{copy:?}");
+}
+
+/// `fetch` refuses a name the archive does not hold, an output that is there already, and a
+/// segment that is broken or ends too early.
+#[test]
+fn fetch_refuses_what_it_cannot_read_or_write() {
+    let scratch = Scratch::new("fetch-errors");
+    let names = copied_fixtures(&scratch);
+    let first = [names[0].as_str(), names[1].as_str()];
+    let out = append(&scratch.0, "fields-zstd", "archive", &first);
+    assert!(out.status.success(), "{out:?}");
+    scratch.file("there", b"");
+    let second = names[1].as_str();
+    let refused = [
+        (
+            "in/missing.jsonl",
+            "back",
+            "archive: no file in/missing.jsonl",
+        ),
+        (second, "there", "File exists"),
+    ];
+    for (name, out, error) in refused {
+        let out = fetch(&scratch.0, "archive", name, out);
+        assert_eq!(out.status.code(), Some(1), "{out:?}");
+        let stderr = stderr(out);
+        assert!(
+            stderr.starts_with("bench proto: ") && stderr.contains(error),
+            "{stderr}"
+        );
+    }
+    let segment = scratch.0.join("archive/00000000.seg");
+    let whole = fs::read(&segment).unwrap();
+    let broken: [(&[u8], &str); 3] = [
+        (&whole[..30], "ends too early"),
+        (
+            b"not-a-segment-head\0\0\0",
+            "not a segment of bench proto append",
+        ),
+        (
+            &[&b"agentar-segment-1\n"[..], &[0xff; 21]].concat(),
+            "not a segment",
+        ),
+    ];
+    for (bytes, error) in broken {
+        fs::write(&segment, bytes).unwrap();
+        let stderr = stderr(fetch(&scratch.0, "archive", second, "back"));
+        assert!(stderr.contains(error), "{stderr}");
+    }
+}
