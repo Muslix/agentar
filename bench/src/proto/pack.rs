@@ -18,12 +18,15 @@
 //! LZMA2 and brotli ([`lz`]) and keeps the smallest, and keeps the store by field path with
 //! similar strings next to each other ([`Store::order`], ADR 0030). Prototype 1 with
 //! [`Variant::Lines`] takes the line numbers of file views out of the store first (ADR 0041).
+//! Prototype 1 with [`Variant::WholeBsc`] or [`Variant::LinesBsc`] codes the frames of the store
+//! with the [`Coder`] it is given, bsc, in place of zstd (ADR 0042); this module runs no tool.
 //!
-//! The packed bytes: the magic of the [`Variant`] (prototype 1, with line numbers taken out, or
-//! A), then frames, each a kind byte ([`STORED`], [`ZSTD`], [`LZMA2`] or [`BROTLI`]), the length
-//! before and the length after compression ([`bytes::put_len`]) and the bytes. The first frame
-//! is the index: [`FILE`] or [`TAR`], the number of members and per member its lines and whether
-//! its last line has no newline, then the names of the streams. Then the frame of the tar
+//! The packed bytes: the magic of the [`Variant`] (prototype 1, with line numbers taken out, with
+//! the store coded by bsc, or A), then frames, each a kind byte ([`STORED`], [`ZSTD`], [`LZMA2`],
+//! [`BROTLI`] or [`BSC`]), the length before and the length after compression
+//! ([`bytes::put_len`]) and the bytes. The first frame is the index: [`FILE`] or [`TAR`], the
+//! number of members and per member its lines and whether its last line has no newline, then
+//! the names of the streams. Then the frame of the tar
 //! headers, the two of the store (three with deltas: the copies follow; three with line numbers:
 //! their descriptions follow) and one per stream, in the order of the index. Unpacking refuses a
 //! frame that gives another length than it states, index bytes left over and frames after the
@@ -52,6 +55,11 @@ const MAGIC: &[u8] = b"agentar-proto-2\n";
 /// The start of every packed file of prototype 1 with the line numbers of file views taken out
 /// of the store, with its version.
 const MAGIC_LINES: &[u8] = b"agentar-lines-1\n";
+/// The start of every packed file of prototype 1 with the store coded by bsc, with its version.
+const MAGIC_BSC: &[u8] = b"agentar-bsc-1\n";
+/// The start of every packed file of prototype 1 with the line numbers of file views taken out
+/// of the store and the store coded by bsc, with its version.
+const MAGIC_LINES_BSC: &[u8] = b"agentar-lines-bsc-1\n";
 /// The start of every packed file of prototype A, with its version.
 const MAGIC_DELTAS: &[u8] = b"agentar-delta-2\n";
 /// The start of every packed file of prototype A with the store ordered and the best LZ method
@@ -65,6 +73,8 @@ const ZSTD: u8 = 1;
 const LZMA2: u8 = 2;
 /// A frame compressed with brotli ([`lz::brotli`]).
 const BROTLI: u8 = 3;
+/// A frame of the store coded by the [`Coder`] of the variant, bsc (ADR 0042).
+const BSC: u8 = 4;
 /// The size of a tar block.
 const BLOCK: usize = 512;
 
@@ -72,6 +82,71 @@ const BLOCK: usize = 512;
 const FILE: u8 = 0;
 /// The input was a tar archive: the frame holds its headers, padding and end.
 const TAR: u8 = 1;
+
+/// The coder of the frames of the store in place of zstd, for [`Variant::WholeBsc`] and
+/// [`Variant::LinesBsc`]: the external tool bsc (ADR 0042), passed in like the clock, so that
+/// this module runs no process.
+pub trait Coder {
+    /// `bytes` coded.
+    fn encode(&self, bytes: &[u8]) -> io::Result<Vec<u8>>;
+    /// The bytes that [`Self::encode`] coded to `coded`.
+    fn decode(&self, coded: &[u8]) -> io::Result<Vec<u8>>;
+}
+
+/// The store coder of a packer that has none: it refuses, so a variant that codes its store
+/// outside zstd fails without one.
+pub struct NoCoder;
+
+impl Coder for NoCoder {
+    fn encode(&self, _bytes: &[u8]) -> io::Result<Vec<u8>> {
+        Err(no_coder())
+    }
+
+    fn decode(&self, _coded: &[u8]) -> io::Result<Vec<u8>> {
+        Err(no_coder())
+    }
+}
+
+/// The error of [`NoCoder`].
+fn no_coder() -> io::Error {
+    io::Error::new(
+        io::ErrorKind::InvalidInput,
+        "this variant codes its store with bsc, and no store coder was given",
+    )
+}
+
+/// A stand-in for bsc in tests: zstd at level 1, which packs the store smaller than it is.
+#[cfg(test)]
+pub struct StandIn;
+
+#[cfg(test)]
+impl Coder for StandIn {
+    fn encode(&self, bytes: &[u8]) -> io::Result<Vec<u8>> {
+        zstd::bulk::compress(bytes, 1)
+    }
+
+    fn decode(&self, coded: &[u8]) -> io::Result<Vec<u8>> {
+        zstd::stream::decode_all(coded)
+    }
+}
+
+/// How the frames are coded besides the split: zstd at `level` (none: [`LEVEL`]), and the
+/// frames of the store by `store` for a variant that codes them outside zstd.
+#[derive(Clone, Copy)]
+pub struct Coding<'a> {
+    pub level: Option<i32>,
+    pub store: &'a dyn Coder,
+}
+
+impl Coding<'_> {
+    /// zstd at `level` and no store coder.
+    pub fn zstd(level: i32) -> Self {
+        Coding {
+            level: Some(level),
+            store: &NoCoder,
+        }
+    }
+}
 
 /// How the long strings of the store are kept and which methods compress the frames.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -81,6 +156,12 @@ pub enum Variant {
     /// As [`Self::Whole`], every entry without the line numbers of its file views, which a
     /// stream of their own describes: prototype 1 with `--transforms line-numbers` (ADR 0041).
     Lines,
+    /// As [`Self::Whole`], the frames of the store coded by bsc in place of zstd: prototype 1
+    /// with `--store-coder bsc` (ADR 0042).
+    WholeBsc,
+    /// As [`Self::Lines`], the frames of the store coded by bsc in place of zstd: prototype 1
+    /// with `--transforms line-numbers --store-coder bsc` (ADR 0042).
+    LinesBsc,
     /// An entry close to an earlier one as a delta against it: prototype A (ADR 0029).
     Deltas,
     /// As [`Self::Deltas`], the store by field path and similar strings next to each other,
@@ -94,30 +175,37 @@ impl Variant {
         match self {
             Self::Whole => MAGIC,
             Self::Lines => MAGIC_LINES,
+            Self::WholeBsc => MAGIC_BSC,
+            Self::LinesBsc => MAGIC_LINES_BSC,
             Self::Deltas => MAGIC_DELTAS,
             Self::Lz => MAGIC_LZ,
         }
     }
 
-    /// The prototype 1 variant that packed `packed`, by its magic: [`Self::Lines`] or else
-    /// [`Self::Whole`], so that unpacking needs no option.
+    /// The prototype 1 variant that packed `packed`, by its magic: [`Self::Lines`],
+    /// [`Self::WholeBsc`], [`Self::LinesBsc`] or else [`Self::Whole`], so that unpacking needs
+    /// no option.
     pub fn of_prototype_1(packed: &[u8]) -> Self {
-        if packed.starts_with(MAGIC_LINES) {
-            Self::Lines
-        } else {
-            Self::Whole
-        }
+        [Self::Lines, Self::WholeBsc, Self::LinesBsc]
+            .into_iter()
+            .find(|variant| packed.starts_with(variant.magic()))
+            .unwrap_or(Self::Whole)
+    }
+
+    /// Whether the frames of the store are coded by the [`Coder`] in place of zstd.
+    fn codes_store(self) -> bool {
+        matches!(self, Self::WholeBsc | Self::LinesBsc)
     }
 
     /// The streams of `store`, each with the kind it counts for: the text and the binary, with
     /// deltas the copies, with line numbers their descriptions.
     fn encode(self, store: &Store) -> Vec<(Kind, Vec<u8>)> {
         match self {
-            Self::Whole => {
+            Self::Whole | Self::WholeBsc => {
                 let (text, binary) = store.encode();
                 vec![(Kind::Store, text), (Kind::Store, binary)]
             }
-            Self::Lines => {
+            Self::Lines | Self::LinesBsc => {
                 let (text, binary, lines) = store.encode_lines();
                 vec![
                     (Kind::Store, text),
@@ -145,8 +233,10 @@ impl Variant {
     ) -> Option<Store> {
         let (text, binary) = (frames.next()?, frames.next()?);
         match self {
-            Self::Whole => Store::decode(&text, &binary, timer),
-            Self::Lines => Store::decode_lines(&text, &binary, &frames.next()?, timer),
+            Self::Whole | Self::WholeBsc => Store::decode(&text, &binary, timer),
+            Self::Lines | Self::LinesBsc => {
+                Store::decode_lines(&text, &binary, &frames.next()?, timer)
+            }
             Self::Deltas | Self::Lz => Store::decode_deltas(&text, &binary, &frames.next()?),
         }
     }
@@ -211,49 +301,59 @@ impl Split {
 /// (none when empty) by zstd at `level`, and counts the bytes of each frame, its kind byte and
 /// lengths included, for the kind of stream it holds; the magic counts for the index.
 pub fn pack(input: &[u8], dict: &[u8], variant: Variant, level: i32) -> io::Result<Packed> {
-    pack_timed(input, dict, variant, level, &mut Timer::off())
+    pack_timed(input, dict, variant, Coding::zstd(level), &mut Timer::off())
 }
 
-/// [`pack`], timed by `timer` ([`super::timings::PACK`]): the split as [`Split::timed`] says,
-/// the store written as its streams as [`Step::Base64`], the index and every frame as
-/// [`Step::Compress`], and unpacking it again to compare as [`Step::Check`].
+/// [`pack`] coded as `coding` says, timed by `timer` ([`super::timings::PACK`]): the split as
+/// [`Split::timed`] says, the store written as its streams as [`Step::Base64`], the index and
+/// every frame as [`Step::Compress`], and unpacking it again to compare as [`Step::Check`].
 pub fn pack_timed(
     input: &[u8],
     dict: &[u8],
     variant: Variant,
-    level: i32,
+    coding: Coding,
     timer: &mut Timer,
 ) -> io::Result<Packed> {
     let split = Split::timed(input, variant, timer);
-    let packed = encode(&split, dict, variant, level, timer)?;
-    let checked = checked(input, packed, dict, variant);
+    let packed = encode(&split, dict, variant, coding, timer)?;
+    let checked = checked(input, packed, dict, variant, coding.store);
     timer.lap(Step::Check);
     checked
 }
 
-/// `packed` when it unpacks to `input`, else an error: the split did not give the input back.
-fn checked(input: &[u8], packed: Packed, dict: &[u8], variant: Variant) -> io::Result<Packed> {
-    if unpack(&packed.bytes, dict, variant).is_ok_and(|back| back == input) {
-        return Ok(packed);
+/// `packed` when it unpacks to `input`; else the error of the store coder, or an error that
+/// the split did not give the input back.
+fn checked(
+    input: &[u8],
+    packed: Packed,
+    dict: &[u8],
+    variant: Variant,
+    store: &dyn Coder,
+) -> io::Result<Packed> {
+    match unpack_timed(&packed.bytes, dict, variant, store, &mut Timer::off()) {
+        Ok(back) if back == input => Ok(packed),
+        Err(err) if err.kind() != io::ErrorKind::InvalidData => Err(err),
+        _ => Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "the split did not give the input back byte for byte",
+        )),
     }
-    Err(io::Error::new(
-        io::ErrorKind::InvalidData,
-        "the split did not give the input back byte for byte",
-    ))
 }
 
 /// The input that [`pack`] packed with the same `dict` and `variant`.
 pub fn unpack(packed: &[u8], dict: &[u8], variant: Variant) -> io::Result<Vec<u8>> {
-    unpack_timed(packed, dict, variant, &mut Timer::off())
+    unpack_timed(packed, dict, variant, &NoCoder, &mut Timer::off())
 }
 
-/// [`unpack`], timed by `timer` ([`super::timings::UNPACK`]): every frame as
-/// [`Step::Decompress`], the store as [`Store::decode`] says, the rest as [`Step::Join`] and
-/// the values as [`Streams::rebuild_timed`] says.
+/// [`unpack`], the frames of the store decoded by `store` when `variant` codes them outside
+/// zstd, timed by `timer` ([`super::timings::UNPACK`]): every frame as [`Step::Decompress`],
+/// the store as [`Store::decode`] says, the rest as [`Step::Join`] and the values as
+/// [`Streams::rebuild_timed`] says.
 pub fn unpack_timed(
     packed: &[u8],
     dict: &[u8],
     variant: Variant,
+    store: &dyn Coder,
     timer: &mut Timer,
 ) -> io::Result<Vec<u8>> {
     let broken = || {
@@ -265,9 +365,10 @@ pub fn unpack_timed(
     let mut rest = packed.strip_prefix(variant.magic()).ok_or_else(broken)?;
     let mut decompressor = zstd::bulk::Decompressor::with_dictionary(dict)?;
     decompressor.set_parameter(DParameter::WindowLogMax(WINDOW_LOG))?;
+    let store = variant.codes_store().then_some(store);
     let mut frames = Vec::new();
     while !rest.is_empty() {
-        frames.push(frame(&mut rest, &mut decompressor)?.ok_or_else(broken)?);
+        frames.push(frame(&mut rest, &mut decompressor, store)?.ok_or_else(broken)?);
     }
     timer.lap(Step::Decompress);
     join(frames, variant, timer).ok_or_else(broken)
@@ -297,31 +398,27 @@ pub fn train(samples: &[Vec<u8>], variant: Variant) -> Vec<u8> {
     zstd::dict::from_samples(&parts, DICT_BYTES).unwrap_or_default()
 }
 
-/// The packed bytes of `split`, its zstd frames at `level`, counted by kind of stream; timed
-/// as [`pack_timed`] says.
+/// The packed bytes of `split`, coded as `coding` says, counted by kind of stream; timed as
+/// [`pack_timed`] says.
 fn encode(
     split: &Split,
     dict: &[u8],
     variant: Variant,
-    level: i32,
+    coding: Coding,
     timer: &mut Timer,
 ) -> io::Result<Packed> {
     let store = variant.encode(&split.store);
     timer.lap(Step::Base64);
     let index = index(split);
-    let mut compressor = compressor(dict, level)?;
+    let mut compressor = compressor(dict, coding.level.unwrap_or(LEVEL))?;
     let mut out = variant.magic().to_vec();
     let mut streams = StreamBytes::default();
     streams.add(Kind::Index, out.len());
     for (stream, _, bytes) in frames(split, &index, &store) {
         let start = out.len();
         let mut best = (STORED, bytes.to_vec());
-        let mut candidates = vec![(ZSTD, compressor.compress(bytes)?)];
-        if variant == Variant::Lz {
-            candidates.push((LZMA2, lz::lzma2(bytes)?));
-            candidates.push((BROTLI, lz::brotli(bytes)?));
-        }
-        for candidate in candidates {
+        let tried = candidates(variant, stream, bytes, &mut compressor, coding.store)?;
+        for candidate in tried {
             if candidate.1.len() < best.1.len() {
                 best = candidate;
             }
@@ -338,6 +435,27 @@ fn encode(
         bytes: out,
         streams,
     })
+}
+
+/// `bytes` of a frame of `kind`, coded by each method `variant` tries on it, with the kind byte
+/// of the method: `store` for the store of a variant that codes it outside zstd, else `zstd`,
+/// and with [`Variant::Lz`] also LZMA2 and brotli.
+fn candidates(
+    variant: Variant,
+    kind: Kind,
+    bytes: &[u8],
+    zstd: &mut zstd::bulk::Compressor,
+    store: &dyn Coder,
+) -> io::Result<Vec<(u8, Vec<u8>)>> {
+    if kind == Kind::Store && variant.codes_store() {
+        return Ok(vec![(BSC, store.encode(bytes)?)]);
+    }
+    let mut candidates = vec![(ZSTD, zstd.compress(bytes)?)];
+    if variant == Variant::Lz {
+        candidates.push((LZMA2, lz::lzma2(bytes)?));
+        candidates.push((BROTLI, lz::brotli(bytes)?));
+    }
+    Ok(candidates)
 }
 
 /// Calls `visit` with every stream of `input` as prototype 1 splits it, with the kind of stream
@@ -422,12 +540,14 @@ fn kind_of(name: &[u8]) -> Kind {
     }
 }
 
-/// Takes the next frame from `rest` and decompresses it: `Ok(None)` when it is broken, an
-/// error when zstd refuses it or the length it names cannot be reserved. The length comes from
-/// the file: it is reserved, not filled, so only what zstd writes takes memory.
+/// Takes the next frame from `rest` and decompresses it, a frame of [`BSC`] with `store`:
+/// `Ok(None)` when it is broken or there is no `store` for it, an error when zstd or `store`
+/// refuses it or the length it names cannot be reserved. The length comes from the file: it is
+/// reserved, not filled, so only what zstd writes takes memory.
 fn frame(
     rest: &mut &[u8],
     decompressor: &mut zstd::bulk::Decompressor,
+    store: Option<&dyn Coder>,
 ) -> io::Result<Option<Vec<u8>>> {
     let Some((kind, len, kept)) = raw_frame(rest) else {
         return Ok(None);
@@ -442,6 +562,10 @@ fn frame(
         }
         LZMA2 => lz::unlzma2(kept, len)?,
         BROTLI => lz::unbrotli(kept, len)?,
+        BSC => match store {
+            Some(coder) => Some(coder.decode(kept)?).filter(|bytes| bytes.len() == len),
+            None => None,
+        },
         _ => None,
     })
 }
@@ -625,7 +749,7 @@ mod tests {
 
     use proptest::prelude::*;
 
-    use super::super::prototype::{Name, Prototype, Transform};
+    use super::super::prototype::{Name, Prototype, StoreCoder, Transform};
     use super::super::timings::{PACK, UNPACK};
     use super::*;
 
@@ -702,7 +826,7 @@ mod tests {
     fn shape(packed: &[u8], dict: &[u8]) -> u8 {
         let mut rest = packed.strip_prefix(MAGIC).unwrap();
         let mut decompressor = zstd::bulk::Decompressor::with_dictionary(dict).unwrap();
-        frame(&mut rest, &mut decompressor).unwrap().unwrap()[0]
+        frame(&mut rest, &mut decompressor, None).unwrap().unwrap()[0]
     }
 
     /// The invented fixtures of `bench/fixtures`, in path order.
@@ -775,7 +899,8 @@ mod tests {
             std::time::Duration::from_secs(ticks.get())
         };
         let mut timer = Timer::on(&clock);
-        let packed = pack_timed(&archive, &[], variant, LEVEL, &mut timer).unwrap();
+        let coding = Coding::zstd(LEVEL);
+        let packed = pack_timed(&archive, &[], variant, coding, &mut timer).unwrap();
         assert_eq!(packed, pack(&archive, &[], variant, LEVEL).unwrap());
         let mut own = vec![("read", false)];
         own.extend(
@@ -787,7 +912,7 @@ mod tests {
         own.push(("write", false));
         assert_eq!(timed(&timer, &PACK), own);
         let mut timer = Timer::on(&clock);
-        let back = unpack_timed(&packed.bytes, &[], variant, &mut timer).unwrap();
+        let back = unpack_timed(&packed.bytes, &[], variant, &NoCoder, &mut timer).unwrap();
         assert_eq!(back, archive);
         let mut own = vec![("read", false)];
         own.extend(["decompress", "base64", "store", "join", "codes"].map(|step| (step, true)));
@@ -865,7 +990,8 @@ mod tests {
         packed_with(name.prototype(), (name != Name::Zstd).then_some(&edited))
     }
 
-    /// The lines of [`packed_lines`] for `prototype`, with `extra` as one more file.
+    /// The lines of [`packed_lines`] for `prototype`, with `extra` as one more file; a store
+    /// coded outside zstd is coded by [`StandIn`].
     fn packed_with(prototype: &dyn Prototype, extra: Option<&Vec<u8>>) -> String {
         let samples: Vec<Vec<u8>> = FIXTURES.iter().map(|file| file.to_vec()).collect();
         let dict = prototype.train(&samples);
@@ -883,8 +1009,13 @@ mod tests {
         for (name, dict) in [("none", &[][..]), ("trained", &dict)] {
             for (input, bytes) in &inputs {
                 let off = &mut Timer::off();
-                let packed = prototype.pack(bytes, dict, None, off).unwrap();
-                assert_eq!(prototype.unpack(&packed.bytes, dict, off).unwrap(), *bytes);
+                let coding = Coding {
+                    level: None,
+                    store: &StandIn,
+                };
+                let packed = prototype.pack(bytes, dict, coding, off).unwrap();
+                let back = prototype.unpack(&packed.bytes, dict, &StandIn, off);
+                assert_eq!(back.unwrap(), *bytes);
                 let packed = packed.bytes;
                 let hash = blake3::hash(&packed);
                 writeln!(out, "{input} {name} {} {hash}", packed.len()).unwrap();
@@ -895,15 +1026,20 @@ mod tests {
 
     /// The bytes prototype 1 packs stay as they are (`tests/golden/proto-packed.txt`), also
     /// with line numbers taken out (`tests/golden/proto-lines-packed.txt`, invented file views
-    /// as `fixture-5`), and so do those of prototype A (`tests/golden/proto-delta-packed.txt`
-    /// and `tests/golden/proto-lz-packed.txt`, the invented edits as `fixture-5`).
+    /// as `fixture-5`) and with the store coded by a stand-in for bsc
+    /// (`tests/golden/proto-bsc-packed.txt`), and so do those of prototype A
+    /// (`tests/golden/proto-delta-packed.txt` and `tests/golden/proto-lz-packed.txt`, the
+    /// invented edits as `fixture-5`).
     #[test]
     fn the_packed_bytes_stay_as_they_are() {
         let golden = include_str!("../../tests/golden/proto-packed.txt");
         assert_eq!(packed_lines(Name::Zstd), golden);
-        let lines = Name::Zstd.with(Some(Transform::LineNumbers)).unwrap();
+        let lines = Name::Zstd.with(Some(Transform::LineNumbers), None).unwrap();
         let golden = include_str!("../../tests/golden/proto-lines-packed.txt");
         assert_eq!(packed_with(lines, Some(&views(1))), golden);
+        let bsc = Name::Zstd.with(None, Some(StoreCoder::Bsc)).unwrap();
+        let golden = include_str!("../../tests/golden/proto-bsc-packed.txt");
+        assert_eq!(packed_with(bsc, None), golden);
         let golden = include_str!("../../tests/golden/proto-delta-packed.txt");
         assert_eq!(packed_lines(Name::Delta), golden);
         let golden = include_str!("../../tests/golden/proto-lz-packed.txt");
@@ -922,7 +1058,8 @@ mod tests {
         assert_ne!(order, (0..arrival.store.len()).collect::<Vec<usize>>());
         assert_eq!(ordered.store, arrival.store.reordered(&order).0);
         let lz = pack(&input, &[], Variant::Lz, LEVEL).unwrap();
-        let deltas = encode(&ordered, &[], Variant::Deltas, LEVEL, &mut Timer::off()).unwrap();
+        let coding = Coding::zstd(LEVEL);
+        let deltas = encode(&ordered, &[], Variant::Deltas, coding, &mut Timer::off()).unwrap();
         assert!(
             lz.bytes.len()
                 <= deltas
@@ -962,14 +1099,16 @@ mod tests {
     }
 
     /// A frame of each method comes back; one that gives fewer or more bytes than it states is
-    /// refused.
+    /// refused, and so is a frame of the store coder without one.
     #[test]
     fn frames_of_every_method_come_back() {
         let bytes = edits(3);
         let mut decompressor = zstd::bulk::Decompressor::with_dictionary(&[]).unwrap();
+        let store: Option<&dyn Coder> = Some(&StandIn);
         for (kind, kept) in [
             (LZMA2, lz::lzma2(&bytes).unwrap()),
             (BROTLI, lz::brotli(&bytes).unwrap()),
+            (BSC, StandIn.encode(&bytes).unwrap()),
         ] {
             for (len, back) in [
                 (bytes.len(), Some(bytes.clone())),
@@ -980,7 +1119,10 @@ mod tests {
                 put_len(&mut packed, kept.len());
                 packed.extend_from_slice(&kept);
                 let mut rest = packed.as_slice();
-                assert_eq!(frame(&mut rest, &mut decompressor).unwrap(), back);
+                assert_eq!(frame(&mut rest, &mut decompressor, store).unwrap(), back);
+                let mut rest = packed.as_slice();
+                let without = frame(&mut rest, &mut decompressor, None).unwrap();
+                assert_eq!(without.is_some(), kind != BSC && back.is_some());
             }
         }
     }
@@ -1054,6 +1196,109 @@ mod tests {
         assert!(unpack(&whole.bytes, &[], Variant::Lines).is_err());
     }
 
+    /// The kind bytes of the frames of `packed`, after the magic of `variant`.
+    fn kinds(packed: &[u8], variant: Variant) -> Vec<u8> {
+        let mut rest = packed.strip_prefix(variant.magic()).unwrap();
+        let mut kinds = Vec::new();
+        while let Some((kind, _, _)) = raw_frame(&mut rest) {
+            kinds.push(kind);
+        }
+        kinds
+    }
+
+    /// A coder whose decode gives back what it is given, so the store does not come back.
+    struct Wrong;
+
+    impl Coder for Wrong {
+        fn encode(&self, bytes: &[u8]) -> io::Result<Vec<u8>> {
+            StandIn.encode(bytes)
+        }
+
+        fn decode(&self, coded: &[u8]) -> io::Result<Vec<u8>> {
+            Ok(coded.to_vec())
+        }
+    }
+
+    /// A coder that codes but fails to decode, as a tool that breaks on the way back.
+    struct Failing;
+
+    impl Coder for Failing {
+        fn encode(&self, bytes: &[u8]) -> io::Result<Vec<u8>> {
+            StandIn.encode(bytes)
+        }
+
+        fn decode(&self, _coded: &[u8]) -> io::Result<Vec<u8>> {
+            Err(io::Error::other("the stand-in fails"))
+        }
+    }
+
+    /// With [`Variant::WholeBsc`] and [`Variant::LinesBsc`] the text of the store is coded by
+    /// the store coder in place of zstd, in a frame of [`BSC`]; every other stream is the same
+    /// as without. Unpacking finds the variant by the magic and needs the coder; no other
+    /// variant reads the packed file. An error of the coder on the way back is the error of
+    /// packing, and a coder that does not give the store back fails it as any split would.
+    #[test]
+    fn the_store_is_coded_by_the_store_coder_in_place_of_zstd() {
+        let input = tar(&[(b'0', &views(1)), (b'0', &log(2))]);
+        let coding = Coding {
+            level: Some(9),
+            store: &StandIn,
+        };
+        let off = &mut Timer::off();
+        for (zstd, bsc) in [
+            (Variant::Whole, Variant::WholeBsc),
+            (Variant::Lines, Variant::LinesBsc),
+        ] {
+            let plain = pack(&input, &[], zstd, 9).unwrap();
+            let coded = pack_timed(&input, &[], bsc, coding, off).unwrap();
+            assert_eq!(Variant::of_prototype_1(&coded.bytes), bsc);
+            let back = unpack_timed(&coded.bytes, &[], bsc, &StandIn, off).unwrap();
+            assert_eq!(back, input);
+            // The index, the tar frame, then the text of the store.
+            assert_eq!(kinds(&plain.bytes, zstd)[2], ZSTD);
+            assert_eq!(kinds(&coded.bytes, bsc)[2], BSC);
+            // The same streams but the store; the index differs by the magic only.
+            let (mut same_plain, mut same_coded) = (plain.streams, coded.streams);
+            for (streams, variant) in [(&mut same_plain, zstd), (&mut same_coded, bsc)] {
+                streams.store = 0;
+                let magic = u64::try_from(variant.magic().len()).unwrap();
+                streams.index = streams.index.saturating_sub(magic);
+            }
+            assert_eq!(same_plain, same_coded);
+            for other in [Variant::Whole, Variant::Lines, Variant::Deltas, Variant::Lz] {
+                let refused = unpack_timed(&coded.bytes, &[], other, &StandIn, off);
+                assert!(refused.is_err(), "{other:?}");
+            }
+            fails_without_a_working_coder(&input, &coded.bytes, bsc);
+        }
+    }
+
+    /// `variant` packs `input` and unpacks `coded` only with a coder that works: without one,
+    /// with one that fails on the way back and with one that does not give the store back.
+    fn fails_without_a_working_coder(input: &[u8], coded: &[u8], variant: Variant) {
+        for err in [
+            pack(input, &[], variant, 9).unwrap_err(),
+            unpack(coded, &[], variant).unwrap_err(),
+        ] {
+            assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
+            assert_eq!(err.to_string(), no_coder().to_string());
+        }
+        let off = &mut Timer::off();
+        let failing = Coding {
+            level: None,
+            store: &Failing,
+        };
+        let err = pack_timed(input, &[], variant, failing, off).unwrap_err();
+        assert_eq!(err.to_string(), "the stand-in fails");
+        let wrong = Coding {
+            level: None,
+            store: &Wrong,
+        };
+        let err = pack_timed(input, &[], variant, wrong, off).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+        assert!(unpack_timed(coded, &[], variant, &Wrong, off).is_err());
+    }
+
     #[test]
     fn files_and_tar_archives_come_back_byte_for_byte() {
         let (a, b) = (log(1), log(2));
@@ -1107,7 +1352,7 @@ mod tests {
     fn an_input_that_would_not_come_back_is_an_error() {
         let input = log(3);
         let wrong = pack(b"other", &[], Variant::Whole, LEVEL).unwrap();
-        let err = checked(&input, wrong, &[], Variant::Whole).unwrap_err();
+        let err = checked(&input, wrong, &[], Variant::Whole, &NoCoder).unwrap_err();
         assert_eq!(err.kind(), io::ErrorKind::InvalidData);
         assert_eq!(
             err.to_string(),
@@ -1172,7 +1417,7 @@ mod tests {
 
     /// The packed bytes of `split`, untimed.
     fn encoded(split: &Split, variant: Variant) -> Vec<u8> {
-        encode(split, &[], variant, LEVEL, &mut Timer::off())
+        encode(split, &[], variant, Coding::zstd(LEVEL), &mut Timer::off())
             .unwrap()
             .bytes
     }
@@ -1269,10 +1514,12 @@ mod tests {
         ) {
             let entries: Vec<(u8, &[u8])> = files.iter().map(|file| (b'0', file.as_slice())).collect();
             let archive = tar(&entries);
-            for variant in [Variant::Whole, Variant::Deltas, Variant::Lz, Variant::Lines] {
-                prop_assert_eq!(&unpack(&pack(&archive, &[], variant, level).unwrap().bytes, &[], variant).unwrap(), &archive);
-                for file in &files {
-                    prop_assert_eq!(&unpack(&pack(file, &[], variant, level).unwrap().bytes, &[], variant).unwrap(), file);
+            let coding = Coding { level: Some(level), store: &StandIn };
+            let off = &mut Timer::off();
+            for variant in [Variant::Whole, Variant::Deltas, Variant::Lz, Variant::Lines, Variant::WholeBsc, Variant::LinesBsc] {
+                for input in files.iter().chain([&archive]) {
+                    let packed = pack_timed(input, &[], variant, coding, off).unwrap();
+                    prop_assert_eq!(&unpack_timed(&packed.bytes, &[], variant, &StandIn, off).unwrap(), input);
                 }
             }
         }

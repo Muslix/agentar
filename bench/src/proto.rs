@@ -9,10 +9,12 @@
 //! `bench proto pack`, `unpack` and `train` run one prototype through the interface of
 //! [`prototype`], for `bench run`. `bench proto bits` measures the coder of prototype B on the
 //! streams of prototype 1 ([`bits`]). `bench proto images` writes the images the base64 block
-//! stores as bytes, so tools that repack images can be measured on them.
+//! stores as bytes, so tools that repack images can be measured on them. With
+//! `--store-coder bsc`, prototype 1 codes its store with the external tool bsc ([`bsc`]).
 
 mod base64;
 mod bits;
+mod bsc;
 mod bytes;
 mod cm;
 mod codes;
@@ -36,8 +38,10 @@ use std::hint::black_box;
 use std::io;
 use std::path::{Path, PathBuf};
 
+use bsc::Bsc;
+use pack::Coding;
 pub use prototype::{KINDS, StreamBytes};
-use prototype::{Name, Transform};
+use prototype::{Name, StoreCoder, Transform};
 use store::Store;
 pub use streams::Counts;
 use streams::Streams;
@@ -108,6 +112,11 @@ struct Pack {
     /// line numbers of file views out (ADR 0041). Unpack needs no option: the packed file says
     #[arg(long, value_enum)]
     transforms: Option<Transform>,
+    /// The coder of the store of long strings in place of zstd, fields-zstd only: bsc runs the
+    /// tool bsc, as the benchmark image has it, as `bsc e … -b1024 -e2` (ADR 0042). Unpack
+    /// needs no option, but runs `bsc d` for such a file
+    #[arg(long, value_enum)]
+    store_coder: Option<StoreCoder>,
     /// Write the packed bytes per kind of stream to FILE, as JSON
     #[arg(long, value_name = "FILE")]
     streams: Option<PathBuf>,
@@ -235,11 +244,12 @@ fn pack_file(
         files,
         level,
         transforms,
+        store_coder,
         streams,
         timings,
     }: &Pack,
 ) -> io::Result<()> {
-    let prototype = files.prototype.with(*transforms)?;
+    let prototype = files.prototype.with(*transforms, *store_coder)?;
     let stopwatch = timings.is_some().then(run::stopwatch);
     let mut timer = timer(
         files.prototype,
@@ -247,7 +257,12 @@ fn pack_file(
     )?;
     let (input, dict) = (fs::read(&files.input)?, dict(files)?);
     timer.lap(timings::Step::Read);
-    let packed = prototype.pack(&input, &dict, *level, &mut timer)?;
+    let bsc = Bsc::next_to(&files.output);
+    let coding = Coding {
+        level: *level,
+        store: &bsc,
+    };
+    let packed = prototype.pack(&input, &dict, coding, &mut timer)?;
     let counted = serde_json::to_string(&packed.streams)?;
     streams
         .as_ref()
@@ -257,9 +272,9 @@ fn pack_file(
     write_timings(timings.as_deref(), &timer, &timings::PACK)
 }
 
-/// Unpacks the input of `unpack` into its output, and writes the time of each step where it
-/// says. Timing also takes the BLAKE3 of the unpacked file, the check an archive with a
-/// checksum per file would make.
+/// Unpacks the input of `unpack` into its output, a store coded by bsc with bsc, and writes the
+/// time of each step where it says. Timing also takes the BLAKE3 of the unpacked file, the
+/// check an archive with a checksum per file would make.
 fn unpack_file(Unpack { files, timings }: &Unpack) -> io::Result<()> {
     let stopwatch = timings.is_some().then(run::stopwatch);
     let mut timer = timer(
@@ -269,7 +284,7 @@ fn unpack_file(Unpack { files, timings }: &Unpack) -> io::Result<()> {
     let (input, dict) = (fs::read(&files.input)?, dict(files)?);
     timer.lap(timings::Step::Read);
     let prototype = files.prototype.prototype();
-    let unpacked = prototype.unpack(&input, &dict, &mut timer)?;
+    let unpacked = prototype.unpack(&input, &dict, &Bsc::next_to(&files.output), &mut timer)?;
     if timings.is_some() {
         black_box(blake3::hash(black_box(&unpacked)));
         timer.lap(timings::Step::Checksum);
@@ -333,7 +348,7 @@ fn write_images(Images { format, dir, out }: &Images) -> io::Result<String> {
 
 /// Trains a dictionary on the sample files of `train`, in the order of their paths.
 fn train_dict(train: &Train) -> io::Result<()> {
-    let prototype = train.prototype.with(train.transforms)?;
+    let prototype = train.prototype.with(train.transforms, None)?;
     let entries: io::Result<Vec<PathBuf>> = fs::read_dir(&train.samples)?
         .map(|entry| entry.map(|entry| entry.path()))
         .collect();
