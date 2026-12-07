@@ -128,7 +128,8 @@ Deliberately missing:
   390 ms on the same machine.
 - **Consequence.** On the subset, searching the archive is about 2.5 times as fast as
   `zstd -d | grep` file by file, which is what the archive scenario of ADR 0001 asks for, and
-  about half as fast as zstd as one tar. Not rebuilding lines saves about 40 % of unpacking
-  everything; the rest is reading: every frame of every segment is decompressed and the store
-  is decoded, base64 encoded again, before anything is searched. Skipping the frames that
+  about half as fast as zstd as one tar. Without rebuilding lines it takes about 40 % less
+  time than unpacking everything; the rest is reading: every frame of every segment is
+  decompressed and the store is decoded, its base64 encoded again, before anything is
+  searched. Skipping the frames that
   cannot hold the text needs something kept per frame and a decision of its own.
