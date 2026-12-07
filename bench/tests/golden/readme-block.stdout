@@ -77,13 +77,13 @@ Search on the packed `invented`, the same pattern with every tool that searches 
 
 **`invented-appended`, appended to an archive one file at a time, against `zstd -19 --long=31` file by file**
 
-| Tool                                     |     Mode |  Packed | vs zstd file by file | Pack MB/s | Unpack MB/s | Search | Fetch one file: smallest, median, largest |    Tier |                                                     Same bytes |
-| :--------------------------------------- | -------: | ------: | -------------------: | --------: | ----------: | -----: | ----------------------------------------: | ------: | -------------------------------------------------------------: |
-| zstd -19 --long=31                       | per-file | 0.13 MB |                 1.00 |      0.44 |        2.50 | 0.50 s |                                           |    read |                                                              ✅ |
-| bench proto archive, zstd -19 per stream | appended | 0.10 MB |                 1.33 |      0.33 |        3.33 | 0.25 s |                    0.01 s, 0.02 s, 0.25 s |    read |                                                              ✅ |
-| bench proto archive, zstd -9 per stream  | appended | 0.14 MB |                 0.95 |      1.00 |        3.20 | 0.25 s |                    0.01 s, 0.02 s, 0.25 s |    read |                                                              ✅ |
-| bench proto archive, cm per stream       | appended | 0.08 MB |                 1.63 |      0.03 |        0.22 |  3.0 s |                     0.12 s, 0.50 s, 1.8 s | archive |                                                              ✅ |
-| bench proto archive, zstd -3 per stream  | appended |         |                      |           |             |        |                                           |         | failed: fetch: the median file did not come back byte for byte |
+| Tool                                         |     Mode |  Packed | vs zstd file by file | Pack MB/s | Unpack MB/s | Search | Fetch one file: smallest, median, largest |    Tier |                                                     Same bytes |
+| :------------------------------------------- | -------: | ------: | -------------------: | --------: | ----------: | -----: | ----------------------------------------: | ------: | -------------------------------------------------------------: |
+| zstd -19 --long=31                           | per-file | 0.13 MB |                 1.00 |      0.44 |        2.50 | 0.50 s |                                           |    read |                                                              ✅ |
+| **bench proto archive, zstd -19 per stream** | appended | 0.10 MB |                 1.33 |      0.33 |        3.33 | 0.25 s |                    0.01 s, 0.02 s, 0.25 s |    read |                                                              ✅ |
+| **bench proto archive, zstd -9 per stream**  | appended | 0.14 MB |                 0.95 |      1.00 |        3.20 | 0.25 s |                    0.01 s, 0.02 s, 0.25 s |    read |                                                              ✅ |
+| **bench proto archive, cm per stream**       | appended | 0.08 MB |                 1.63 |      0.03 |        0.22 |  3.0 s |                     0.12 s, 0.50 s, 1.8 s | archive |                                                              ✅ |
+| **bench proto archive, zstd -3 per stream**  | appended |         |                      |           |             |        |                                           |         | failed: fetch: the median file did not come back byte for byte |
 
 **Trained dictionaries (measure split of `invented-appended`)**
 
