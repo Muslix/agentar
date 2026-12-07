@@ -23,7 +23,7 @@ file back under the name it was appended with.
 
 A segment starts with the magic `agentar-segment-1` and then holds frames as prototype 1 writes
 them, each zstd at level 19 with long-distance matching on its own, or stored when that is not
-smaller:
+smaller (*zstd level: see the [addendum](#addendum-2026-12-07-measured-by-bench-run)*):
 
 - the head: the name of the file as given (a relative path without `..`), the number of the
   first store entry the segment adds, the BLAKE3 of the file, whether its last line has no
@@ -48,7 +48,8 @@ Deliberately missing:
   a name the archive holds is refused;
 - the codes of UUIDs and timestamps start anew in every segment;
 - only prototype 1 as it packs by default: no other prototype, transform, store coder, zstd
-  level or dictionary.
+  level or dictionary. *zstd level: see the
+  [addendum](#addendum-2026-12-07-measured-by-bench-run).*
 
 ## Consequences
 
@@ -133,3 +134,40 @@ Deliberately missing:
   decompressed and the store is decoded, its base64 encoded again, before anything is
   searched. Skipping the frames that
   cannot hold the text needs something kept per frame and a decision of its own.
+
+## Addendum (2026-12-07): measured by bench run
+
+- **Decision.** `bench proto append --level N` packs every zstd frame of the new segments at
+  level N, 1 to 19, 19 by default, with long-distance matching at every level; unpacking,
+  fetching and searching need no level. `bench run` measures an entry with the four commands of
+  an archive in the mode appended ([measuring.md](../measuring.md#modes)): every file appended
+  with one call each in path order, the archive unpacked whole and compared, the smallest, the
+  median and the largest file fetched one at a time, and one search for `error`. The built-in
+  list appends prototype 1 at levels 19 and 9; `zstd -19 --long=31` file by file, the
+  comparison of the archive scenario, is the baseline in mode per-file of the same run. The
+  rest of this ADR holds: no other prototype, transform, store coder or dictionary.
+- **Measured** on the subset with
+  `scripts/bench-image.sh --run public-agents-subset --tools results/tools-public-agents-subset-appended.json`
+  ([report](../../results/2026-12-07-public-agents-subset-appended/report.md), table
+  appended), every file back byte for byte, on a shared machine, so the times are development
+  values (rule 5 of the addendum of ADR 0001). Against rule 4 of that addendum:
+
+  | | level 19 | level 9 | `zstd -19 --long=31` file by file | met |
+  | :--- | ---: | ---: | ---: | :--- |
+  | total bytes | 6 771 293 | 7 353 940 | 6 402 123 | |
+  | at least 1.3× smaller than zstd file by file | 0.95× | 0.87× | 1.00× | no |
+  | one file back in at most 1 s: smallest, median, largest | 0.007, 0.008, 0.272 s | 0.007, 0.008, 0.308 s | | yes |
+  | search no slower than `zstd -d \| grep` file by file | 0.249 s | 0.246 s | 1.087 s | yes |
+  | read tier: unpack at most 10 times as long as zstd file by file | 0.395 s | 0.388 s | 0.797 s | yes |
+  | pack: all appends added up | 23.213 s | 11.411 s | 24.313 s | |
+
+  `zstd -19 --long=31` as one tar packs 4 937 158 bytes in the same run and searches them in
+  0.077 s. A fetch reads 3.1 % (smallest), 4.4 % (median) and 49.3 % (largest) of the archive
+  at level 19. The times agree with those taken by hand above (largest file 248 ms, search
+  226 ms); that `bench run` measures zstd file by file slower is explained there.
+- **Consequence.** Fetching, searching and the read tier meet rule 4, size does not: at either
+  level the archive is larger than `zstd -19 --long=31` file by file, so prototype 1 as an
+  archive of segments does not meet the second way to a go on the subset. Level 9 halves the
+  time of appending for an archive 8.6 % larger. These are the numbers this method leaves on
+  record (ADR 0022, rule 7); the comparison report (LP-54) judges the archive scenario on the
+  hold-out runs.
