@@ -38,22 +38,25 @@
 //! done
 //! ```
 //!
-//! `readme-block.stdout` is the benchmark block `bench report --readme` writes with the same
-//! values as the run on the subset and as the run on the whole test set, and `readme-img/` the
-//! charts it writes with them; `readme-block-merged.stdout` is the block with the invented later
-//! run `report-values-later.json` merged into the run on the subset. `tests/report.rs` and the
+//! `readme-block.stdout` is the benchmark block `bench report --readme` writes with
+//! `report-values.json`, `report-appended-values.json` and `report-speed-values.json` as runs on
+//! three test sets, and `readme-img/` the charts it writes with them, those of the first;
+//! `readme-block-merged.stdout` is the block with the invented later run
+//! `report-values-later.json` merged into the run on the same test set. `tests/report.rs` and the
 //! tests of `bench/src/report/readme.rs` compare with them. Write them again with:
 //!
 //! ```text
-//! dir="$(mktemp -d)" && mkdir "$dir/subset" "$dir/whole" "$dir/later"
-//! for run in subset whole; do cp bench/tests/golden/report-values.json "$dir/$run/values.json"; done
+//! dir="$(mktemp -d)" && mkdir "$dir/subset" "$dir/appended" "$dir/speed" "$dir/later"
+//! cp bench/tests/golden/report-values.json "$dir/subset/values.json"
+//! cp bench/tests/golden/report-appended-values.json "$dir/appended/values.json"
+//! cp bench/tests/golden/report-speed-values.json "$dir/speed/values.json"
 //! cp bench/tests/golden/report-values-later.json "$dir/later/values.json"
 //! printf '<!-- bench:start -->\n<!-- bench:end -->\n' > "$dir/README.md"
 //! (cd "$dir" && cargo run -q --manifest-path "$OLDPWD/Cargo.toml" -p bench -- report \
-//!   --readme README.md subset whole) > bench/tests/golden/readme-block.stdout
+//!   --readme README.md subset appended speed) > bench/tests/golden/readme-block.stdout
 //! cp "$dir"/docs/img/bench-*.svg bench/tests/golden/readme-img/
 //! (cd "$dir" && cargo run -q --manifest-path "$OLDPWD/Cargo.toml" -p bench -- report \
-//!   --readme README.md subset later whole) > bench/tests/golden/readme-block-merged.stdout
+//!   --readme README.md subset later) > bench/tests/golden/readme-block-merged.stdout
 //! ```
 // Cargo builds this file for tests only; the attribute tells clippy, so helpers may unwrap,
 // expect, panic and index like the tests themselves (clippy.toml).

@@ -1,6 +1,6 @@
 # 0027: README benchmark block from checked-in results
 
-- Status: accepted; point 1 extended to several runs on the subset by [0035](0035-readme-block-from-several-runs-on-the-subset.md)
+- Status: accepted; point 1 extended to several runs on the subset by [0035](0035-readme-block-from-several-runs-on-the-subset.md), and to runs on several test sets, without the run on the whole test set last, with speed columns and the archive scenario by [0044](0044-readme-block-per-test-set-with-speed-and-the-archive-scenario.md)
 - Date: 2026-12-05
 
 ## Context

@@ -1,13 +1,15 @@
 //! Several runs of `bench run` on the same test set read as one (ADR 0035): only runs on the
 //! same test set, on the same machine and with the same split, none with changed inputs, each
 //! of another day. A tool in several runs counts from the newest run, whatever the order they
-//! are given in; every run is compared with the baseline of its own run. Pure.
+//! are given in; every run is compared with the baseline of its own run. Runs on several test
+//! sets are grouped by test set first (ADR 0044). Pure.
 
 use super::is_prototype;
 use crate::report::render::{base, baselines};
 use crate::run::{Machine, Measured, Run, SplitInfo, ToolInfo, Values};
 
 /// One run of `bench run`: its values and the directory they were read from, as given.
+#[derive(Clone, Copy)]
 pub struct Source<'a> {
     pub values: &'a Values,
     pub dir: &'a str,
@@ -41,10 +43,11 @@ pub struct Tool<'a> {
 }
 
 /// A run of a tool with the measured run of the baseline of its own `bench run` in the same
-/// mode on the same files.
+/// mode on the same files, and the values of that `bench run`, which its speed is compared in.
 pub struct Row<'a> {
     pub run: &'a Run,
     pub base: Option<(&'a Run, &'a Measured)>,
+    pub values: &'a Values,
 }
 
 impl<'a> Merged<'a> {
@@ -71,6 +74,7 @@ impl<'a> Merged<'a> {
                     .map(|run| Row {
                         run,
                         base: base(&values.runs, &bases, run),
+                        values,
                     })
                     .collect();
                 let tool = Tool {
@@ -121,6 +125,26 @@ impl<'a> Merged<'a> {
     pub fn variant(&self, name: &str) -> bool {
         self.tool(name).is_some_and(|tool| tool.variant)
     }
+}
+
+/// The runs of `sources` grouped by test set, each group merged ([`Merged::of`]); the test sets
+/// in the order their first run is given in. An error as [`Merged::of`] gives it.
+pub fn sets<'a>(sources: &[Source<'a>]) -> Result<Vec<Merged<'a>>, String> {
+    let mut groups: Vec<(Source<'a>, Vec<Source<'a>>)> = Vec::new();
+    for &source in sources {
+        let testset = &source.values.testset;
+        match groups
+            .iter_mut()
+            .find(|(first, _)| &first.values.testset == testset)
+        {
+            Some((_, more)) => more.push(source),
+            None => groups.push((source, Vec::new())),
+        }
+    }
+    groups
+        .iter()
+        .map(|(first, more)| Merged::of(first, more))
+        .collect()
 }
 
 /// An error when `other` is on another test set, machine or split than `first`, or when its
@@ -387,5 +411,38 @@ mod tests {
         assert_eq!(merged.baselines, [] as [&str; 0]);
         assert_eq!(merged.tools.len(), 0);
         assert_eq!(merged.rows.len(), 0);
+    }
+
+    #[test]
+    fn runs_are_grouped_by_test_set_in_the_order_given() {
+        let (older, newer) = (values(GOLDEN_VALUES), values(LATER_VALUES));
+        let mut other = values(GOLDEN_VALUES);
+        other.testset = "another".to_owned();
+        other.machine.logical_cores = 8;
+        let source = |values, dir| Source { values, dir };
+        let found = sets(&[
+            source(&other, "other"),
+            source(&newer, "newer"),
+            source(&older, "older"),
+        ])
+        .expect("the runs merge");
+        let named: Vec<(&str, Vec<&str>)> = found
+            .iter()
+            .map(|set| (set.testset, set.dirs.clone()))
+            .collect();
+        assert_eq!(
+            named,
+            [
+                ("another", vec!["other"]),
+                ("invented", vec!["older", "newer"])
+            ]
+        );
+        // Every row keeps the values of its own run.
+        let first = found.first().and_then(|set| set.rows.first());
+        assert!(first.is_some_and(|row| row.values.testset == "another"));
+        // A run that does not merge with the runs of its test set is an error.
+        let refused = sets(&[source(&older, "a"), source(&older, "b")]).err();
+        assert!(refused.is_some_and(|error| error.starts_with("b: measured on the same day")));
+        assert!(sets(&[]).is_ok_and(|found| found.is_empty()));
     }
 }

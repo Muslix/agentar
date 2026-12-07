@@ -1,8 +1,8 @@
 //! The benchmark block of the README, `bench report --readme`: Markdown made from the values of
-//! one or more runs of `bench run` on the subset, merged (see [`merge`]), and one run on the
-//! whole test set, written between the lines [`START`] and [`END`], with the charts it shows
-//! (see [`charts`]). Every number in them is from these values. Numbers, tool names and
-//! versions only, never a file name or line content; it describes and does not rate. Pure.
+//! runs of `bench run`, grouped by test set and merged within one (see [`merge`]), written
+//! between the lines [`START`] and [`END`], with the charts of the first test set (see
+//! [`charts`]). Every number in them is from these values. Numbers, tool names and versions
+//! only, never a file name or line content; it describes and does not rate. Pure.
 
 mod charts;
 mod merge;
@@ -10,39 +10,44 @@ mod svg;
 
 use std::cmp::Ordering;
 
-use super::render::{is_prototype, versus};
+use super::appended::file_by_file;
+use super::render::{baselines, is_prototype, versus};
+use super::speed::{equally_fast, throughput, tier};
 use crate::run::packed_original;
-use crate::run::{BitExact, Files, Machine, Measured, Mode, Outcome, Run, ToolInfo, strings};
+use crate::run::{
+    BitExact, Fetched, Files, Machine, Measured, Mode, Outcome, Run, ToolInfo, strings,
+};
 use crate::table;
 
 pub use charts::Image;
 use merge::Row;
-pub use merge::{Merged, Source};
+pub use merge::{Merged, Source, sets};
 
 /// The line before the block.
 pub const START: &str = "<!-- bench:start -->";
 /// The line after the block.
 pub const END: &str = "<!-- bench:end -->";
 
-/// The block from the runs on the subset and the run on the whole test set, the markers
-/// included, and the chart files it shows; `command` is the command line that writes it, named
-/// in the block.
-pub fn block(command: &str, subset: &Merged, whole: &Merged) -> (String, Vec<Image>) {
-    let (pictures, images) = charts::charts(subset);
-    let mut out = format!("{START}\n{pictures}{}", intro(command, subset, whole));
-    out.push_str(&in_short(subset, whole));
+/// The block from the runs of each test set in `sets`, the markers included, and the chart
+/// files it shows, those of the first test set; `command` is the command line that writes it,
+/// named in the block.
+pub fn block(command: &str, sets: &[Merged]) -> (String, Vec<Image>) {
+    let (pictures, images) = sets.first().map(charts::charts).unwrap_or_default();
+    let mut out = format!("{START}\n{pictures}{}", intro(command, sets));
+    out.push_str(&in_short(sets));
     out.push_str("<details>\n<summary>All numbers as tables</summary>\n");
-    out.push_str(&mode_table(subset, Mode::Tar));
-    out.push_str(&mode_table(subset, Mode::PerFile));
-    out.push_str(&measure_split(subset));
-    out.push_str(&whole_set(whole));
+    for set in sets {
+        out.push_str(&mode_table(set, Mode::Tar));
+        out.push_str(&mode_table(set, Mode::PerFile));
+        out.push_str(&appended(set));
+        out.push_str(&measure_split(set));
+        out.push_str(&search(set));
+    }
     out.push_str("\n</details>\n");
-    out.push_str(&search(subset));
+    let links: Vec<String> = sets.iter().map(report_links).collect();
     let block = format!(
-        "{out}\nFull reports with versions, training times and every column: subset {}; \
-         whole set {}.\n{END}",
-        report_links(subset),
-        report_links(whole)
+        "{out}\nFull reports with versions, training times and every column: {}.\n{END}",
+        links.join("; ")
     );
     (block, images)
 }
@@ -73,26 +78,35 @@ fn once(readme: &str, marker: &str) -> Result<usize, String> {
 }
 
 /// Machine, threads, what the columns mean, and the command that writes the block.
-fn intro(command: &str, subset: &Merged, whole: &Merged) -> String {
-    let elsewhere = if whole.machine == subset.machine {
-        String::new()
-    } else {
-        format!(" (the whole test set on {})", machine(whole.machine))
-    };
-    let tools = subset
-        .tools
+fn intro(command: &str, sets: &[Merged]) -> String {
+    let first = sets.first().map(|set| set.machine);
+    let elsewhere: Vec<String> = sets
         .iter()
-        .chain(&whole.tools)
-        .map(|tool| tool.info);
+        .filter(|set| Some(set.machine) != first)
+        .map(|set| {
+            format!(
+                " (`{}` on {})",
+                table::cell(set.testset),
+                machine(set.machine)
+            )
+        })
+        .collect();
+    let tools = sets.iter().flat_map(|set| &set.tools).map(|tool| tool.info);
     format!(
-        "Measured with `bench run` on {}{elsewhere}, {}. **Ratio** is original size over packed size; \
+        "Measured with `bench run` on {}{}, {}. **Ratio** is original size over packed size; \
          **vs zstd** is the ratio over the ratio of `{}` on the same files in the same run, so \
-         above 1.00 means smaller than zstd. agentar's prototypes (`bench proto`) are in bold. \
-         This block is written by `{command}` from the `values.json` of these runs; \
+         above 1.00 means smaller than zstd. **vs equally fast** is the ratio over the ratio of \
+         the smallest tool other than a prototype that packed the same files in the same mode \
+         at least as fast on the same machine, `-` when none did: above 1.00, no such tool is \
+         as small. **MB/s** is 1,000,000 bytes of the files that came back per second. \
+         **Tier** is `read` when a tool unpacks at most 10 times as long as the baseline of its \
+         run on the same machine, else `archive`. agentar's prototypes (`bench proto`) are in \
+         bold. This block is written by `{command}` from the `values.json` of these runs; \
          `scripts/ci.sh` fails when it differs.\n\n",
-        machine(subset.machine),
+        first.map_or_else(|| "no machine".to_owned(), machine),
+        elsewhere.join(""),
         threads(tools),
-        baseline(subset),
+        baseline(sets),
     )
 }
 
@@ -118,25 +132,25 @@ fn threads<'a>(tools: impl Iterator<Item = &'a ToolInfo>) -> String {
     }
 }
 
-/// One sentence per prototype on all files of the subset, variants left out: its ratio against
-/// the baseline in each mode, on the subset and on the whole test set. Empty without a
-/// prototype measured.
-fn in_short(subset: &Merged, whole: &Merged) -> String {
-    let sentences: Vec<String> = subset
-        .tools
-        .iter()
-        .filter(|tool| tool.info.files == Files::All && is_prototype(tool.info) && !tool.variant)
-        .filter_map(|tool| {
-            let name = &tool.info.name;
-            let found: Vec<String> = [
-                digest(subset, name, "on the subset"),
-                digest(whole, name, "on the whole test set"),
-            ]
-            .into_iter()
-            .flatten()
-            .collect();
-            let name = table::cell(name);
-            (!found.is_empty()).then(|| format!("**{name}** {}", found.join(", ")))
+/// One sentence per prototype on all files, variants left out: its ratio against the baseline
+/// in each mode, on each test set. Empty without a prototype measured.
+fn in_short(sets: &[Merged]) -> String {
+    let mut names: Vec<&str> = Vec::new();
+    for tool in sets.iter().flat_map(|set| &set.tools) {
+        let info = tool.info;
+        let main = info.files == Files::All && is_prototype(info) && !tool.variant;
+        if main && !names.contains(&info.name.as_str()) {
+            names.push(&info.name);
+        }
+    }
+    let sentences: Vec<String> = names
+        .into_iter()
+        .filter_map(|name| {
+            let found: Vec<String> = sets
+                .iter()
+                .filter_map(|set| digest(set, name, &format!("on `{}`", table::cell(set.testset))))
+                .collect();
+            (!found.is_empty()).then(|| format!("**{}** {}", table::cell(name), found.join(", ")))
         })
         .collect();
     if sentences.is_empty() {
@@ -144,7 +158,7 @@ fn in_short(subset: &Merged, whole: &Merged) -> String {
     }
     format!(
         "In short, against `{}` on the same files: {}.\n\n",
-        baseline(subset),
+        baseline(sets),
         sentences.join("; ")
     )
 }
@@ -163,12 +177,19 @@ fn digest(merged: &Merged, tool: &str, place: &str) -> Option<String> {
     (!modes.is_empty()).then(|| format!("{} {place}", modes.join(" and ")))
 }
 
-/// The names of the baselines on all files, as a cell; `none` without one.
-fn baseline(merged: &Merged) -> String {
-    if merged.baselines.is_empty() {
+/// The names of the baselines of all test sets on all files, each once, as a cell; `none`
+/// without one.
+fn baseline(sets: &[Merged]) -> String {
+    let mut names: Vec<&str> = Vec::new();
+    for &name in sets.iter().flat_map(|set| &set.baselines) {
+        if !names.contains(&name) {
+            names.push(name);
+        }
+    }
+    if names.is_empty() {
         return "none".to_owned();
     }
-    table::cell(&merged.baselines.join("`, `"))
+    table::cell(&names.join("`, `"))
 }
 
 /// How a mode reads in a sentence and a column.
@@ -180,8 +201,9 @@ fn mode_phrase(mode: Mode) -> &'static str {
     }
 }
 
-/// Every run on all files of the subset in one mode, best ratio first, the failed ones last:
-/// size, ratio, against the baseline, times, memory and whether every file came back.
+/// Every run on all files of a test set in one mode, best ratio first, the failed ones last:
+/// size, ratio, against the baseline and against tools as fast, throughput, tier, memory and
+/// whether every file came back.
 fn mode_table(merged: &Merged, mode: Mode) -> String {
     let rows: Vec<&Row> = merged
         .rows
@@ -197,14 +219,13 @@ fn mode_table(merged: &Merged, mode: Mode) -> String {
             let run = row.run;
             vec![
                 name(merged, &run.tool),
-                format!(
-                    "{} MB",
-                    table::hundredths(u128::from(numbers.total_bytes), 1_000_000)
-                ),
+                megabytes(numbers),
                 ratio(run, numbers),
                 against(row, numbers).unwrap_or_default(),
-                duration(numbers.pack_seconds),
-                duration(numbers.unpack_seconds),
+                equally_fast(row.values, run, numbers),
+                throughput(run, numbers, numbers.pack_seconds),
+                throughput(run, numbers, numbers.unpack_seconds),
+                tier(row.values, run, numbers, row.base),
                 mib(numbers.pack_peak_kib),
                 same_bytes(run, numbers),
             ]
@@ -213,28 +234,108 @@ fn mode_table(merged: &Merged, mode: Mode) -> String {
     cells.extend(
         failed(&rows)
             .iter()
-            .map(|&(run, error)| failed_row(merged, run, error, 8)),
+            .map(|&(run, error)| failed_row(merged, run, error, 10)),
     );
     let heading = match mode {
         Mode::Tar => format!(
-            "Subset `{}` ({}): {}, packed as one tar",
+            "`{}` ({}): {}, packed as one tar",
             table::cell(merged.testset),
             merged.dates.join(", "),
             files(merged)
         ),
-        Mode::PerFile | Mode::Appended => format!("Subset, {}", mode_phrase(mode)),
+        Mode::PerFile | Mode::Appended => {
+            format!("`{}`, {}", table::cell(merged.testset), mode_phrase(mode))
+        }
     };
     let header = strings([
         "Tool",
         "Packed",
         "Ratio",
         "vs zstd",
-        "Pack",
-        "Unpack",
+        "vs equally fast",
+        "Pack MB/s",
+        "Unpack MB/s",
+        "Tier",
         "Peak memory",
         "Same bytes",
     ]);
     format!("\n**{heading}**\n\n{}", table::markdown(&header, &cells))
+}
+
+/// The archive scenario of a test set: every run on all files appended to an archive, against
+/// the baseline file by file of its own run, which is listed first; empty without such a run.
+fn appended(merged: &Merged) -> String {
+    let appended: Vec<&Row> = merged
+        .rows
+        .iter()
+        .filter(|row| row.run.mode == Mode::Appended && row.run.files == Files::All)
+        .collect();
+    if appended.is_empty() {
+        return String::new();
+    }
+    let compared = merged.rows.iter().filter(|row| {
+        row.run.mode == Mode::PerFile
+            && row.run.files == Files::All
+            && merged.baselines.contains(&row.run.tool.as_str())
+    });
+    let cells: Vec<Vec<String>> = compared
+        .chain(appended)
+        .map(|row| appended_row(merged, row))
+        .collect();
+    let header = strings([
+        "Tool",
+        "Mode",
+        "Packed",
+        "vs zstd file by file",
+        "Pack MB/s",
+        "Unpack MB/s",
+        "Search",
+        "Fetch one file: smallest, median, largest",
+        "Tier",
+        "Same bytes",
+    ]);
+    format!(
+        "\n**`{}`, appended to an archive one file at a time, against `{}` file by file**\n\n{}",
+        table::cell(merged.testset),
+        table::cell(&merged.baselines.join("`, `")),
+        table::markdown(&header, &cells)
+    )
+}
+
+/// One row of [`appended`]: the size against the baseline file by file of its own run, the
+/// throughput, one search, the files fetched one at a time, and the tier against that baseline.
+fn appended_row(merged: &Merged, row: &Row) -> Vec<String> {
+    let run = row.run;
+    let mut cells = vec![name(merged, &run.tool), run.mode.name().to_owned()];
+    match &run.outcome {
+        Outcome::Measured(numbers) => {
+            let values = row.values;
+            let compared = file_by_file(&values.runs, &baselines(&values.tools), run);
+            cells.extend([
+                megabytes(numbers),
+                compared.map_or_else(String::new, |(base, base_numbers)| {
+                    versus(run, numbers, base, base_numbers)
+                }),
+                throughput(run, numbers, numbers.pack_seconds),
+                throughput(run, numbers, numbers.unpack_seconds),
+                numbers.search_seconds.map_or_else(String::new, duration),
+                fetches(&numbers.fetched),
+                tier(values, run, numbers, compared),
+                same_bytes(run, numbers),
+            ]);
+        }
+        Outcome::Failed { error, .. } => {
+            cells.extend(std::iter::repeat_n(String::new(), 7));
+            cells.push(format!("failed: {}", table::cell(error)));
+        }
+    }
+    cells
+}
+
+/// The times of the files fetched one at a time, in their order: `0.01 s, 0.01 s, 1.1 s`.
+fn fetches(fetched: &[Fetched]) -> String {
+    let times: Vec<String> = fetched.iter().map(|file| duration(file.seconds)).collect();
+    times.join(", ")
 }
 
 /// The runs that were measured, best ratio first.
@@ -267,7 +368,7 @@ fn better(a: &Run, x: &Measured, b: &Run, y: &Measured) -> Ordering {
         .cmp(&product(packed_original(a, x), y.total_bytes))
 }
 
-/// The tools that train, measured on the measure split of the subset: ratio and ratio against
+/// The tools that train, measured on the measure split of a test set: ratio and ratio against
 /// the baseline in each mode, and the training time.
 fn measure_split(merged: &Merged) -> String {
     let split = merged.split;
@@ -275,29 +376,15 @@ fn measure_split(merged: &Merged) -> String {
     if table.is_empty() {
         return String::new();
     }
+    let testset = table::cell(merged.testset);
     format!(
-        "\n**Trained dictionaries (measure split of the subset)**\n\nTools that train are trained \
-         on {} files of the subset ({} MB) and measured on the other {} files ({} MB); the \
-         dictionary counts in the size.\n\n{table}",
+        "\n**Trained dictionaries (measure split of `{testset}`)**\n\nTools that train are \
+         trained on {} files of `{testset}` ({} MB) and measured on the other {} files ({} MB); \
+         the dictionary counts in the size.\n\n{table}",
         split.train_files,
         table::tenths(split.train_bytes, 1_000_000),
         split.measure_files,
         table::tenths(split.measure_bytes, 1_000_000),
-    )
-}
-
-/// Every tool on all files of the whole test set: ratio and ratio against the baseline in each
-/// mode.
-fn whole_set(merged: &Merged) -> String {
-    let table = by_tool(merged, Files::All);
-    if table.is_empty() {
-        return String::new();
-    }
-    format!(
-        "\n**Whole test set `{}` ({}): {}**\n\n{table}",
-        table::cell(merged.testset),
-        merged.dates.join(", "),
-        files(merged)
     )
 }
 
@@ -372,7 +459,7 @@ fn tool_row(merged: &Merged, tool: &ToolInfo, trains: bool) -> Vec<String> {
     row
 }
 
-/// The search time of every tool with a search on all files of the subset, per mode. Empty when
+/// The search time of every tool with a search on all files of a test set, per mode. Empty when
 /// no tool searched.
 fn search(merged: &Merged) -> String {
     let rows: Vec<Vec<String>> = merged
@@ -403,8 +490,9 @@ fn search(merged: &Merged) -> String {
         return String::new();
     }
     format!(
-        "\nSearch on the packed subset, the same pattern with every tool that searches (its \
+        "\nSearch on the packed `{}`, the same pattern with every tool that searches (its \
          command is in the report):\n\n{}",
+        table::cell(merged.testset),
         table::markdown(&strings(["Tool", "One tar", "File by file"]), &rows)
     )
 }
@@ -450,6 +538,14 @@ fn files(merged: &Merged) -> String {
             split.train_bytes.saturating_add(split.measure_bytes),
             1_000_000
         )
+    )
+}
+
+/// The total bytes of a run in MB with two decimals: `4.51 MB`.
+fn megabytes(numbers: &Measured) -> String {
+    format!(
+        "{} MB",
+        table::hundredths(u128::from(numbers.total_bytes), 1_000_000)
     )
 }
 
@@ -502,8 +598,8 @@ fn failed_row(merged: &Merged, run: &Run, error: &str, cells: usize) -> Vec<Stri
     row
 }
 
-/// A link to the report of every run, oldest first, named by its directory:
-/// `[2026-12-04-public-agents](results/2026-12-04-public-agents/report.md)`.
+/// The test set and a link to the report of every run on it, oldest first, named by its
+/// directory: `` `public-agents` [2026-12-04-public-agents](results/2026-12-04-public-agents/report.md)``.
 fn report_links(merged: &Merged) -> String {
     let links: Vec<String> = merged
         .dirs
@@ -514,47 +610,69 @@ fn report_links(merged: &Merged) -> String {
             format!("[{}]({dir}/report.md)", table::cell(named))
         })
         .collect();
-    links.join(", ")
+    format!("`{}` {}", table::cell(merged.testset), links.join(", "))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// The invented values of the golden report, as the run on the subset and on the whole test
-    /// set, and the block made from them (ADR 0005). When the block changes on purpose, write
+    /// The invented values of the golden reports, each a run on its own test set, and the block
+    /// made from them (ADR 0005). When the block changes on purpose, write
     /// `readme-block.stdout` again (see the top of `tests/golden.rs`) and review the diff.
     use crate::run::Values;
 
     const GOLDEN_VALUES: &str = include_str!("../../tests/golden/report-values.json");
+    const APPENDED_VALUES: &str = include_str!("../../tests/golden/report-appended-values.json");
+    const SPEED_VALUES: &str = include_str!("../../tests/golden/report-speed-values.json");
     const GOLDEN_BLOCK: &str = include_str!("../../tests/golden/readme-block.stdout");
-    const COMMAND: &str = "bench report --readme README.md subset whole";
+    const COMMAND: &str = "bench report --readme README.md subset appended speed";
     /// A later invented run on the same test set, merged with the first one: the block it gives.
     const LATER_VALUES: &str = include_str!("../../tests/golden/report-values-later.json");
     const MERGED_BLOCK: &str = include_str!("../../tests/golden/readme-block-merged.stdout");
-    const MERGED_COMMAND: &str = "bench report --readme README.md subset later whole";
+    const MERGED_COMMAND: &str = "bench report --readme README.md subset later";
 
     fn values() -> Values {
-        serde_json::from_str(GOLDEN_VALUES).expect("the golden values read")
+        read(GOLDEN_VALUES)
     }
 
-    fn render(subset: &Values, whole: &Values) -> String {
-        draw(subset, whole).0
+    fn read(text: &str) -> Values {
+        serde_json::from_str(text).expect("the golden values read")
     }
 
-    /// One run on the subset, one on the whole test set.
-    fn draw(subset: &Values, whole: &Values) -> (String, Vec<Image>) {
-        let merged = |values, dir| Merged::of(&Source { values, dir }, &[]).unwrap();
-        block(COMMAND, &merged(subset, "subset"), &merged(whole, "whole/"))
+    fn render(first: &Values) -> String {
+        draw(first).0
     }
 
-    /// The golden run and the later one on the subset, the golden run on the whole test set.
-    fn draw_merged() -> (String, Vec<Image>) {
-        let (first, later) = (values(), serde_json::from_str(LATER_VALUES).unwrap());
+    /// The block of one run on one test set.
+    fn draw(first: &Values) -> (String, Vec<Image>) {
+        let found = sets(&[Source {
+            values: first,
+            dir: "subset",
+        }])
+        .unwrap();
+        block(COMMAND, &found)
+    }
+
+    /// The block of the golden runs, each on its own test set, the first one as given.
+    fn draw_golden(first: &Values) -> (String, Vec<Image>) {
+        let (appended, speed) = (read(APPENDED_VALUES), read(SPEED_VALUES));
         let source = |values, dir| Source { values, dir };
-        let subset = Merged::of(&source(&first, "subset"), &[source(&later, "later")]).unwrap();
-        let whole = Merged::of(&source(&first, "whole"), &[]).unwrap();
-        block(MERGED_COMMAND, &subset, &whole)
+        let found = sets(&[
+            source(first, "subset"),
+            source(&appended, "appended/"),
+            source(&speed, "speed"),
+        ])
+        .unwrap();
+        block(COMMAND, &found)
+    }
+
+    /// The golden run and the later one on the same test set.
+    fn draw_merged() -> (String, Vec<Image>) {
+        let (first, later) = (values(), read(LATER_VALUES));
+        let source = |values, dir| Source { values, dir };
+        let found = sets(&[source(&first, "subset"), source(&later, "later")]).unwrap();
+        block(MERGED_COMMAND, &found)
     }
 
     /// The block shows the modes tar and per-file; the mode appended has its phrase for the
@@ -595,7 +713,7 @@ mod tests {
                 image.path
             );
         }
-        assert!(!render(&values(), &values()).contains("variants of a prototype"));
+        assert!(!render(&values()).contains("variants of a prototype"));
     }
 
     #[test]
@@ -609,9 +727,8 @@ mod tests {
             }
         }
         let source = |values, dir| Source { values, dir };
-        let subset = Merged::of(&source(&first, "subset"), &[source(&later, "later")]).unwrap();
-        let whole = Merged::of(&source(&first, "whole"), &[]).unwrap();
-        let (block, images) = block(MERGED_COMMAND, &subset, &whole);
+        let found = sets(&[source(&first, "subset"), source(&later, "later")]).unwrap();
+        let (block, images) = block(MERGED_COMMAND, &found);
         assert!(
             block.contains("the ratio of `zstd -19 --long=31`, `zstd -19` on the same files"),
             "{block}"
@@ -628,15 +745,14 @@ mod tests {
 
     #[test]
     fn the_block_holds_every_number() {
-        let values = values();
-        assert_eq!(format!("{}\n", render(&values, &values)), GOLDEN_BLOCK);
+        let (block, _) = draw_golden(&values());
+        assert_eq!(format!("{block}\n"), GOLDEN_BLOCK);
     }
 
     #[test]
     fn the_charts_are_the_golden_ones() {
         let golden = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/golden/readme-img");
-        let values = values();
-        let (block, images) = draw(&values, &values);
+        let (block, images) = draw_golden(&values());
         let paths: Vec<&str> = images.iter().map(|image| image.path.as_str()).collect();
         let charts = [
             "bench-size-tar",
@@ -707,15 +823,17 @@ mod tests {
     }
 
     #[test]
-    fn another_machine_for_the_whole_test_set_is_named() {
-        let subset = values();
-        let mut whole = values();
-        whole.machine.cpu = None;
-        whole.machine.logical_cores = 2;
-        let block = render(&subset, &whole);
+    fn a_test_set_on_another_machine_is_named() {
+        let first = values();
+        let mut other = read(APPENDED_VALUES);
+        other.machine.cpu = None;
+        other.machine.logical_cores = 2;
+        let source = |values, dir| Source { values, dir };
+        let found = sets(&[source(&first, "subset"), source(&other, "other")]).unwrap();
+        let (block, _) = block(COMMAND, &found);
         assert!(
             block.contains(
-                "on Invented CPU @ 2.0 GHz (4 logical cores) (the whole test set on an unknown \
+                "on Invented CPU @ 2.0 GHz (4 logical cores) (`invented-appended` on an unknown \
                  CPU (2 logical cores)), one thread per tool."
             ),
             "{block}"
@@ -747,17 +865,10 @@ mod tests {
                 };
             }
         }
-        let block = render(&values, &values);
-        let failed = [
-            "xz -9e",
-            "",
-            "",
-            "",
-            "",
-            "",
-            "",
-            "failed: pack: ended with exit status: 1",
-        ];
+        let block = render(&values);
+        let mut failed = vec!["xz -9e"];
+        failed.extend([""; 8]);
+        failed.push("failed: pack: ended with exit status: 1");
         let found = rows(&block);
         assert_eq!(
             found.iter().filter(|row| **row == failed).count(),
@@ -768,14 +879,8 @@ mod tests {
             block.contains("| failed: pack: ended with exit status: 1 |\n\n"),
             "not last: {block}"
         );
-        let whole = ["xz -9e", "failed", "", "failed", ""];
-        assert!(found.contains(&whole.to_vec()), "{block}");
-        assert!(
-            block.contains(" failed |         |\n\n</details>"),
-            "not last: {block}"
-        );
         // A run without numbers has no bar.
-        let (_, images) = draw(&values, &values);
+        let (_, images) = draw(&values);
         assert_eq!(images.len(), 8);
         for image in images {
             assert!(!image.svg.contains("xz -9e"), "{}", image.path);
@@ -786,7 +891,7 @@ mod tests {
     fn without_a_measured_baseline_the_comparison_is_empty() {
         let mut values = values();
         values.runs.retain(|run| run.tool != "zstd -19 --long=31");
-        let (block, images) = draw(&values, &values);
+        let (block, images) = draw(&values);
         assert!(!block.contains("In short"), "{block}");
         // Without a baseline, no size chart; time and memory stay.
         let paths: Vec<&str> = images.iter().map(|image| image.path.as_str()).collect();
@@ -804,10 +909,16 @@ mod tests {
             block.contains("src=\"docs/img/bench-pack-time-light.svg\" width=\"49%\""),
             "{block}"
         );
-        let xz = [
-            "xz -9e", "0.10 MB", "10.5×", "", "31.5 s", "1.8 s", "47 MiB", "✅",
-        ];
-        assert!(rows(&block).contains(&xz.to_vec()), "{block}");
+        // No ratio against the baseline and no tier without it.
+        let xz = rows(&block)
+            .into_iter()
+            .find(|row| row.first() == Some(&"xz -9e"));
+        let cells = xz.unwrap_or_default();
+        assert_eq!(
+            cells.get(..4),
+            Some(&["xz -9e", "0.08 MB", "12.5×", ""][..])
+        );
+        assert_eq!(cells.get(7..), Some(&["-", "94 MiB", "✅"][..]));
     }
 
     #[test]
@@ -815,7 +926,7 @@ mod tests {
         let mut values = values();
         values.tools.clear();
         values.runs.clear();
-        let (block, images) = draw(&values, &values);
+        let (block, images) = draw(&values);
         assert_eq!(images, []);
         assert!(
             block.contains("the ratio of `none` on the same files in the same run"),
@@ -825,13 +936,48 @@ mod tests {
             "The charts show",
             "<picture>",
             "In short",
-            "Subset",
+            "packed as one tar",
+            "file by file**",
+            "appended to an archive one file",
             "Trained dictionaries",
-            "Whole test set",
-            "Search on the packed subset",
+            "Search on the packed",
         ] {
             assert!(!block.contains(gone), "{gone}: {block}");
         }
+    }
+
+    #[test]
+    fn without_runs_the_block_has_only_its_frame() {
+        let (block, images) = block(COMMAND, &[]);
+        assert_eq!(images, []);
+        assert!(
+            block.contains("Measured with `bench run` on no machine, no tools."),
+            "{block}"
+        );
+        assert!(
+            block.contains(
+                "</details>\n\nFull reports with versions, training times and every column: .\n"
+            ),
+            "{block}"
+        );
+    }
+
+    #[test]
+    fn a_tool_without_a_run_in_a_mode_has_empty_cells() {
+        let tool = "zstd -19 --long=31 -D 110 KiB";
+        let mut values = values();
+        values
+            .runs
+            .retain(|run| run.tool != tool || run.mode != Mode::PerFile);
+        let block = render(&values);
+        let row = rows(&block)
+            .into_iter()
+            .find(|row| row.first() == Some(&tool));
+        let cells = row.unwrap_or_default();
+        assert_eq!(
+            cells.get(1..),
+            Some(&["10.0×", "1.25", "", "", "12.5 s"][..])
+        );
     }
 
     #[test]
@@ -840,7 +986,7 @@ mod tests {
         values
             .runs
             .retain(|run| run.tool != "bench proto, zstd -19 per stream");
-        assert!(!render(&values, &values).contains("In short"));
+        assert!(!render(&values).contains("In short"));
     }
 
     #[test]
