@@ -1,0 +1,226 @@
+{
+  "format": 1,
+  "testset": "public-agents-screens",
+  "date": "2026-12-07",
+  "machine": {
+    "cpu": "Intel(R) Core(TM) Ultra 9 285K",
+    "logical_cores": 24,
+    "memory_kib": 46232484
+  },
+  "split": {
+    "seed": "agentar-split-1",
+    "measure_percent": 20,
+    "train_files": 109,
+    "train_bytes": 459083733,
+    "measure_files": 28,
+    "measure_bytes": 144387621
+  },
+  "inputs_changed": 0,
+  "tools": [
+    {
+      "name": "zstd -19 --long=31",
+      "version": "1.6.0",
+      "bit_exact": "yes",
+      "threads": 1,
+      "files": "all",
+      "modes": [
+        "per-file"
+      ],
+      "train": null,
+      "pack": "zstd -q -19 --long=31 -T\"$THREADS\" \"$IN\" -o \"$OUT\"",
+      "unpack": "zstd -q -d --long=31 \"$IN\" -o \"$OUT\"",
+      "search": "rm -f \"$OUT.failed\"; { zstd -q -d -c --long=31 \"$IN\" || : > \"$OUT.failed\"; } | { grep -F -c error; test $? -le 1; } > \"$OUT\" && test ! -e \"$OUT.failed\""
+    },
+    {
+      "name": "brotli -q 11 --large_window=30",
+      "version": "brotli 1.1.0",
+      "bit_exact": "yes",
+      "threads": 1,
+      "files": "all",
+      "modes": [
+        "per-file"
+      ],
+      "train": null,
+      "pack": "brotli -c -q 11 --large_window=30 \"$IN\" > \"$OUT\"",
+      "unpack": "brotli -d -c \"$IN\" > \"$OUT\"",
+      "search": null
+    }
+  ],
+  "runs": [
+    {
+      "tool": "zstd -19 --long=31",
+      "mode": "per-file",
+      "files": "all",
+      "file_count": 137,
+      "original_bytes": 603471354,
+      "threads": 1,
+      "packed_bytes": 255801988,
+      "dictionary_bytes": 0,
+      "total_bytes": 255801988,
+      "train_seconds": null,
+      "train_peak_kib": null,
+      "pack_seconds": 232.080516137,
+      "pack_peak_kib": 266572,
+      "unpack_seconds": 2.102056139,
+      "unpack_peak_kib": 73424,
+      "search_seconds": 2.656256886,
+      "search_peak_kib": 73556,
+      "search_count": 7364,
+      "files_identical": 137,
+      "files_json_equal": 0,
+      "files_failed": 0,
+      "failed_bytes": 0,
+      "failure": null
+    },
+    {
+      "tool": "brotli -q 11 --large_window=30",
+      "mode": "per-file",
+      "files": "all",
+      "file_count": 137,
+      "original_bytes": 603471354,
+      "threads": 1,
+      "packed_bytes": 251312693,
+      "dictionary_bytes": 0,
+      "total_bytes": 251312693,
+      "train_seconds": null,
+      "train_peak_kib": null,
+      "pack_seconds": 1079.82183814,
+      "pack_peak_kib": 655364,
+      "unpack_seconds": 4.066884718,
+      "unpack_peak_kib": 130144,
+      "search_seconds": null,
+      "search_peak_kib": null,
+      "search_count": null,
+      "files_identical": 137,
+      "files_json_equal": 0,
+      "files_failed": 0,
+      "failed_bytes": 0,
+      "failure": null
+    }
+  ],
+  "proto": {
+    "files": 137,
+    "files_bit_exact": 137,
+    "lines": 52410,
+    "fallback_lines": 0,
+    "value_streams": 44106,
+    "bytes": 603471354,
+    "skeleton_bytes": 30321069,
+    "value_bytes": 18291835,
+    "fallback_bytes": 0,
+    "timestamps": 49380,
+    "uuids": 139328,
+    "code_bytes": 2318256,
+    "code_saved_bytes": 4070630,
+    "long_strings": 153419,
+    "stored_strings": 93160,
+    "store_bytes": 422837725,
+    "dedup_saved_bytes": 129047477,
+    "base64_strings": 7655,
+    "base64_bytes": 315552486,
+    "base64_binary_bytes": 236656717,
+    "base64_png": 549,
+    "base64_jpeg": 167,
+    "base64_gif": 0,
+    "base64_webp": 0
+  },
+  "images": {
+    "all": {
+      "strings": 1261,
+      "bytes": 393849910
+    },
+    "measure": {
+      "strings": 471,
+      "bytes": 116156815
+    }
+  },
+  "runs_without_images": [
+    {
+      "tool": "zstd -19 --long=31",
+      "mode": "per-file",
+      "files": "all",
+      "file_count": 137,
+      "original_bytes": 209621444,
+      "threads": 1,
+      "packed_bytes": 45611482,
+      "dictionary_bytes": 0,
+      "total_bytes": 45611482,
+      "train_seconds": null,
+      "train_peak_kib": null,
+      "pack_seconds": 69.795702705,
+      "pack_peak_kib": 98900,
+      "unpack_seconds": 0.904258341,
+      "unpack_peak_kib": 12004,
+      "search_seconds": 1.152015019,
+      "search_peak_kib": 12772,
+      "search_count": 7364,
+      "files_identical": 137,
+      "files_json_equal": 0,
+      "files_failed": 0,
+      "failed_bytes": 0,
+      "failure": null
+    },
+    {
+      "tool": "brotli -q 11 --large_window=30",
+      "mode": "per-file",
+      "files": "all",
+      "file_count": 137,
+      "original_bytes": 209621444,
+      "threads": 1,
+      "packed_bytes": 43203383,
+      "dictionary_bytes": 0,
+      "total_bytes": 43203383,
+      "train_seconds": null,
+      "train_peak_kib": null,
+      "pack_seconds": 269.36097325,
+      "pack_peak_kib": 109676,
+      "unpack_seconds": 1.376745948,
+      "unpack_peak_kib": 11240,
+      "search_seconds": null,
+      "search_peak_kib": null,
+      "search_count": null,
+      "files_identical": 137,
+      "files_json_equal": 0,
+      "files_failed": 0,
+      "failed_bytes": 0,
+      "failure": null
+    }
+  ],
+  "opaque_base64": {
+    "all": {
+      "strings": 7103,
+      "bytes": 24051804
+    },
+    "measure": {
+      "strings": 1015,
+      "bytes": 4115040
+    },
+    "runs": [
+      {
+        "tool": "zstd -19 --long=31",
+        "mode": "per-file",
+        "files": "all",
+        "file_count": 137,
+        "original_bytes": 185569640,
+        "threads": 1,
+        "packed_bytes": 27971156,
+        "dictionary_bytes": 0,
+        "total_bytes": 27971156,
+        "train_seconds": null,
+        "train_peak_kib": null,
+        "pack_seconds": 59.661941554,
+        "pack_peak_kib": 98184,
+        "unpack_seconds": 0.906510809,
+        "unpack_peak_kib": 11100,
+        "search_seconds": 1.065718335,
+        "search_peak_kib": 11200,
+        "search_count": 7364,
+        "files_identical": 137,
+        "files_json_equal": 0,
+        "files_failed": 0,
+        "failed_bytes": 0,
+        "failure": null
+      }
+    ]
+  }
+}
