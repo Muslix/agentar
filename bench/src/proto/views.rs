@@ -141,7 +141,13 @@ struct Run {
 /// and separator code of its first number, and its number of lines. Checks that [`join`] gives
 /// `value` back; otherwise appends `value` as it is and no runs.
 pub fn cut(value: &[u8], text: &mut Vec<u8>, runs: &mut Vec<u8>) {
-    let (stripped, described) = checked(value, strip(value, &find(value)));
+    let found = find(value);
+    if found.is_empty() {
+        text.extend_from_slice(value);
+        runs.push(0);
+        return;
+    }
+    let (stripped, described) = checked(value, strip(value, &found));
     text.extend_from_slice(&stripped);
     runs.extend_from_slice(&described);
 }

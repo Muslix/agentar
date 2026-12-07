@@ -274,9 +274,10 @@ mod tests {
         }
     }
 
-    /// The list of the speed points on the subset (LP-70, LP-72): zstd at levels 19, 3 and 9,
-    /// bsc and prototype 1, each entry as the built-in list has it, the baseline first; then
-    /// prototype 1 with its streams at zstd levels 3 and 9, as its entry with `--level`.
+    /// The list of the speed points on the subset (LP-70, LP-72, LP-77): zstd at levels 19, 3
+    /// and 9, bsc and prototype 1, each entry as the built-in list has it, the baseline first;
+    /// then prototype 1 with its streams at zstd levels 3 and 9, as its entry with `--level`;
+    /// then prototype 1 with the line numbers of file views taken out, at levels 19 and 9.
     #[test]
     fn the_speed_list_takes_its_entries_from_the_built_in_list() {
         let built_in = parse(BUILT_IN).expect("valid");
@@ -295,6 +296,8 @@ mod tests {
                 "bench proto, zstd -19 per stream",
                 "bench proto, zstd -3 per stream",
                 "bench proto, zstd -9 per stream",
+                "bench proto, zstd -19 per stream, line numbers out",
+                "bench proto, zstd -9 per stream, line numbers out",
             ]
         );
         let (listed, levels) = speed.split_at(5);
@@ -302,16 +305,29 @@ mod tests {
             assert!(built_in.contains(tool), "{}", tool.name);
         }
         let prototype = &listed[4];
-        for (tool, level) in levels.iter().zip([3, 9]) {
+        let transformed = [
+            (19, "", " --transforms line-numbers"),
+            (9, " --level 9", " --transforms line-numbers"),
+        ];
+        let options = [(3, " --level 3", ""), (9, " --level 9", "")]
+            .into_iter()
+            .chain(transformed);
+        for (tool, (level, set, transforms)) in levels.iter().zip(options) {
             let mut expected = prototype.clone();
-            expected.name = format!("bench proto, zstd -{level} per stream");
+            let out = if transforms.is_empty() {
+                ""
+            } else {
+                ", line numbers out"
+            };
+            expected.name = format!("bench proto, zstd -{level} per stream{out}");
             expected.pack = prototype.pack.replace(
                 "--prototype fields-zstd ",
-                &format!("--prototype fields-zstd --level {level} "),
+                &format!("--prototype fields-zstd{set}{transforms} "),
             );
             assert_ne!(expected.pack, prototype.pack);
             assert_eq!(*tool, expected);
         }
+        assert_eq!(levels.len(), 4);
     }
 
     #[test]

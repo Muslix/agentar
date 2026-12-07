@@ -144,8 +144,10 @@ stored strings, a whole value or an image inside a longer string, in either alph
 without padding, `\/` or line breaks, counts before and after decoding and per image format
 ([ADR 0037](adr/0037-base64-block-forms-and-images-inside-strings.md)). The line number block
 (`bench/src/proto/views.rs`) takes the numbers of file views (`cat -n` and the forms of agent
-file reads) out of a long string and puts them back byte for byte; it is not part of a
-prototype yet ([ADR 0041](adr/0041-line-numbers-of-file-views-taken-out-before-packing.md)).
+file reads) out of a long string and puts them back byte for byte; prototype 1 uses it on
+every long string of its store with `bench proto pack --transforms line-numbers`, the
+descriptions in a stream of their own and the packed file with a magic of its own
+([ADR 0041](adr/0041-line-numbers-of-file-views-taken-out-before-packing.md)).
 
 `bench proto pack`, `unpack` and `train` run a prototype, named by `--prototype`, as a packer
 that `bench run` measures next to the other tools. Every prototype implements one trait

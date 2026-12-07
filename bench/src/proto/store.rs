@@ -10,7 +10,7 @@ use std::collections::hash_map::Entry;
 
 use super::delta::{self, Earlier};
 use super::timings::{Step, Timer};
-use super::{base64, bytes};
+use super::{base64, bytes, views};
 use crate::images::Format;
 use crate::minhash::{self, Index};
 
@@ -142,6 +142,23 @@ impl Store {
         (streams.text, streams.binary)
     }
 
+    /// The store as three streams to keep, as [`Self::encode`] writes them from every entry
+    /// without the line numbers of its file views; `lines` holds per entry the description of
+    /// the runs of numbers taken out ([`views::cut`], ADR 0041), one byte 0 for an entry without.
+    pub fn encode_lines(&self) -> (Vec<u8>, Vec<u8>, Vec<u8>) {
+        let mut streams = Encoded::default();
+        let mut lines = Vec::new();
+        let mut stripped = Vec::new();
+        for entry in &self.entries {
+            stripped.clear();
+            views::cut(entry, &mut stripped, &mut lines);
+            if !streams.push_base64(&stripped) {
+                streams.push_text(&stripped, None);
+            }
+        }
+        (streams.text, streams.binary, lines)
+    }
+
     /// The store as three streams to keep, as [`Self::encode`], but an entry without base64
     /// that is close to an earlier one is [`DELTA`] and the bytes its delta inserts in `text`;
     /// `copies` holds per delta how many entries back its earlier entry is, then its copies
@@ -164,20 +181,33 @@ impl Store {
     /// each entry read back, its base64 encoded again, as [`Step::Base64`], and found by its
     /// BLAKE3 as [`Step::Store`].
     pub fn decode(text: &[u8], binary: &[u8], timer: &mut Timer) -> Option<Self> {
-        Self::decode_timed(text, binary, &[], timer)
+        Self::decode_timed(text, binary, &[], None, timer)
+    }
+
+    /// The store that [`Self::encode_lines`] wrote, `None` when a stream is broken; timed as
+    /// [`Self::decode`] says, the line numbers put back as part of [`Step::Base64`].
+    pub fn decode_lines(
+        text: &[u8],
+        binary: &[u8],
+        lines: &[u8],
+        timer: &mut Timer,
+    ) -> Option<Self> {
+        Self::decode_timed(text, binary, &[], Some(lines), timer)
     }
 
     /// The store that [`Self::encode_deltas`] wrote, `None` when a stream is broken or a delta
     /// refers to no earlier entry.
     pub fn decode_deltas(text: &[u8], binary: &[u8], copies: &[u8]) -> Option<Self> {
-        Self::decode_timed(text, binary, copies, &mut Timer::off())
+        Self::decode_timed(text, binary, copies, None, &mut Timer::off())
     }
 
-    /// The store that [`Self::encode_deltas`] wrote, timed as [`Self::decode`] says.
+    /// The store that [`Self::encode_deltas`] or, with `lines`, [`Self::encode_lines`] wrote,
+    /// timed as [`Self::decode`] says.
     fn decode_timed(
         text: &[u8],
         mut binary: &[u8],
         mut copies: &[u8],
+        mut lines: Option<&[u8]>,
         timer: &mut Timer,
     ) -> Option<Self> {
         let mut store = Self::default();
@@ -193,6 +223,10 @@ impl Store {
                 }
                 _ => entry.to_vec(),
             };
+            let entry = match &mut lines {
+                Some(runs) => views::join(&entry, runs)?,
+                None => entry,
+            };
             timer.lap(Step::Base64);
             store
                 .numbers
@@ -200,7 +234,8 @@ impl Store {
             store.entries.push(entry);
             timer.lap(Step::Store);
         }
-        (binary.is_empty() && copies.is_empty()).then_some(store)
+        let rest = lines.unwrap_or_default();
+        (binary.is_empty() && copies.is_empty() && rest.is_empty()).then_some(store)
     }
 }
 
@@ -509,6 +544,41 @@ mod tests {
                 Store::decode(text, binary, &mut Timer::off()),
                 None,
                 "{text:?} {binary:?}"
+            );
+        }
+    }
+
+    /// With line numbers taken out, an entry with base64 keeps it as binary too, an entry
+    /// without numbers is described by one byte 0, and the store comes back; a description
+    /// that is broken, missing or left over is refused.
+    #[test]
+    fn line_numbers_are_taken_out_of_every_entry_and_put_back() {
+        let view: Vec<String> = (1..=4)
+            .map(|line| format!("{line}\\tline {line} of a file"))
+            .collect();
+        let view = quoted(view.join("\\n").as_bytes());
+        let image = format!(
+            "\"{}\\n1\\tA\\n2\\tB\\n3\\tC\"",
+            "iVBORw0KGgoAAAAN".repeat(70)
+        );
+        let store = store_of(&[view, quoted(&letters(80, 1)), image.into_bytes()]);
+        let (text, binary, lines) = store.encode_lines();
+        assert_eq!(lines[0], 1);
+        assert_eq!(
+            text.split(|&byte| byte == b'\n').nth(1),
+            Some(&quoted(&letters(80, 1))[..])
+        );
+        assert_eq!(text.split(|&byte| byte == b'\n').nth(2).unwrap()[0], BASE64);
+        assert_ne!(binary, Vec::<u8>::new());
+        let back = Store::decode_lines(&text, &binary, &lines, &mut Timer::off()).unwrap();
+        assert_eq!(back, store);
+        let mut longer = lines.clone();
+        longer.push(0);
+        for lines in [&lines[..lines.len().saturating_sub(1)], &longer, b"\x09"] {
+            assert_eq!(
+                Store::decode_lines(&text, &binary, lines, &mut Timer::off()),
+                None,
+                "{lines:?}"
             );
         }
     }

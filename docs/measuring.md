@@ -108,11 +108,20 @@ each prototype is also compared with the smallest tool of the bar that packs at 
 ([ADR 0001](adr/0001-measure-before-building.md#addendum-2026-12-06-speed-read-and-archive-tier-archive-scenario),
 rule 2). On the subset they are measured with bsc and prototype 1, which is there also with
 its streams at zstd levels 3 and 9 (`bench proto, zstd -3 per stream` and `-9`, see
-[Prototype](#prototype)), as
+[Prototype](#prototype)) and with the line numbers of file views taken out at levels 19 and 9
+(`bench proto, zstd -19 per stream, line numbers out` and `-9`), as
 [`results/tools-public-agents-subset-speed.json`](../results/tools-public-agents-subset-speed.json)
-(about 2 minutes, [report](../results/2026-12-06-public-agents-subset-speed-levels/report.md);
-the first run, before the two prototype entries:
-[report](../results/2026-12-06-public-agents-subset-speed/report.md)).
+(about 3 minutes, [report](../results/2026-12-07-public-agents-subset-line-numbers/report.md),
+and per source on the subset's files of
+[claude-code-mimo](../results/2026-12-07-public-agents-subset-claude-code-mimo/report.md) and
+[openhands-swe-bench-lite](../results/2026-12-07-public-agents-subset-openhands-swe-bench-lite/report.md);
+before the line numbers:
+[report](../results/2026-12-06-public-agents-subset-speed-levels/report.md);
+the first run, before the two prototype entries at other levels:
+[report](../results/2026-12-06-public-agents-subset-speed/report.md)). A set of one source of the
+subset is its directory linked under its own name, for example
+`mkdir testdata/public-agents-subset-claude-code-mimo && cp -al testdata/public-agents-subset/claude-code-mimo testdata/public-agents-subset-claude-code-mimo/`,
+then `scripts/bench-image.sh --run public-agents-subset-claude-code-mimo --tools results/tools-public-agents-subset-speed.json`.
 
 OpenZL's trained compressor (`$DICT.zli`) is only needed to pack, so the `lz` entry writes an
 empty `$DICT` and its dictionary counts 0 bytes. Its training runs on one thread for at most
@@ -371,8 +380,8 @@ measured nothing again ([results](../results/2026-12-07-public-agents-subset-opa
 
 Every prototype packs through one interface
 ([ADR 0025](adr/0025-one-interface-for-the-prototypes-and-their-bytes-per-stream.md)):
-`bench proto pack --prototype NAME [--dict FILE] [--level N] [--streams FILE] [--timings FILE] IN
-OUT`, `bench proto unpack --prototype NAME [--dict FILE] [--timings FILE] IN OUT` and
+`bench proto pack --prototype NAME [--dict FILE] [--level N] [--transforms line-numbers]
+[--streams FILE] [--timings FILE] IN OUT`, `bench proto unpack --prototype NAME [--dict FILE] [--timings FILE] IN OUT` and
 `bench proto train --prototype NAME SAMPLES DICT`; `bench proto pack --help` lists the names.
 With `--streams`, pack writes its packed bytes per kind of stream as JSON; the built-in entries
 pass `$STREAMS`, so their runs in `values.json` have them (see `streams` below). `--timings`
@@ -407,6 +416,19 @@ unpacks it again to compare, so the pack time of a low level stays well above th
 at the same level. `fields-delta` and `fields-lz` take `--level` too (for `fields-lz` only its
 zstd candidates; LZMA2 and brotli keep their settings); `fields-cm` has no zstd frames and
 refuses it.
+
+`bench proto pack --transforms line-numbers`, prototype 1 only, takes the line numbers of file
+views out of every long string of the store before its base64 is decoded and before zstd: runs
+of at least three lines that start with consecutive numbers as `cat -n` or the file reads of
+coding agents write them
+([ADR 0041](adr/0041-line-numbers-of-file-views-taken-out-before-packing.md)). A file shown
+with numbers is then the same text as the file shown without. What puts the numbers back is a
+stream of its own after the two of the store, counted as `line_numbers`; it costs one byte per
+long string without numbers. The packed file starts with a magic of its own
+(`agentar-lines-1`), so `bench proto unpack --prototype fields-zstd` reads it without an option
+and the other prototypes refuse it; they refuse `--transforms` as well. Its pack and unpack
+times include taking the numbers out (with the probe that puts them back) and putting them back;
+`--timings` counts that as part of `base64`.
 
 Prototype A, `fields-delta`, packs as prototype 1, but keeps a long string close to an earlier
 one as a delta against it ([ADR 0029](adr/0029-near-duplicate-long-strings-as-deltas.md)): the
@@ -457,13 +479,13 @@ total, then `total_seconds`, `clock_reads` and `clock_seconds`. Other prototypes
 | `codes` | every value that is no long string tried as a UUID or timestamp, and coded when it is one |
 | `store` | every long string found again by its BLAKE3 and replaced by a reference |
 | `checksum` | the BLAKE3 of the whole text |
-| `base64` | the store written as its streams: every entry searched for base64, which is decoded |
+| `base64` | the store written as its streams: every entry searched for base64, which is decoded; with `--transforms line-numbers` its line numbers taken out first |
 | `compress` | the index built and every frame compressed with zstd |
 | `check` | the packed bytes unpacked again in memory and compared with the input |
 | `write` | writing the packed file (and `--streams`) |
 
 Unpacking has the counterparts: `read`, `decompress` (every zstd frame), `base64` (the entries
-of the store read back, base64 encoded again), `store` (every entry hashed with BLAKE3 into the
+of the store read back, base64 encoded again, line numbers put back), `store` (every entry hashed with BLAKE3 into the
 lookup of the store), `join` (the index read, every skeleton filled with its values, those
 without a code taken from the store or as written, the files cut out and the tar put together),
 `codes` (every UUID and timestamp decoded), `checksum` and `write`. Prototype 1 keeps no
@@ -585,7 +607,7 @@ made from it: [`run-values.md`](../bench/tests/golden/run-values.md). The layout
 | `files_failed`, `failed_bytes` | per-file mode: files whose packing or unpacking failed, and their bytes; sizes, times and searches leave them out |
 | `failure` | the first of those failures (`pack` or `unpack`, and why), `null` without one |
 | `error` | instead of the numbers, when a step failed: `version`, `train`, `tar`, `pack`, `unpack` or `search`, and why |
-| `streams` | only for a pack that wrote them to `$STREAMS`: the packed bytes per kind of stream, `skeleton`, `values`, `store` (long strings), `codes`, `fallback`, `tar` (the tar frame) and `index`, each with its framing, summed over the files; they add up to `packed_bytes` |
+| `streams` | only for a pack that wrote them to `$STREAMS`: the packed bytes per kind of stream, `skeleton`, `values`, `store` (long strings), `codes`, `fallback`, `tar` (the tar frame), `index` and, only when not 0, `line_numbers` (what puts back the line numbers of `--transforms line-numbers`), each with its framing, summed over the files; they add up to `packed_bytes` |
 
 `images` holds the base64 images ([Base64 images](#base64-images)) of all files (`all`) and of
 the measure split (`measure`), each as `strings` and `bytes` (absent in an older `values.json`).

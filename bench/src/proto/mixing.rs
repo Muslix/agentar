@@ -221,7 +221,7 @@ mod tests {
         let archive = tar(&FIXTURES);
         let packed = pack(&archive, FULL).unwrap();
         assert!(packed.bytes.len() < archive.len() / 4);
-        let [skeleton, values, store, codes, _, tar_bytes, index] = packed.streams.list();
+        let [skeleton, values, store, codes, _, tar_bytes, index, _] = packed.streams.list();
         assert!(
             [skeleton, values, store, codes, tar_bytes, index]
                 .iter()

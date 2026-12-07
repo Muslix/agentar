@@ -58,16 +58,38 @@ pub enum Name {
     CmOrders,
 }
 
+/// A reversible transform of the long strings before packing, by the name `--transforms`
+/// takes; only prototype 1 takes one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+pub enum Transform {
+    /// The line numbers of file views out, described in a stream of their own (ADR 0041)
+    #[value(name = "line-numbers")]
+    LineNumbers,
+}
+
 impl Name {
     /// The prototype of this name.
     pub fn prototype(self) -> &'static dyn Prototype {
         match self {
-            Self::Zstd => &FieldsZstd,
+            Self::Zstd => &FieldsZstd(Variant::Whole),
             Self::Delta => &FieldsDelta,
             Self::Lz => &FieldsLz,
             Self::Cm => &FieldsCm(mixing::FULL),
             Self::CmSmall => &FieldsCm(mixing::SMALL),
             Self::CmOrders => &FieldsCm(mixing::ORDERS),
+        }
+    }
+
+    /// The prototype of this name with `transforms` before packing; an error when there are
+    /// some for another prototype than prototype 1.
+    pub fn with(self, transforms: &[Transform]) -> io::Result<&'static dyn Prototype> {
+        match (self, transforms) {
+            (_, []) => Ok(self.prototype()),
+            (Self::Zstd, [Transform::LineNumbers, ..]) => Ok(&FieldsZstd(Variant::Lines)),
+            _ => Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "only prototype 1 (fields-zstd) takes transforms",
+            )),
         }
     }
 }
@@ -98,6 +120,15 @@ pub struct StreamBytes {
     pub tar: u64,
     /// The start of the packed file and its index: the files, their lines and the streams.
     pub index: u64,
+    /// The descriptions of the line numbers taken out of file views in the store; left out of
+    /// the JSON when there are none, as for every prototype without `--transforms`.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub line_numbers: u64,
+}
+
+/// Whether `value` is the default (0 bytes), for a kind left out of the JSON then.
+fn is_default<T: Default + PartialEq>(value: &T) -> bool {
+    *value == T::default()
 }
 
 /// A kind of stream, a field of [`StreamBytes`].
@@ -110,6 +141,7 @@ pub enum Kind {
     Fallback,
     Tar,
     Index,
+    LineNumbers,
 }
 
 impl StreamBytes {
@@ -123,6 +155,7 @@ impl StreamBytes {
             Kind::Fallback => &mut self.fallback,
             Kind::Tar => &mut self.tar,
             Kind::Index => &mut self.index,
+            Kind::LineNumbers => &mut self.line_numbers,
         };
         *slot = slot.saturating_add(u64::try_from(bytes).unwrap_or(u64::MAX));
     }
@@ -137,7 +170,7 @@ impl StreamBytes {
     }
 
     /// Every kind, in the order of the fields.
-    pub fn list(self) -> [u64; 7] {
+    pub fn list(self) -> [u64; 8] {
         [
             self.skeleton,
             self.values,
@@ -146,6 +179,7 @@ impl StreamBytes {
             self.fallback,
             self.tar,
             self.index,
+            self.line_numbers,
         ]
     }
 
@@ -154,7 +188,7 @@ impl StreamBytes {
         self.list().into_iter().fold(0, u64::saturating_add)
     }
 
-    fn slots(&mut self) -> [&mut u64; 7] {
+    fn slots(&mut self) -> [&mut u64; 8] {
         [
             &mut self.skeleton,
             &mut self.values,
@@ -163,17 +197,26 @@ impl StreamBytes {
             &mut self.fallback,
             &mut self.tar,
             &mut self.index,
+            &mut self.line_numbers,
         ]
     }
 }
 
 /// The names of the kinds as in `values.json`, in the order of [`StreamBytes::list`].
-pub const KINDS: [&str; 7] = [
-    "skeleton", "values", "store", "codes", "fallback", "tar", "index",
+pub const KINDS: [&str; 8] = [
+    "skeleton",
+    "values",
+    "store",
+    "codes",
+    "fallback",
+    "tar",
+    "index",
+    "line_numbers",
 ];
 
-/// Prototype 1 (ADR 0020).
-struct FieldsZstd;
+/// Prototype 1 (ADR 0020), packing as its variant says: [`Variant::Whole`], or
+/// [`Variant::Lines`] with `--transforms line-numbers` (ADR 0041).
+struct FieldsZstd(Variant);
 
 impl Prototype for FieldsZstd {
     fn pack(
@@ -184,15 +227,16 @@ impl Prototype for FieldsZstd {
         timer: &mut Timer,
     ) -> io::Result<Packed> {
         let level = level.unwrap_or(pack::LEVEL);
-        pack::pack_timed(input, dict, Variant::Whole, level, timer)
+        pack::pack_timed(input, dict, self.0, level, timer)
     }
 
+    /// Unpacks either variant, the one its magic names.
     fn unpack(&self, packed: &[u8], dict: &[u8], timer: &mut Timer) -> io::Result<Vec<u8>> {
-        pack::unpack_timed(packed, dict, Variant::Whole, timer)
+        pack::unpack_timed(packed, dict, Variant::of_prototype_1(packed), timer)
     }
 
     fn train(&self, samples: &[Vec<u8>]) -> Vec<u8> {
-        pack::train(samples, Variant::Whole)
+        pack::train(samples, self.0)
     }
 }
 
@@ -303,13 +347,14 @@ mod tests {
             Kind::Fallback,
             Kind::Tar,
             Kind::Index,
+            Kind::LineNumbers,
         ];
         for (bytes, kind) in (1..).zip(kinds) {
             one.add(kind, bytes);
         }
-        assert_eq!(one.list(), [1, 2, 3, 4, 5, 6, 7]);
-        assert_eq!(one.and(one).list(), [2, 4, 6, 8, 10, 12, 14]);
-        assert_eq!(one.total(), 28);
+        assert_eq!(one.list(), [1, 2, 3, 4, 5, 6, 7, 8]);
+        assert_eq!(one.and(one).list(), [2, 4, 6, 8, 10, 12, 14, 16]);
+        assert_eq!(one.total(), 36);
         let fields: Vec<String> = KINDS
             .iter()
             .zip(one.list())
@@ -318,6 +363,50 @@ mod tests {
         let json = format!("{{{}}}", fields.join(","));
         assert_eq!(serde_json::to_string(&one).unwrap(), json);
         assert_eq!(serde_json::from_str::<StreamBytes>(&json).unwrap(), one);
+        // Without line numbers, the JSON is that of the seven kinds before them.
+        one.line_numbers = 0;
+        let json = json.replace(",\"line_numbers\":8", "");
+        assert_eq!(serde_json::to_string(&one).unwrap(), json);
+        assert_eq!(serde_json::from_str::<StreamBytes>(&json).unwrap(), one);
+    }
+
+    /// Only prototype 1 takes transforms; without, every prototype is the one of its name.
+    /// Prototype 1 unpacks what it packed with or without them, by the magic.
+    #[test]
+    fn only_prototype_1_takes_transforms() {
+        let input = include_bytes!("../../fixtures/agent-a/session-1.jsonl");
+        let off = &mut Timer::off();
+        let lines = Name::Zstd.with(&[Transform::LineNumbers]).unwrap();
+        let packed = lines.pack(input, &[], None, off).unwrap();
+        let plain = Name::Zstd
+            .with(&[])
+            .unwrap()
+            .pack(input, &[], None, off)
+            .unwrap();
+        assert_ne!(packed.bytes, plain.bytes);
+        assert_eq!(plain.streams.line_numbers, 0);
+        for prototype in [lines, Name::Zstd.prototype()] {
+            for bytes in [&packed.bytes, &plain.bytes] {
+                assert_eq!(prototype.unpack(bytes, &[], off).unwrap(), input);
+            }
+        }
+        assert!(
+            Name::Delta
+                .prototype()
+                .unpack(&packed.bytes, &[], off)
+                .is_err()
+        );
+        for name in Name::value_variants() {
+            let Err(err) = name.with(&[Transform::LineNumbers]) else {
+                assert_eq!(*name, Name::Zstd);
+                continue;
+            };
+            assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
+            assert_eq!(
+                err.to_string(),
+                "only prototype 1 (fields-zstd) takes transforms"
+            );
+        }
     }
 
     #[test]

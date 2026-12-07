@@ -358,6 +358,64 @@ fn pack_takes_a_zstd_level_that_unpack_does_not_need() {
     assert!(!back.exists());
 }
 
+/// `--transforms line-numbers` packs fields-zstd with the line numbers of file views taken out
+/// of its long strings, counted as `line_numbers` in `--streams` (left out without it);
+/// `unpack` of fields-zstd gives the file back without being told, fields-delta refuses the
+/// file, and the other prototypes refuse the option before anything is written.
+#[test]
+fn pack_takes_line_numbers_out_that_unpack_puts_back() {
+    let scratch = Scratch::new("transforms");
+    let view: Vec<String> = (1..=20)
+        .map(|line| format!("{line:>6}\\tlet step_{line} = compute({line});\\n"))
+        .collect();
+    scratch.file(
+        "view.jsonl",
+        format!("{{\"output\":\"{}\"}}\n", view.concat()).as_bytes(),
+    );
+    let view = scratch.0.join("view.jsonl");
+    let (packed, back) = (scratch.0.join("packed"), scratch.0.join("back"));
+    let (streams, flag) = (scratch.0.join("streams"), Path::new("--streams"));
+    let lines = [Path::new("--transforms"), Path::new("line-numbers")];
+    let mut counted = Vec::new();
+    for transforms in [&[][..], &lines] {
+        let out = step(
+            "pack",
+            &[transforms, &[flag, &streams, &view, &packed]].concat(),
+        );
+        assert!(out.status.success() && out.stdout.is_empty(), "{out:?}");
+        let kinds: serde_json::Value =
+            serde_json::from_slice(&fs::read(&streams).unwrap()).unwrap();
+        counted.push(
+            kinds
+                .get("line_numbers")
+                .and_then(serde_json::Value::as_u64),
+        );
+        let out = step("unpack", &[&packed, &back]);
+        assert!(out.status.success(), "{out:?}");
+        assert_eq!(fs::read(&back).unwrap(), fs::read(&view).unwrap());
+    }
+    assert_eq!(counted[0], None);
+    assert!(counted[1].is_some_and(|bytes| bytes > 0), "{counted:?}");
+    let _ = fs::remove_file(&back);
+    let out = step_of("fields-delta", "unpack", &[&packed, &back]);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    for prototype in ["fields-delta", "fields-lz", "fields-cm"] {
+        let out = step_of(prototype, "pack", &[&lines[..], &[&view, &back]].concat());
+        assert_eq!(out.status.code(), Some(1), "{out:?}");
+        let stderr = String::from_utf8(out.stderr).unwrap();
+        assert!(
+            stderr.contains("only prototype 1 (fields-zstd) takes transforms"),
+            "{stderr}"
+        );
+        assert!(!back.exists());
+    }
+    let out = step(
+        "pack",
+        &[Path::new("--transforms"), Path::new("x"), &view, &back],
+    );
+    assert_eq!(out.status.code(), Some(2), "{out:?}");
+}
+
 /// `--timings FILE` writes the time of each step of `pack` and `unpack` as JSON, numbers only,
 /// every step in a fixed order and their shares adding up to 1, into a directory it creates.
 #[test]
