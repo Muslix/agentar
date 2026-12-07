@@ -7,7 +7,9 @@ baseline and the competitors. This is **not** the go/no-go of the project: phase
 several prototypes with different packing methods, and the decision uses the best result per
 class of logs ([ADR 0022](adr/0022-competing-prototypes-the-best-result-wins.md)). Here:
 the numbers, where prototype 1 stands against the thresholds of
-[ADR 0001](adr/0001-measure-before-building.md), and what the data say about the levers.
+[ADR 0001](adr/0001-measure-before-building.md), and what the data say about the levers. The
+comparison of all prototypes on the hold-out sets, with the recommendation for the go/no-go, is
+the [phase 0 comparison report](phase0-comparison.md).
 
 Every number below is in a file under [`results/`](../results/), listed at the end with the
 command that writes it. Byte counts are copied as they are written there; a percentage that
