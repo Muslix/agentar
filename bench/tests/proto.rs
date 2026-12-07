@@ -1169,6 +1169,58 @@ fn search_counts_the_lines_with_the_text_in_a_string_value() {
     }
 }
 
+/// For `bench run`: `append --level` packs the new segments at that zstd level, which reads back
+/// as the same files; `fetch --read` writes the bytes it read to a file and `search --count` the
+/// lines with the text, the numbers of the rows they print.
+#[test]
+fn append_at_a_level_and_numbers_in_files() {
+    let scratch = Scratch::new("level");
+    let names = copied_fixtures(&scratch);
+    let all: Vec<&str> = names.iter().map(String::as_str).collect();
+    let mut args = vec![
+        "append",
+        "--prototype",
+        "fields-zstd",
+        "--level",
+        "1",
+        "fast",
+    ];
+    args.extend_from_slice(&all);
+    let args: Vec<&std::ffi::OsStr> = args.iter().map(std::ffi::OsStr::new).collect();
+    let out = proto_in(&scratch.0, &args);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert!(
+        append(&scratch.0, "fields-zstd", "best", &all)
+            .status
+            .success()
+    );
+    let bytes = |archive: &str| -> usize {
+        let segments = files_in(&scratch.0.join(archive));
+        segments.iter().map(|(_, segment)| segment.len()).sum()
+    };
+    assert!(
+        bytes("fast") > bytes("best"),
+        "{} {}",
+        bytes("fast"),
+        bytes("best")
+    );
+    assert!(unpack_archive(&scratch.0, "fast", "back").status.success());
+    for name in &names {
+        let back = fs::read(scratch.0.join("back").join(name)).unwrap();
+        assert_eq!(back, fs::read(scratch.0.join(name)).unwrap(), "{name}");
+    }
+    let args = ["fetch", "--read", "read", "fast", &names[1], "one"].map(std::ffi::OsStr::new);
+    let out = proto_in(&scratch.0, &args);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let read = fs::read_to_string(scratch.0.join("read")).unwrap();
+    assert_eq!(read, format!("{}\n", last_row(&out)[2]));
+    let args = ["search", "--count", "count", "fast", "2026-11-0"].map(std::ffi::OsStr::new);
+    let out = proto_in(&scratch.0, &args);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert_eq!(fs::read_to_string(scratch.0.join("count")).unwrap(), "19\n");
+    assert_eq!(last_row(&out)[3], "19");
+}
+
 /// `search` refuses an archive without a segment and a segment that is broken.
 #[test]
 fn search_refuses_what_it_cannot_read() {

@@ -215,6 +215,10 @@ fn same_entry(known: &ToolInfo, tool: &ToolInfo) -> bool {
         && known.pack == tool.pack
         && known.unpack == tool.unpack
         && known.search == tool.search
+        && known.append == tool.append
+        && known.unpack_archive == tool.unpack_archive
+        && known.fetch == tool.fetch
+        && known.search_archive == tool.search_archive
 }
 
 /// Two runs of the same tool and mode that were both measured with the same total bytes, with

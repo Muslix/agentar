@@ -103,8 +103,8 @@ HOLDOUT_MIN_BYTES=200000000
 HOLDOUT_MAX_BYTES=600000000
 
 # Runs of the built-in list of bench run (bench/tools.json), checked by the acceptance: two per
-# tool, one for clp-s, which runs file by file only.
-RUNS=47
+# tool, one for clp-s, which runs file by file only, and one for each entry that only appends.
+RUNS=49
 
 usage() {
   echo "usage: scripts/ci.sh [all|docs|static|tests|acceptance|changes [<base>]|gate <result>...]" >&2

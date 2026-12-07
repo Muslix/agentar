@@ -62,7 +62,7 @@ content, so it can run on private logs and be posted.
 
 The built-in list is [`bench/tools.json`](../bench/tools.json); `--tools <FILE>` reads another
 file with the same layout. The commands are those of [competitors](competitors.md); the last
-ten entries are the field-stream prototypes of this repository (`bench proto`, see
+twelve entries are the field-stream prototypes of this repository (`bench proto`, see
 [Prototype](#prototype)). brotli, bsc, PPMd and zpaq are strong text compressors that know
 nothing about JSON: reference points for the size
 ([ADR 0023](adr/0023-stronger-text-compressors-in-the-bar.md)). zpaq unpacks as slowly as it
@@ -102,6 +102,8 @@ prototypes with the two zstd baselines (about 30 minutes).
 | `bench proto lz, best of zstd, LZMA2, brotli per stream (measure split)` | measure | the same, on the files the dictionary is measured on |
 | `bench proto lz, best of zstd, LZMA2, brotli per stream -D 110 KiB` | measure | the same, zstd with one dictionary of at most 110 KiB trained on its streams |
 | `bench proto cm, context mixing per kind of stream` | all | prototype B: the streams of the prototype, those of a kind coded together by context mixing; no dictionary |
+| `bench proto archive, zstd -19 per stream` | all | the prototype as an archive of one segment per file, measured in the mode appended only ([Archive of segments](#archive-of-segments)) |
+| `bench proto archive, zstd -9 per stream` | all | the same at zstd level 9 (`--level 9`) |
 
 zstd at levels 3 and 9 are points of comparison for speed: level 19 packs only a few MB/s, and
 each prototype is also compared with the smallest tool of the bar that packs at least as fast
@@ -149,11 +151,15 @@ environment variables:
 | `version` | prints the version; the first line that is not empty is kept |
 | `threads` | threads the tool is told to use, as `$THREADS` (all built-in entries: 1) |
 | `files` | `all` or `measure` (see [Split](#split)) |
-| `modes` | optional: `["tar", "per-file"]` (the default) or one of them (see [Modes](#modes)) |
+| `modes` | optional: some of `tar`, `per-file` and `appended` (see [Modes](#modes)); by default every mode the entry has commands for: `tar` and `per-file` with `pack` and `unpack`, `appended` with the four commands of the archive |
 | `train` | optional: writes the dictionary `$DICT` from the samples in the directory `$SAMPLES`; only with `"files": "measure"` |
-| `pack` | packs `$IN` into `$OUT` (`$DICT` is set too); may write its packed bytes per kind of stream to `$STREAMS` (see [Prototype](#prototype)) |
+| `pack` | packs `$IN` into `$OUT` (`$DICT` is set too); may write its packed bytes per kind of stream to `$STREAMS` (see [Prototype](#prototype)); needed for `tar` and `per-file`, together with `unpack` |
 | `unpack` | unpacks `$IN` into `$OUT` |
 | `search` | optional: searches the packed output `$IN` for the fixed pattern and writes the number of matches to `$OUT` (see [Search](#search)) |
+| `append` | appends the file `$IN` to the archive directory `$ARCHIVE` under the name `$NAME`, its path below the test set; `$ROOT` is the directory it is under by that name, so `cd "$ROOT"` and then `$NAME` is the file; needed for `appended`, together with the next three |
+| `unpack_archive` | unpacks every file of `$ARCHIVE` into the directory `$OUT`, each under its name |
+| `fetch` | writes the one file named `$NAME` of `$ARCHIVE` to `$OUT` and the number of bytes it read from the archive to `$READ` |
+| `search_archive` | searches `$ARCHIVE` for the fixed pattern and writes the number of matches to `$OUT` |
 
 Threads split the input into blocks, which costs size, and xz 5.6 and later use all cores
 unless told otherwise. The built-in entries say `-T1` through `$THREADS`, training included,
@@ -166,7 +172,8 @@ again after the last tool and fails when one changed (`inputs_changed`).
 
 ## Modes
 
-Every tool runs twice, unless its entry names one mode only:
+Every tool that packs runs twice, unless its entry names one mode only; a tool with the
+commands of an archive also runs in the mode appended:
 
 - **tar**: the files as one tar archive (POSIX ustar, files in path order, mode 0644, owner 0,
   time 0, so the same files always give the same bytes), packed and unpacked once. Paths up to
@@ -175,6 +182,19 @@ Every tool runs twice, unless its entry names one mode only:
   memory is the largest of all calls. A file whose packing or unpacking fails is counted in
   `files_failed` and left out of the sizes and times; the other files are still measured, and
   the run fails only when no file is left.
+- **appended**: every file appended on its own to an archive, a directory that starts empty, in
+  path order, one call of `append` per file: the total bytes are the bytes of all files in the
+  directory after the last call, the pack time and peak are those of all calls (times added,
+  the largest peak). Then `unpack_archive` writes every file back at once (the unpack time and
+  peak) and each is compared as in the other modes. Then three files are fetched one at a time
+  with `fetch`, the files sorted by size, ties in path order: the first (`smallest`), the one in
+  the middle (`median`, the lower one of two) and the last (`largest`); each must come back byte
+  for byte, and its time, peak and the bytes it read are kept in `fetched`. Last, the archive is
+  searched once with `search_archive` (see [Search](#search)). Any step that fails ends the run
+  with its error, as does a fetched file with other bytes or a `$READ` without a number. All
+  paths are absolute, so a command may change its directory. The built-in list measures
+  prototype 1 so at zstd levels 19 and 9; zstd file by file, the comparison of the archive
+  scenario, is the baseline in mode per-file of the same run.
 
 clp-s runs per file only: unpacking a tar of many files gives one file with all their records,
 so no file could be compared with its original.
@@ -204,7 +224,8 @@ Each tool gets one verdict over its measured runs, `bit_exact` in `values.json`:
 
 A tool that changes a byte is counted, never hidden: `json-equal` is not bit-exact. A file
 that fails to pack or unpack did not come back either: one such file in per-file mode, or a
-failed pack or unpack in tar mode, makes the verdict `no`.
+failed pack or unpack in tar mode, makes the verdict `no`; so does, in mode appended, a failed
+append, unpack or fetch, or a fetched file with other bytes.
 
 ## Search
 
@@ -526,10 +547,16 @@ segment is read only as far as needed. It prints one row:
 | `archive bytes` | bytes of all segments of the archive |
 | `share` | `bytes read` of `archive bytes` |
 
+`append --level N` packs the new segments at zstd level N (1 to 19, default 19); unpacking,
+fetching and searching need no level. For `bench run`, `fetch --read FILE` also writes the bytes
+it read to FILE and `search --count FILE` the lines with the text, each as a number.
+
 #### Fetching one file, against zstd
 
-`bench run` does not measure fetching yet. By hand, on an archive of a test set appended in path
-order, with every file in the page cache and the tools of the benchmark image:
+`bench run` measures fetching in the mode appended ([Modes](#modes)), one call each and with the
+time of the whole command. The numbers of the development notes were taken by hand, on an
+archive of a test set appended in path order, with every file in the page cache and the tools of
+the benchmark image:
 
 1. The files sorted by size, ties by path: the first (smallest), the one in the middle (median,
    the 250th of 499) and the last (largest).
@@ -562,7 +589,8 @@ string value is searched as its value stream holds it. It prints one row:
 | `long strings` | entries of the store, each searched once |
 | `lines with the text` | lines with TEXT in a string value, or anywhere in a line kept unchanged |
 
-`bench run` does not measure it yet. By hand, on the archive and the files of
+`bench run` measures it once in the mode appended (`search_archive`, the fixed pattern `error`
+as for zstd). By hand, on the archive and the files of
 [Fetching one file](#fetching-one-file-against-zstd), each search five times, the time the
 median of the wall clock around the command:
 
@@ -702,8 +730,8 @@ made from it: [`run-values.md`](../bench/tests/golden/run-values.md). The layout
 | `machine` | CPU model (`/proc/cpuinfo`), threads the process may use (as `nproc`), `MemTotal` of `/proc/meminfo` in KiB; `null` where unknown |
 | `split` | the seed, the measured share and the files and bytes on each side |
 | `inputs_changed` | input files whose size or SHA-256 differed after the run; anything but 0 spoils the run |
-| `tools` | every entry of the list as run, with the version it printed (`null` when that failed) and the verdict `bit_exact` |
-| `runs` | one per tool and mode, in the order of the list, tar before per-file |
+| `tools` | every entry of the list as run, with the version it printed (`null` when that failed) and the verdict `bit_exact`; `pack` and `unpack` are empty for an entry that only appends, and `append`, `unpack_archive`, `fetch` and `search_archive` are there only for an entry that has them |
+| `runs` | one per tool and mode, in the order of the list, tar before per-file before appended |
 | `file_count`, `original_bytes` | the files of the run and the sum of their sizes; less `failed_bytes`, the base of every ratio |
 | `packed_bytes`, `dictionary_bytes`, `total_bytes` | packed output, dictionary (0 without one) and both together: what is compared |
 | `train_seconds`, `train_peak_kib` | the training of the tool's dictionary (the same in both modes), `null` without one |
@@ -714,7 +742,8 @@ made from it: [`run-values.md`](../bench/tests/golden/run-values.md). The layout
 | `files_json_equal` | files that came back with other bytes but JSON-equal |
 | `files_failed`, `failed_bytes` | per-file mode: files whose packing or unpacking failed, and their bytes; sizes, times and searches leave them out |
 | `failure` | the first of those failures (`pack` or `unpack`, and why), `null` without one |
-| `error` | instead of the numbers, when a step failed: `version`, `train`, `tar`, `pack`, `unpack` or `search`, and why |
+| `error` | instead of the numbers, when a step failed: `version`, `train`, `tar`, `pack`, `unpack`, `search`, `append`, `unpack_archive`, `fetch` or `search_archive`, and why |
+| `fetched` | only in mode appended: the three files fetched one at a time, each as `file` (`smallest`, `median` or `largest`), `original_bytes`, `seconds`, `peak_kib` and `read_bytes` (what the fetch wrote to `$READ`) |
 | `streams` | only for a pack that wrote them to `$STREAMS`: the packed bytes per kind of stream, `skeleton`, `values`, `store` (long strings), `codes`, `fallback`, `tar` (the tar frame), `index` and, only when not 0, `line_numbers` (what puts back the line numbers of `--transforms line-numbers`), each with its framing, summed over the files; they add up to `packed_bytes` |
 
 `images` holds the base64 images ([Base64 images](#base64-images)) of all files (`all`) and of
@@ -746,9 +775,15 @@ did not count them). They are counted per source and per file as
 store and one delta state across all files. Sizes, times and peak memory of the prototype are
 in its runs like those of every tool.
 
+In mode appended a run has the fields of the other modes: `packed_bytes` and `total_bytes` are
+the bytes of the archive directory, `pack_*` the appends, `unpack_*` the unpack of the whole
+archive, `search_*` the search of the archive, and `streams` is absent. These fields are new and
+optional, so `format` stays 1.
+
 `values.md` has the same numbers as Markdown tables: machine, tools with versions, verdicts and
 commands, split and changed inputs, and one row per run with the ratio
-`(original bytes - failed bytes) / total bytes`, the matches and the failed files; then the
+`(original bytes - failed bytes) / total bytes`, the matches and the failed files; when a tool
+appends, the commands of the archive and the files fetched; then the
 images and, when there are any, the runs without them in the same table; then the opaque base64
 and, when there is any, the runs of the baseline without images and opaque base64.
 
