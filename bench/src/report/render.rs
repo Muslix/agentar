@@ -3,12 +3,12 @@
 //! rate. Pure.
 
 use super::appended;
-use super::speed::{equally_fast, throughput, tier};
+use super::speed::{equally_fast, same, throughput, tier};
 use crate::images::Found;
 use crate::proto::KINDS;
 use crate::run::{
-    BitExact, Files, Images, Measured, Mode, Opaque, Outcome, Run, Source, ToolInfo, Values,
-    machine_table, packed_original, ratio, strings,
+    BitExact, Files, Images, Machine, Measured, Mode, Opaque, Outcome, Run, Source, ToolInfo,
+    Values, machine_table, packed_original, ratio, strings,
 };
 use crate::table;
 
@@ -31,12 +31,13 @@ each byte of the files; lower is better.\n\
 files; 2.00 is half the size of the baseline.\n\
 - **vs equally fast**: the ratio over the ratio of the smallest other third-party tool (not \
 `bench proto`) that packed the same files in the same mode at least as fast, per byte, in the \
-same run, whatever its verdict in **bit-exact**; above 1.00 is smaller than every such tool. \
-`-`: no such tool.\n\
+same run (merged runs: on the same machine), whatever its verdict in **bit-exact**; above 1.00 \
+is smaller than every such tool. `-`: no such tool.\n\
 - **s**: wall-clock seconds. **MB/s**: (original bytes - bytes of failed files) / s, in \
 1,000,000 bytes per second. **peak MiB**: the largest resident set (GNU time).\n\
 - **tier**: `read` when the run takes at most 10 times as long to unpack as the baseline in the \
-same mode on the same files, per byte, in the same run; else `archive`. `-`: no such baseline.\n\
+same mode on the same files, per byte, in the same run (merged runs: on the same machine); else \
+`archive`. `-`: no such baseline.\n\
 - **bit-exact**: per run, `yes` when every file came back byte-identical, `json-equal` when \
 every other file came back with the same JSON records, else `no`. `(N failed)`: N files failed \
 to pack or unpack and are left out of the sizes and times. `failed: ...`: the step that failed; \
@@ -119,15 +120,23 @@ fn line_numbers(runs: &[Run]) -> bool {
     })
 }
 
-/// The machine of the run; for merged values, every run they come from with its machine.
+/// The machine of the run; for merged values, every run they come from with its machine, and
+/// which runs share a machine and so are compared in speed.
 fn machine(values: &Values) -> String {
     if values.merged.is_empty() {
         return machine_table(&values.machine);
     }
-    let rows: Vec<Vec<String>> = values.merged.iter().map(merged_row).collect();
+    let numbers = machine_numbers(&values.merged);
+    let rows: Vec<Vec<String>> = values
+        .merged
+        .iter()
+        .zip(numbers)
+        .map(|(source, number)| merged_row(source, number))
+        .collect();
     let head = strings([
         "run",
         "date",
+        "machine",
         "CPU",
         "logical cores",
         "memory GiB",
@@ -135,16 +144,41 @@ fn machine(values: &Values) -> String {
     ]);
     format!(
         "Merged by `bench report --merge` from these runs, in this order; each tool and mode is \
-         from the first run that has it, so its times are those of that run's machine.\n\n{}",
+         from the first run that has it, so its times are those of that run's machine. Runs with \
+         the same number under **machine** ran on the same machine: the same CPU, logical cores and \
+         memory, the CPU and the memory known. `vs equally fast` and **tier** compare only runs \
+         of the same machine. `values.json` does not show whether a machine had other load while \
+         a run measured.\n\n{}",
         table::markdown(&head, &rows)
     )
 }
 
-fn merged_row(source: &Source) -> Vec<String> {
+/// The number of the machine of each run merged, from 1 in the order the machines first
+/// appear; runs of the same machine share it.
+fn machine_numbers(sources: &[Source]) -> Vec<usize> {
+    let mut machines: Vec<&Machine> = Vec::new();
+    sources
+        .iter()
+        .map(|source| {
+            let known = machines
+                .iter()
+                .position(|&machine| same(machine, &source.machine));
+            if let Some(at) = known {
+                at.saturating_add(1)
+            } else {
+                machines.push(&source.machine);
+                machines.len()
+            }
+        })
+        .collect()
+}
+
+fn merged_row(source: &Source, number: usize) -> Vec<String> {
     let unknown = || "unknown".to_owned();
     vec![
         table::cell(&source.run),
         source.date.clone(),
+        number.to_string(),
         source
             .machine
             .cpu
@@ -873,13 +907,14 @@ mod tests {
         let first = [
             "run\\|a",
             "2026-12-04",
+            "1",
             "Invented CPU @ 2.0 GHz",
             "4",
             "7.8",
             "zstd -19 --long=31 (tar), xz -9e (tar)",
         ];
         assert!(rows.contains(&first.to_vec()), "{report}");
-        let second = ["run-b", "2026-12-05", "unknown", "24", "unknown", ""];
+        let second = ["run-b", "2026-12-05", "2", "unknown", "24", "unknown", ""];
         assert!(rows.contains(&second.to_vec()), "{report}");
         assert!(
             report.contains("Merged by `bench report --merge` from these runs"),
