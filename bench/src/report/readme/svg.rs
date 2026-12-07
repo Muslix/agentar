@@ -16,6 +16,9 @@ const EDGE: f64 = 8.0;
 /// The least width for the bars; a chart with long names gets wider instead.
 const LEAST_PLOT: f64 = 120.0;
 
+/// Pixels kept free between the numbers of two neighbouring lines of the grid.
+const TICK_GAP: f64 = 8.0;
+
 /// The top of the grid with and without lines across it, whose labels need the room above.
 const TOP: f64 = 66.0;
 const TOP_WITH_LINES: f64 = 82.0;
@@ -193,14 +196,14 @@ impl Layout {
             TOP_WITH_LINES
         };
         let bottom = chart.bars.iter().fold(top + 4.0, |bottom, _| bottom + ROW);
-        let ticks = ticks(chart, end);
+        let scale = (width - reserve - left) / end;
         Self {
             width,
             left,
-            scale: (width - reserve - left) / end,
+            scale,
             top,
             bottom,
-            ticks,
+            ticks: ticks(chart, end, scale),
         }
     }
 
@@ -211,19 +214,48 @@ impl Layout {
 }
 
 /// The numbers of the grid up to `end`, about four steps apart, without those where a line of
-/// the chart is.
-fn ticks(chart: &Chart, end: f64) -> Vec<f64> {
-    let step = step(end / 4.0);
+/// the chart is. Where the numbers would not fit at `scale` pixels per unit, with [`TICK_GAP`]
+/// between neighbours, the step grows until they do: a narrow chart gets fewer lines.
+fn ticks(chart: &Chart, end: f64, scale: f64) -> Vec<f64> {
+    let mut spacing = step(end / 4.0);
+    loop {
+        let ticks = ticks_apart(chart, end, spacing);
+        if numbers_fit(chart, &ticks, scale) {
+            return ticks;
+        }
+        // The next larger step; any factor below 1.25 skips none of them.
+        spacing = step(spacing * 1.1);
+    }
+}
+
+/// The numbers of the grid up to `end`, `spacing` apart, without those where a line of the
+/// chart is.
+fn ticks_apart(chart: &Chart, end: f64, spacing: f64) -> Vec<f64> {
     (0..=4)
-        .map(|count| f64::from(count) * step)
+        .map(|count| f64::from(count) * spacing)
         .filter(|&tick| tick <= end * (1.0 + 1e-9))
         .filter(|&tick| {
             !chart
                 .lines
                 .iter()
-                .any(|line| (line.at - tick).abs() < step / 1000.0)
+                .any(|line| (line.at - tick).abs() < spacing / 1000.0)
         })
         .collect()
+}
+
+/// Whether the numbers of `ticks`, each centred under its line at `scale` pixels per unit,
+/// leave at least [`TICK_GAP`] between neighbours, by their estimated widths.
+fn numbers_fit(chart: &Chart, ticks: &[f64], scale: f64) -> bool {
+    let half = |tick: f64| text_width(&tick_label(chart, tick), 12.0, false) / 2.0;
+    ticks
+        .iter()
+        .zip(ticks.iter().skip(1))
+        .all(|(&a, &b)| (b - a) * scale >= half(a) + TICK_GAP + half(b))
+}
+
+/// The number of a line of the grid as written below it: `0.5×`, `1000 s`.
+fn tick_label(chart: &Chart, tick: f64) -> String {
+    format!("{}{}", number(tick), chart.suffix)
 }
 
 /// The chart as an SVG file for `theme`, with a final newline.
@@ -317,11 +349,10 @@ fn grid(chart: &Chart, layout: &Layout, colour: &Palette) -> Vec<String> {
                 ),
                 format!(
                     "  <text x=\"{x:.1}\" y=\"{}\" font-size=\"12\" fill=\"{}\" \
-                     text-anchor=\"middle\">{}{}</text>",
+                     text-anchor=\"middle\">{}</text>",
                     layout.bottom + 18.0,
                     colour.muted,
-                    number(tick),
-                    escape(chart.suffix)
+                    escape(&tick_label(chart, tick))
                 ),
             ]
         })
@@ -480,6 +511,7 @@ pub fn escape(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use proptest::prelude::*;
 
     fn bar(name: &str, value: f64) -> Bar {
         Bar {
@@ -552,6 +584,89 @@ mod tests {
         assert!(long.width - long.left >= LEAST_PLOT, "{}", long.left);
         // The longest name ends at the gap before the zero line and starts inside the chart.
         assert!(long.left - NAME_GAP >= text_width(&"m".repeat(40), 13.0, false));
+    }
+
+    /// Whether no two numbers of the grid of `chart` overlap, nor come closer than
+    /// [`TICK_GAP`], by their estimated widths at the places where they are drawn.
+    fn numbers_apart(chart: &Chart) -> bool {
+        let layout = Layout::of(chart);
+        let spans: Vec<(f64, f64)> = layout
+            .ticks
+            .iter()
+            .map(|&tick| {
+                let half = text_width(&tick_label(chart, tick), 12.0, false) / 2.0;
+                (layout.x(tick) - half, layout.x(tick) + half)
+            })
+            .collect();
+        spans
+            .windows(2)
+            .all(|pair| pair[0].1 + TICK_GAP <= pair[1].0 + 1e-9)
+    }
+
+    #[test]
+    fn long_names_and_long_times_thin_out_the_grid() {
+        // As the time chart of a slow test set: names that leave the least width for the bars,
+        // and times up to half an hour. About four steps would be 0 s, 500 s, 1000 s and
+        // 1500 s, 34 pixels apart, too close for their numbers.
+        let name = "bench proto deltas, zstd -19 per stream";
+        let bars = [2.3, 19.0, 183.7, 1776.4]
+            .into_iter()
+            .map(|value| Bar {
+                label: format!("{value} s"),
+                note: "invented prototype".to_owned(),
+                highlight: true,
+                ..bar(name, value)
+            })
+            .collect();
+        let found = chart(bars);
+        let layout = Layout::of(&found);
+        let plot = layout.scale * 1776.4;
+        assert!((LEAST_PLOT..LEAST_PLOT + 1.0).contains(&plot), "{plot}");
+        assert_eq!(layout.ticks, [0.0, 1000.0]);
+        assert!(numbers_apart(&found));
+        assert!(!numbers_fit(
+            &found,
+            &[0.0, 500.0, 1000.0, 1500.0],
+            layout.scale
+        ));
+        // Without the long names the same times keep about four steps.
+        let short = chart(vec![bar("xz", 1776.4)]);
+        assert_eq!(Layout::of(&short).ticks, [0.0, 500.0, 1000.0, 1500.0]);
+        assert!(numbers_apart(&short));
+    }
+
+    proptest! {
+        #[test]
+        fn numbers_of_the_grid_never_overlap(
+            names in proptest::collection::vec("[a-zA-Z0-9 ,.()-]{0,60}", 1..8),
+            values in proptest::collection::vec(0.0_f64..1e7, 1..8),
+            wide in any::<bool>(),
+            suffix in prop::sample::select(vec!["", " s", "×"]),
+            lines in any::<bool>(),
+        ) {
+            let bars = names
+                .iter()
+                .zip(values.iter().cycle())
+                .map(|(name, &value)| bar(name, value))
+                .collect();
+            let mut found = chart(bars);
+            found.width = if wide { 720.0 } else { 430.0 };
+            found.suffix = suffix;
+            if lines {
+                found.lines = vec![
+                    Line { at: 1.3, label: "minimum 1.3×".to_owned() },
+                    Line { at: 2.0, label: "goal 2×".to_owned() },
+                ];
+            }
+            let layout = Layout::of(&found);
+            prop_assert!(numbers_apart(&found), "{:?}", layout.ticks);
+            // A line takes the place of the number it is on, and next to large values the
+            // lines at 1.3 and 2 count as on 0.
+            if !lines {
+                prop_assert_eq!(layout.ticks.first().copied(), Some(0.0));
+            }
+            prop_assert!(layout.ticks.windows(2).all(|pair| pair[0] < pair[1]));
+        }
     }
 
     #[test]
