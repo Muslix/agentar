@@ -677,3 +677,159 @@ fn images_are_written_once_each_by_format() {
     let missing = images("gif", &scratch.0.join("missing"), &scratch.0.join("gif"));
     assert_eq!(missing.status.code(), Some(1), "{missing:?}");
 }
+
+/// A stand-in for bsc in `<dir>/bin`: it appends its step and options to `<dir>/calls` and runs
+/// `body`, a shell command on `$1` (the step), `$2` (input) and `$3` (output). Returns the PATH
+/// that finds it before the system tools (`gzip` for [`GZIP`]).
+fn stand_in_bsc(dir: &Path, body: &str) -> String {
+    use std::os::unix::fs::PermissionsExt as _;
+    let bin = dir.join("bin");
+    fs::create_dir_all(&bin).unwrap();
+    let calls = dir.join("calls");
+    let script = format!(
+        "#!/bin/sh\necho \"$1 $4 $5\" >> '{}'\n{body}\n",
+        calls.display()
+    );
+    let path = bin.join("bsc");
+    fs::write(&path, script).unwrap();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+    format!("{}:/usr/bin:/bin", bin.display())
+}
+
+/// Runs `bench proto <step> --prototype <prototype> <args>` with `path` as the PATH.
+fn step_on_path(path: &str, prototype: &str, step: &str, args: &[&Path]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_bench"))
+        .args(["proto", step, "--prototype", prototype])
+        .args(args)
+        .env("PATH", path)
+        .output()
+        .expect("the bench binary starts")
+}
+
+/// gzip in place of bsc: it codes and decodes, so the store goes through it.
+const GZIP: &str =
+    "case \"$1\" in e) gzip -n -c < \"$2\" > \"$3\" ;; d) gzip -d -c < \"$2\" > \"$3\" ;; esac";
+
+/// `--store-coder bsc` packs the store of fields-zstd with the tool bsc on the PATH, here a
+/// stand-in: `bsc e IN OUT -b1024 -e2` for each frame of the store, `bsc d IN OUT` to check and
+/// to unpack, which needs no option. The packed file has a magic of its own, with and without
+/// `--transforms line-numbers`, and no scratch file stays behind. The other prototypes refuse
+/// the option before anything is written.
+#[test]
+fn pack_codes_the_store_with_bsc_that_unpack_runs_again() {
+    let scratch = Scratch::new("store-coder");
+    let path = stand_in_bsc(&scratch.0, GZIP);
+    let fixture = Path::new(FIXTURES).join("agent-a/session-1.jsonl");
+    let out_dir = scratch.0.join("out");
+    fs::create_dir_all(&out_dir).unwrap();
+    let (packed, back) = (out_dir.join("packed"), out_dir.join("back"));
+    let bsc = [Path::new("--store-coder"), Path::new("bsc")];
+    let lines = [Path::new("--transforms"), Path::new("line-numbers")];
+    for (options, magic) in [
+        (&bsc[..], &b"agentar-bsc-1\n"[..]),
+        (&[&lines[..], &bsc].concat(), b"agentar-lines-bsc-1\n"),
+    ] {
+        let _ = fs::remove_file(scratch.0.join("calls"));
+        let args = [options, &[&fixture, &packed]].concat();
+        let out = step_on_path(&path, "fields-zstd", "pack", &args);
+        assert!(out.status.success() && out.stdout.is_empty(), "{out:?}");
+        assert!(fs::read(&packed).unwrap().starts_with(magic));
+        let out = step_on_path(&path, "fields-zstd", "unpack", &[&packed, &back]);
+        assert!(out.status.success() && out.stdout.is_empty(), "{out:?}");
+        assert_eq!(fs::read(&back).unwrap(), fs::read(&fixture).unwrap());
+        // Pack codes the text and the binary of the store and decodes the text to check,
+        // unpack decodes it again; the binary is empty, its frame stored as it is.
+        let calls = fs::read_to_string(scratch.0.join("calls")).unwrap();
+        let expected = ["e -b1024 -e2", "e -b1024 -e2", "d  ", "d  "];
+        assert_eq!(calls.lines().collect::<Vec<_>>(), expected);
+        let mut left: Vec<_> = fs::read_dir(&out_dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        left.sort();
+        assert_eq!(left, ["back", "packed"]);
+    }
+    for prototype in ["fields-delta", "fields-lz", "fields-cm"] {
+        let _ = fs::remove_file(&back);
+        let out = step_on_path(
+            &path,
+            prototype,
+            "pack",
+            &[&bsc[..], &[&fixture, &back]].concat(),
+        );
+        assert_eq!(out.status.code(), Some(1), "{out:?}");
+        let stderr = String::from_utf8(out.stderr).unwrap();
+        assert!(
+            stderr.contains("only prototype 1 (fields-zstd) takes a store coder"),
+            "{stderr}"
+        );
+        assert!(!back.exists());
+    }
+    let out = step_on_path(
+        &path,
+        "fields-zstd",
+        "pack",
+        &[Path::new("--store-coder"), Path::new("x"), &fixture, &back],
+    );
+    assert_eq!(out.status.code(), Some(2), "{out:?}");
+}
+
+/// Without bsc on the PATH, or when bsc fails while coding or decoding, `pack` and `unpack`
+/// fail with an error that says so, write no output and leave no scratch file behind.
+#[test]
+fn a_missing_or_failing_bsc_fails_pack_and_unpack() {
+    let scratch = Scratch::new("store-coder-fails");
+    let fixture = Path::new(FIXTURES).join("agent-a/session-1.jsonl");
+    let out_dir = scratch.0.join("out");
+    fs::create_dir_all(&out_dir).unwrap();
+    let (packed, back) = (out_dir.join("packed"), out_dir.join("back"));
+    let bsc = [
+        Path::new("--store-coder"),
+        Path::new("bsc"),
+        &fixture,
+        &packed,
+    ];
+    let working = stand_in_bsc(&scratch.0.join("working"), GZIP);
+    let out = step_on_path(&working, "fields-zstd", "pack", &bsc);
+    assert!(out.status.success(), "{out:?}");
+    let missing = scratch.0.join("empty");
+    fs::create_dir_all(&missing).unwrap();
+    let missing = missing.display().to_string();
+    let failing = stand_in_bsc(&scratch.0.join("failing"), "exit 3");
+    let decode_fails = stand_in_bsc(
+        &scratch.0.join("decode-fails"),
+        "case \"$1\" in e) gzip -n -c < \"$2\" > \"$3\" ;; d) exit 4 ;; esac",
+    );
+    let cases = [
+        (&missing, "pack", "cannot run bsc ("),
+        (&missing, "unpack", "cannot run bsc ("),
+        (&failing, "pack", "bsc e failed: exit status: 3"),
+        (&failing, "unpack", "bsc d failed: exit status: 3"),
+        (&decode_fails, "pack", "bsc d failed: exit status: 4"),
+    ];
+    for (path, name, error) in cases {
+        let out = if name == "pack" {
+            let output = scratch.0.join("out/repacked");
+            step_on_path(path, "fields-zstd", name, &[&bsc[..3], &[&output]].concat())
+        } else {
+            step_on_path(path, "fields-zstd", name, &[&packed, &back])
+        };
+        assert_eq!(out.status.code(), Some(1), "{out:?}");
+        let stderr = String::from_utf8(out.stderr).unwrap();
+        assert!(
+            stderr.starts_with("bench proto: ") && stderr.contains(error),
+            "{stderr}"
+        );
+        if path == &missing {
+            assert!(
+                stderr.contains("needs the tool bsc on the PATH"),
+                "{stderr}"
+            );
+        }
+        let left: Vec<_> = fs::read_dir(&out_dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        assert_eq!(left, ["packed"], "{name}");
+    }
+}
