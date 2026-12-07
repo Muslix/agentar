@@ -363,8 +363,7 @@ pub fn unpack_timed(
         )
     };
     let mut rest = packed.strip_prefix(variant.magic()).ok_or_else(broken)?;
-    let mut decompressor = zstd::bulk::Decompressor::with_dictionary(dict)?;
-    decompressor.set_parameter(DParameter::WindowLogMax(WINDOW_LOG))?;
+    let mut decompressor = decompressor(dict)?;
     let store = variant.codes_store().then_some(store);
     let mut frames = Vec::new();
     while !rest.is_empty() {
@@ -423,11 +422,7 @@ fn encode(
                 best = candidate;
             }
         }
-        let (kind, kept) = (best.0, best.1.as_slice());
-        out.push(kind);
-        put_len(&mut out, bytes.len());
-        put_len(&mut out, kept.len());
-        out.extend_from_slice(kept);
+        put_frame(&mut out, best.0, bytes.len(), &best.1);
         streams.add(stream, out.len().saturating_sub(start));
     }
     timer.lap(Step::Compress);
@@ -435,6 +430,31 @@ fn encode(
         bytes: out,
         streams,
     })
+}
+
+/// Writes a frame of `kind` to `out`: the kind byte, the length `len` before and the length
+/// after compression, and the `kept` bytes.
+fn put_frame(out: &mut Vec<u8>, kind: u8, len: usize, kept: &[u8]) {
+    out.push(kind);
+    put_len(out, len);
+    put_len(out, kept.len());
+    out.extend_from_slice(kept);
+}
+
+/// Writes a frame of `bytes` to `out`, compressed by `zstd`, or stored when that is not
+/// smaller: a frame as prototype 1 writes one, for the segments of [`super::segment`].
+pub fn put_zstd_frame(
+    out: &mut Vec<u8>,
+    bytes: &[u8],
+    zstd: &mut zstd::bulk::Compressor,
+) -> io::Result<()> {
+    let compressed = zstd.compress(bytes)?;
+    if compressed.len() < bytes.len() {
+        put_frame(out, ZSTD, bytes.len(), &compressed);
+    } else {
+        put_frame(out, STORED, bytes.len(), bytes);
+    }
+    Ok(())
 }
 
 /// `bytes` of a frame of `kind`, coded by each method `variant` tries on it, with the kind byte
@@ -487,6 +507,13 @@ pub fn compressor(dict: &[u8], level: i32) -> io::Result<zstd::bulk::Compressor<
         compressor.set_parameter(parameter)?;
     }
     Ok(compressor)
+}
+
+/// The zstd decompressor of every frame: `dict` (none when empty) and a window of up to 2 GiB.
+pub fn decompressor(dict: &[u8]) -> io::Result<zstd::bulk::Decompressor<'static>> {
+    let mut decompressor = zstd::bulk::Decompressor::with_dictionary(dict)?;
+    decompressor.set_parameter(DParameter::WindowLogMax(WINDOW_LOG))?;
+    Ok(decompressor)
 }
 
 /// The index of `split`: its shape, per member its lines and whether its last line has no
@@ -544,7 +571,7 @@ fn kind_of(name: &[u8]) -> Kind {
 /// `Ok(None)` when it is broken or there is no `store` for it, an error when zstd or `store`
 /// refuses it or the length it names cannot be reserved. The length comes from the file: it is
 /// reserved, not filled, so only what zstd writes takes memory.
-fn frame(
+pub fn frame(
     rest: &mut &[u8],
     decompressor: &mut zstd::bulk::Decompressor,
     store: Option<&dyn Coder>,

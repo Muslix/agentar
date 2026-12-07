@@ -486,6 +486,22 @@ the built-in list has it only on all files; the measure split and the two varian
 the list of its measurement. Packing codes, then decodes again to compare, so it
 takes about twice as long as unpacking.
 
+### Archive of segments
+
+`bench proto append --prototype fields-zstd ARCHIVE FILE…` appends files to an archive of
+prototype 1, one segment per file
+([ADR 0043](adr/0043-an-archive-of-prototype-1-that-grows-one-segment-per-file.md)). ARCHIVE
+is a directory, created when missing, with the segments `00000000.seg`, `00000001.seg`, … in
+the order appended. A segment holds the streams of its file and the long strings no earlier
+segment holds, each frame packed on its own with zstd -19 as prototype 1 packs it; a long
+string an earlier segment holds is only referred to. `append` first reads the store of the
+segments the archive has, so files appended in one call or in several give the same segments.
+It names each file by its path as given, which must be relative without `..`, refuses a name
+the archive holds, reads every new segment back and fails if its file does not come back with
+its BLAKE3. It prints the number of segments of the archive and their bytes, the size of the
+archive. `bench proto unpack-archive ARCHIVE OUT` writes every file under OUT by its name,
+checking its BLAKE3, and never overwrites a file. Other prototypes refuse to append.
+
 ### Time per step
 
 `bench proto pack --timings FILE` and `bench proto unpack --timings FILE` write the time each

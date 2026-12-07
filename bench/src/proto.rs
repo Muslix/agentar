@@ -11,6 +11,8 @@
 //! streams of prototype 1 ([`bits`]). `bench proto images` writes the images the base64 block
 //! stores as bytes, so tools that repack images can be measured on them. With
 //! `--store-coder bsc`, prototype 1 codes its store with the external tool bsc ([`bsc`]).
+//! `bench proto append` and `unpack-archive` keep files as an archive of prototype 1 that
+//! grows one segment per file ([`segment`]), in a directory.
 
 mod base64;
 mod bits;
@@ -25,6 +27,7 @@ mod mixing;
 mod pack;
 mod prototype;
 mod render;
+mod segment;
 mod store;
 mod streams;
 mod timestamp;
@@ -35,7 +38,7 @@ mod views;
 use std::collections::HashSet;
 use std::fs;
 use std::hint::black_box;
-use std::io;
+use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 
 use bsc::Bsc;
@@ -97,6 +100,43 @@ enum Step {
     /// OUT/<BLAKE3>.<FORMAT>. OUT must not exist yet. The images are content of the logs: keep
     /// OUT under testdata/, which git ignores. Prints the number of images and their bytes.
     Images(Images),
+    /// Append files to an archive of prototype 1, one segment per file
+    ///
+    /// Each FILE, named by its path as given (relative, without ..), becomes the next segment
+    /// of ARCHIVE, a directory created when missing: its streams packed on their own at zstd
+    /// level 19, and the long strings no earlier segment holds; a long string an earlier
+    /// segment holds is only referred to. Reads the store of the segments ARCHIVE has first,
+    /// so files appended in one call or in several give the same segments. Unpacks every new
+    /// segment again and fails if its file does not come back byte for byte. Prints the
+    /// number of segments and the bytes of the archive. Not the archive format of agentar.
+    Append(Append),
+    /// Unpack every file of an archive that `bench proto append` wrote
+    ///
+    /// Writes each file under OUT by the name it was appended with, checking its BLAKE3; never
+    /// overwrites a file.
+    UnpackArchive(UnpackArchive),
+}
+
+/// The arguments of `append`.
+#[derive(Debug, Clone, PartialEq, Eq, clap::Args)]
+struct Append {
+    /// The prototype: only fields-zstd appends
+    #[arg(long, value_enum)]
+    prototype: Name,
+    /// Directory of the archive, one file per segment
+    archive: PathBuf,
+    /// Files to append, in this order
+    #[arg(required = true)]
+    files: Vec<PathBuf>,
+}
+
+/// The arguments of `unpack-archive`.
+#[derive(Debug, Clone, PartialEq, Eq, clap::Args)]
+struct UnpackArchive {
+    /// Directory of the archive
+    archive: PathBuf,
+    /// Directory to write the files to
+    out: PathBuf,
 }
 
 /// The arguments of `pack`.
@@ -230,6 +270,8 @@ fn run_step(step: &Step) -> io::Result<String> {
             return Ok(bits::table(&bits::bits(&fs::read(input)?)?));
         }
         Step::Images(images) => return write_images(images),
+        Step::Append(append) => return append_files(append),
+        Step::UnpackArchive(archive) => unpack_archive(archive),
         Step::Pack(pack) => pack_file(pack),
         Step::Unpack(unpack) => unpack_file(unpack),
         Step::Train(train) => train_dict(train),
@@ -344,6 +386,106 @@ fn write_images(Images { format, dir, out }: &Images) -> io::Result<String> {
         "| format | images | bytes |\n| :--- | ---: | ---: |\n| {extension} | {} | {bytes} |\n",
         written.len()
     ))
+}
+
+/// The path of segment `number` of `archive`: the number in eight digits, so that the
+/// segments sort by name in their order.
+fn segment_path(archive: &Path, number: usize) -> PathBuf {
+    archive.join(format!("{number:08}.seg"))
+}
+
+/// Segment `number` of `archive`, `None` when it has none of that number.
+fn read_segment(archive: &Path, number: usize) -> io::Result<Option<Vec<u8>>> {
+    match fs::read(segment_path(archive, number)) {
+        Ok(segment) => Ok(Some(segment)),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(err) => Err(err),
+    }
+}
+
+/// Writes `bytes` to a new file at `path`; an error when there is one already.
+fn write_new(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    fs::File::create_new(path)?.write_all(bytes)
+}
+
+/// An error of a file that cannot be appended, with its path.
+fn refused(path: &Path, why: &str) -> io::Error {
+    io::Error::new(
+        io::ErrorKind::InvalidInput,
+        format!("{}: {why}", path.display()),
+    )
+}
+
+/// Appends the files of `append` to its archive, one segment each, after reading the store
+/// of the segments it has, and returns the table to print: the segments of the archive and
+/// their bytes.
+fn append_files(
+    Append {
+        prototype,
+        archive,
+        files,
+    }: &Append,
+) -> io::Result<String> {
+    if *prototype != Name::Zstd {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "only prototype 1 (fields-zstd) appends to an archive",
+        ));
+    }
+    fs::create_dir_all(archive)?;
+    let mut store = Store::default();
+    let mut names = HashSet::new();
+    let (mut segments, mut bytes) = (0_usize, 0_usize);
+    while let Some(segment) = read_segment(archive, segments)? {
+        names.insert(segment::load(&segment, &mut store)?);
+        (segments, bytes) = (
+            segments.saturating_add(1),
+            bytes.saturating_add(segment.len()),
+        );
+    }
+    for path in files {
+        let name = path.to_str().ok_or_else(|| refused(path, "not UTF-8"))?;
+        if !segment::relative(name) {
+            return Err(refused(
+                path,
+                "a file to append needs a relative path without ..",
+            ));
+        }
+        if !names.insert(name.to_owned()) {
+            return Err(refused(path, "the archive holds a file of this name"));
+        }
+        let file = fs::read(path)?;
+        let segment = segment::append(name, &file, &mut store, pack::LEVEL)?;
+        write_new(&segment_path(archive, segments), &segment)?;
+        (segments, bytes) = (
+            segments.saturating_add(1),
+            bytes.saturating_add(segment.len()),
+        );
+    }
+    Ok(format!(
+        "| segments | bytes |\n| ---: | ---: |\n| {segments} | {bytes} |\n"
+    ))
+}
+
+/// Writes every file of the archive that `archive` names under its output directory, by the
+/// name it was appended with; an error when the archive has no segment.
+fn unpack_archive(UnpackArchive { archive, out }: &UnpackArchive) -> io::Result<()> {
+    let mut store = Store::default();
+    let mut number = 0_usize;
+    while let Some(bytes) = read_segment(archive, number)? {
+        let (name, file) = segment::read(&bytes, &mut store)?;
+        let path = out.join(name);
+        path.parent().map_or(Ok(()), fs::create_dir_all)?;
+        write_new(&path, &file)?;
+        number = number.saturating_add(1);
+    }
+    if number == 0 {
+        return Err(io::Error::new(
+            io::ErrorKind::NotFound,
+            format!("{}: no segment 00000000.seg", archive.display()),
+        ));
+    }
+    Ok(())
 }
 
 /// Trains a dictionary on the sample files of `train`, in the order of their paths.

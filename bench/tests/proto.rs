@@ -17,6 +17,7 @@
 #![cfg(test)]
 
 use std::fs;
+use std::os::unix::ffi::OsStrExt as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -831,5 +832,186 @@ fn a_missing_or_failing_bsc_fails_pack_and_unpack() {
             .map(|entry| entry.unwrap().file_name())
             .collect();
         assert_eq!(left, ["packed"], "{name}");
+    }
+}
+
+/// The paths of the fixtures relative to their directory, in path order.
+const FIXTURE_PATHS: [&str; 5] = [
+    "agent-a/archive/session-0.jsonl",
+    "agent-a/session-1.jsonl",
+    "agent-b/trace-1.jsonl",
+    "agent-c/edge-cases.jsonl",
+    "agent-c/timestamps-and-uuids.jsonl",
+];
+
+/// Runs `bench proto <args>` in `dir`.
+fn proto_in(dir: &Path, args: &[&std::ffi::OsStr]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_bench"))
+        .current_dir(dir)
+        .arg("proto")
+        .args(args)
+        .output()
+        .expect("the bench binary starts")
+}
+
+/// Runs `bench proto append --prototype <prototype> <archive> <files>` in `dir`.
+fn append(dir: &Path, prototype: &str, archive: &str, files: &[&str]) -> Output {
+    let mut args = vec!["append", "--prototype", prototype, archive];
+    args.extend_from_slice(files);
+    let args: Vec<&std::ffi::OsStr> = args.iter().map(std::ffi::OsStr::new).collect();
+    proto_in(dir, &args)
+}
+
+/// Runs `bench proto unpack-archive <archive> <out>` in `dir`.
+fn unpack_archive(dir: &Path, archive: &str, out: &str) -> Output {
+    let args = ["unpack-archive", archive, out].map(std::ffi::OsStr::new);
+    proto_in(dir, &args)
+}
+
+/// The names and bytes of the files in `dir`, in path order.
+fn files_in(dir: &Path) -> Vec<(String, Vec<u8>)> {
+    let mut files: Vec<(String, Vec<u8>)> = fs::read_dir(dir)
+        .unwrap()
+        .map(|entry| {
+            let path = entry.unwrap().path();
+            let name = path.file_name().unwrap().to_str().unwrap().to_owned();
+            (name, fs::read(path).unwrap())
+        })
+        .collect();
+    files.sort();
+    files
+}
+
+/// The fixtures copied to `in/` of `scratch`, and their paths from there as `append` names
+/// them.
+fn copied_fixtures(scratch: &Scratch) -> Vec<String> {
+    FIXTURE_PATHS
+        .iter()
+        .map(|path| {
+            scratch.file(
+                &format!("in/{path}"),
+                &fs::read(Path::new(FIXTURES).join(path)).unwrap(),
+            );
+            format!("in/{path}")
+        })
+        .collect()
+}
+
+/// `bench proto append` writes one segment per fixture, the same in one call as in several,
+/// and prints the segments and bytes of the archive; `unpack-archive` gives every fixture back
+/// under its name and prints nothing.
+#[test]
+fn append_and_unpack_archive_give_every_fixture_back() {
+    let scratch = Scratch::new("append");
+    let names = copied_fixtures(&scratch);
+    let all: Vec<&str> = names.iter().map(String::as_str).collect();
+    let out = append(&scratch.0, "fields-zstd", "one", &all);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let segments = files_in(&scratch.0.join("one"));
+    let bytes: usize = segments.iter().map(|(_, segment)| segment.len()).sum();
+    assert_eq!(
+        String::from_utf8(out.stdout).unwrap(),
+        format!("| segments | bytes |\n| ---: | ---: |\n| 5 | {bytes} |\n")
+    );
+    let numbered: Vec<String> = (0..5).map(|number| format!("{number:08}.seg")).collect();
+    let names_of: Vec<&String> = segments.iter().map(|(name, _)| name).collect();
+    assert_eq!(names_of, numbered.iter().collect::<Vec<_>>());
+    for calls in [&all[..1], &all[1..3], &all[3..]] {
+        let out = append(&scratch.0, "fields-zstd", "several", calls);
+        assert_eq!(out.status.code(), Some(0), "{out:?}");
+    }
+    assert_eq!(files_in(&scratch.0.join("several")), segments);
+    let out = unpack_archive(&scratch.0, "several", "back");
+    assert!(out.status.success() && out.stdout.is_empty(), "{out:?}");
+    for name in &names {
+        let back = fs::read(scratch.0.join("back").join(name)).unwrap();
+        assert_eq!(back, fs::read(scratch.0.join(name)).unwrap(), "{name}");
+    }
+}
+
+/// The text `bench proto` wrote to stderr.
+fn stderr(out: Output) -> String {
+    String::from_utf8(out.stderr).unwrap()
+}
+
+/// `append` refuses another prototype, a path that is absolute, leads out with `..` or is not
+/// UTF-8, and a name the archive holds, before it reads the file.
+#[test]
+fn append_refuses_what_it_cannot_keep() {
+    let scratch = Scratch::new("append-errors");
+    let names = copied_fixtures(&scratch);
+    let first = names[0].as_str();
+    let absolute = scratch.0.join(first);
+    let cases: [(&str, &[&str], &str); 5] = [
+        (
+            "fields-delta",
+            &[first],
+            "only prototype 1 (fields-zstd) appends",
+        ),
+        (
+            "fields-zstd",
+            &[absolute.to_str().unwrap()],
+            "needs a relative path",
+        ),
+        ("fields-zstd", &["../x.jsonl"], "needs a relative path"),
+        ("fields-zstd", &[first, first], "holds a file of this name"),
+        ("fields-zstd", &["in/missing.jsonl"], "No such file"),
+    ];
+    for (prototype, files, error) in cases {
+        let out = append(&scratch.0, prototype, "archive", files);
+        assert_eq!(out.status.code(), Some(1), "{out:?}");
+        let stderr = stderr(out);
+        assert!(
+            stderr.starts_with("bench proto: ") && stderr.contains(error),
+            "{stderr}"
+        );
+    }
+    // The second name came after the first was appended: the archive holds one segment, and
+    // appending the first file again in another call is refused just as well.
+    assert_eq!(files_in(&scratch.0.join("archive")).len(), 1);
+    let again = append(&scratch.0, "fields-zstd", "archive", &[first]);
+    assert!(stderr(again).contains("holds a file of this name"));
+    let args = ["append", "--prototype", "fields-zstd", "archive"].map(std::ffi::OsStr::new);
+    let odd = std::ffi::OsStr::from_bytes(b"in/\xff.jsonl");
+    let out = proto_in(&scratch.0, &[&args[..], &[odd]].concat());
+    assert!(stderr(out).contains("not UTF-8"));
+}
+
+/// `unpack-archive` refuses a missing archive and a file that is there already; neither it nor
+/// `append` goes on past a segment it cannot read.
+#[test]
+fn unpack_archive_refuses_what_it_cannot_write() {
+    let scratch = Scratch::new("unpack-archive-errors");
+    let names = copied_fixtures(&scratch);
+    let out = append(&scratch.0, "fields-zstd", "archive", &[names[0].as_str()]);
+    assert!(out.status.success(), "{out:?}");
+    let refused = [
+        ("missing", "no segment 00000000.seg"),
+        ("archive", ""),
+        ("archive", "File exists"),
+    ];
+    for (archive, error) in refused {
+        let out = unpack_archive(&scratch.0, archive, "back");
+        let success = out.status.success();
+        let stderr = stderr(out);
+        assert_eq!(success, error.is_empty(), "{stderr}");
+        assert!(stderr.contains(error), "{stderr}");
+    }
+    let second = scratch.0.join("archive/00000001.seg");
+    let next = [names[1].as_str()];
+    fs::write(&second, b"agentar-proto-2\n").unwrap();
+    for out in [
+        unpack_archive(&scratch.0, "archive", "back-2"),
+        append(&scratch.0, "fields-zstd", "archive", &next),
+    ] {
+        assert!(stderr(out).contains("not a segment of bench proto append"));
+    }
+    fs::remove_file(&second).unwrap();
+    fs::create_dir(&second).unwrap();
+    for out in [
+        unpack_archive(&scratch.0, "archive", "back-3"),
+        append(&scratch.0, "fields-zstd", "archive", &next),
+    ] {
+        assert!(stderr(out).contains("Is a directory"));
     }
 }
