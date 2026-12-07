@@ -145,6 +145,7 @@ WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
 COPY bench/ bench/
 COPY xtask/ xtask/
+COPY lm-spike/ lm-spike/
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/src/target \
     RUSTUP_TOOLCHAIN="${RUST_VERSION}" cargo build --release --locked -p bench \
