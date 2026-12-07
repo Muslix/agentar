@@ -516,6 +516,27 @@ mod tests {
         assert_eq!(tools[1].threads, 4);
     }
 
+    /// The list of the archive scenario on the subset (LP-83): the baseline, then prototype 1
+    /// appended at zstd levels 19 and 9, each entry unchanged from the built-in list.
+    #[test]
+    fn the_appended_list_of_the_subset_takes_its_entries_from_the_built_in_list() {
+        let built_in = parse(BUILT_IN).expect("valid");
+        let list = parse(include_str!(
+            "../../../results/tools-public-agents-subset-appended.json"
+        ))
+        .expect("valid");
+        let names: Vec<&str> = list.iter().map(|tool| tool.name.as_str()).collect();
+        let expected = [
+            "zstd -19 --long=31",
+            "bench proto archive, zstd -19 per stream",
+            "bench proto archive, zstd -9 per stream",
+        ];
+        assert_eq!(names, expected);
+        for tool in &list {
+            assert!(built_in.contains(tool), "{}", tool.name);
+        }
+    }
+
     /// Prototype 1 appended to an archive at zstd levels 19 and 9 (LP-82): the mode appended
     /// only, with the commands of `bench proto` for it, in the list of the prototypes.
     #[test]

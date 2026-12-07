@@ -892,7 +892,7 @@ check_run_acceptance() {
 # fixture file. Scratch files go to $out.
 check_report_acceptance() {
   local dir="$1" name
-  for name in report report-speed; do
+  for name in report report-speed report-appended; do
     step "acceptance: bench report on invented values, compared with ${GOLDEN}/${name}.md"
     mkdir -p "$out/${name}"
     cp "${GOLDEN}/${name}-values.json" "$out/${name}/values.json"
