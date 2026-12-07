@@ -128,9 +128,20 @@ pub struct ToolInfo {
     pub files: Files,
     pub modes: Vec<Mode>,
     pub train: Option<String>,
+    /// Empty for a tool that only appends.
     pub pack: String,
     pub unpack: String,
     pub search: Option<String>,
+    /// The commands of the mode appended; absent for a tool without them and in a
+    /// `values.json` written before they were measured.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub append: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unpack_archive: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fetch: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub search_archive: Option<String>,
 }
 
 /// Whether a tool gave every file back: byte for byte, only as the same JSON records, or not.
@@ -246,6 +257,44 @@ pub struct Measured {
     pub failed_bytes: u64,
     /// Why the first of them failed.
     pub failure: Option<String>,
+    /// Mode appended: the smallest, the median and the largest file fetched one at a time from
+    /// the archive. Empty, and absent from `values.json`, in the other modes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fetched: Vec<Fetched>,
+}
+
+/// One file fetched from the archive of a run in mode appended, byte for byte.
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+pub struct Fetched {
+    /// Which file of the run it is.
+    pub file: Pick,
+    /// Its size.
+    pub original_bytes: u64,
+    pub seconds: f64,
+    pub peak_kib: u64,
+    /// The bytes the fetch read, as it wrote them to `$READ`.
+    pub read_bytes: u64,
+}
+
+/// A file of a run by its size: the files sorted by size, ties in path order, the first, the
+/// one in the middle (the lower one of two) and the last.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Pick {
+    Smallest,
+    Median,
+    Largest,
+}
+
+impl Pick {
+    /// The name as written in `values.json`.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Smallest => "smallest",
+            Self::Median => "median",
+            Self::Largest => "largest",
+        }
+    }
 }
 
 /// Pretty-printed `values.json`, with a final newline.
@@ -280,6 +329,7 @@ pub fn markdown(values: &Values) -> String {
             values.inputs_changed
         ),
         runs(&values.runs),
+        appended(values),
         values.proto.as_ref().map_or_else(String::new, prototype),
         values
             .images
@@ -290,6 +340,77 @@ pub fn markdown(values: &Values) -> String {
             .map_or_else(String::new, |opaque| opaque_base64(values, opaque)),
     ]
     .concat()
+}
+
+/// The commands of the tools that append and the files fetched from their archives; empty when
+/// no tool appends.
+fn appended(values: &Values) -> String {
+    let commands: Vec<Vec<String>> = values
+        .tools
+        .iter()
+        .filter(|tool| tool.append.is_some())
+        .map(|tool| {
+            let mut row = vec![table::cell(&tool.name)];
+            row.extend(
+                [
+                    &tool.append,
+                    &tool.unpack_archive,
+                    &tool.fetch,
+                    &tool.search_archive,
+                ]
+                .map(|text| command(text.as_deref().unwrap_or_default())),
+            );
+            row
+        })
+        .collect();
+    if commands.is_empty() {
+        return String::new();
+    }
+    let header = strings([
+        "tool",
+        "append",
+        "unpack_archive",
+        "fetch",
+        "search_archive",
+    ]);
+    let fetched: Vec<Vec<String>> = values
+        .runs
+        .iter()
+        .flat_map(|run| {
+            match &run.outcome {
+                Outcome::Measured(measured) => measured.fetched.as_slice(),
+                Outcome::Failed { .. } => &[],
+            }
+            .iter()
+            .map(move |fetched| fetched_row(run, fetched))
+        })
+        .collect();
+    let columns = strings([
+        "tool",
+        "file",
+        "original bytes",
+        "fetch s",
+        "fetch peak MiB",
+        "bytes read",
+    ]);
+    format!(
+        "\n## Appended\n\nThe files appended one by one in path order, the archive unpacked \
+         whole, three files fetched one at a time and the archive searched once.\n\n{}\n{}",
+        table::markdown(&header, &commands),
+        table::markdown(&columns, &fetched)
+    )
+}
+
+/// One file fetched from the archive of `run`.
+fn fetched_row(run: &Run, fetched: &Fetched) -> Vec<String> {
+    vec![
+        table::cell(&run.tool),
+        fetched.file.name().to_owned(),
+        fetched.original_bytes.to_string(),
+        table::seconds(fetched.seconds),
+        table::tenths(fetched.peak_kib, 1024),
+        fetched.read_bytes.to_string(),
+    ]
 }
 
 /// The opaque base64 of all files and of the measure split, and the runs of the baseline
@@ -586,6 +707,93 @@ mod tests {
             files_failed: 1,
             failed_bytes: 500,
             failure: Some("unpack: ended with exit status: 2".to_owned()),
+            fetched: Vec::new(),
+        }
+    }
+
+    /// A tool that only appends, with the commands of `bench proto`.
+    fn appending() -> ToolInfo {
+        ToolInfo {
+            name: "bench proto archive".to_owned(),
+            version: Some("bench 0.0.0".to_owned()),
+            bit_exact: Some(BitExact::Yes),
+            threads: 1,
+            files: Files::All,
+            modes: vec![Mode::Appended],
+            train: None,
+            pack: String::new(),
+            unpack: String::new(),
+            search: None,
+            append: Some("bench proto append \"$ARCHIVE\" \"$NAME\"".to_owned()),
+            unpack_archive: Some("bench proto unpack-archive \"$ARCHIVE\" \"$OUT\"".to_owned()),
+            fetch: Some(
+                "bench proto fetch --read \"$READ\" \"$ARCHIVE\" \"$NAME\" \"$OUT\"".to_owned(),
+            ),
+            search_archive: Some("bench proto search --count \"$OUT\" \"$ARCHIVE\" x".to_owned()),
+        }
+    }
+
+    /// Its run: three files appended, unpacked, fetched and searched.
+    fn appended_run() -> Run {
+        let fetched = |file, original_bytes, seconds, read_bytes| Fetched {
+            file,
+            original_bytes,
+            seconds,
+            peak_kib: 2048,
+            read_bytes,
+        };
+        Run {
+            tool: "bench proto archive".to_owned(),
+            mode: Mode::Appended,
+            files: Files::All,
+            file_count: 3,
+            original_bytes: 3000,
+            threads: 1,
+            outcome: Outcome::Measured(Measured {
+                packed_bytes: 1200,
+                streams: None,
+                dictionary_bytes: 0,
+                total_bytes: 1200,
+                train_seconds: None,
+                train_peak_kib: None,
+                pack_seconds: 0.75,
+                pack_peak_kib: 3072,
+                unpack_seconds: 0.125,
+                unpack_peak_kib: 2048,
+                search_seconds: Some(0.0625),
+                search_peak_kib: Some(1024),
+                search_count: Some(3),
+                files_identical: 3,
+                files_json_equal: 0,
+                files_failed: 0,
+                failed_bytes: 0,
+                failure: None,
+                fetched: vec![
+                    fetched(Pick::Smallest, 500, 0.015_625, 400),
+                    fetched(Pick::Median, 1000, 0.03125, 700),
+                    fetched(Pick::Largest, 1500, 0.046_875, 1100),
+                ],
+            }),
+        }
+    }
+
+    /// A tool that trains, packs, unpacks and searches.
+    fn zstd() -> ToolInfo {
+        ToolInfo {
+            name: "zstd -D".to_owned(),
+            version: Some("v1".to_owned()),
+            bit_exact: Some(BitExact::No),
+            threads: 1,
+            files: Files::Measure,
+            modes: Mode::both(),
+            train: Some("zstd --train | x".to_owned()),
+            pack: "zstd \"$IN\"".to_owned(),
+            unpack: "zstd -d".to_owned(),
+            search: Some("zstd -dc \"$IN\" | grep -c x".to_owned()),
+            append: None,
+            unpack_archive: None,
+            fetch: None,
+            search_archive: None,
         }
     }
 
@@ -597,18 +805,7 @@ mod tests {
             machine: machine(),
             split: SplitInfo::of(&[10, 20], &[30]),
             inputs_changed: 0,
-            tools: vec![ToolInfo {
-                name: "zstd -D".to_owned(),
-                version: Some("v1".to_owned()),
-                bit_exact: Some(BitExact::No),
-                threads: 1,
-                files: Files::Measure,
-                modes: Mode::both(),
-                train: Some("zstd --train | x".to_owned()),
-                pack: "zstd \"$IN\"".to_owned(),
-                unpack: "zstd -d".to_owned(),
-                search: Some("zstd -dc \"$IN\" | grep -c x".to_owned()),
-            }],
+            tools: vec![zstd(), appending()],
             runs: vec![
                 Run {
                     tool: "zstd -D".to_owned(),
@@ -631,6 +828,7 @@ mod tests {
                         lost: true,
                     },
                 },
+                appended_run(),
             ],
             proto: Some(Counts {
                 files: 3,
@@ -746,8 +944,18 @@ mod tests {
     }
 
     #[test]
+    fn appended_only_with_a_tool_that_appends() {
+        let mut values = values();
+        assert!(markdown(&values).contains("\n## Appended\n"));
+        values.tools.truncate(1);
+        assert!(!markdown(&values).contains("## Appended"));
+    }
+
+    #[test]
     fn unknown_machine_values_and_missing_commands() {
         let mut values = values();
+        values.tools.truncate(1);
+        values.runs.truncate(2);
         values.machine = Machine {
             cpu: None,
             logical_cores: 1,

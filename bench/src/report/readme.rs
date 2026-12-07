@@ -176,6 +176,7 @@ fn mode_phrase(mode: Mode) -> &'static str {
     match mode {
         Mode::Tar => "as one tar",
         Mode::PerFile => "file by file",
+        Mode::Appended => "appended to an archive",
     }
 }
 
@@ -221,7 +222,7 @@ fn mode_table(merged: &Merged, mode: Mode) -> String {
             merged.dates.join(", "),
             files(merged)
         ),
-        Mode::PerFile => "Subset, file by file".to_owned(),
+        Mode::PerFile | Mode::Appended => format!("Subset, {}", mode_phrase(mode)),
     };
     let header = strings([
         "Tool",
@@ -554,6 +555,17 @@ mod tests {
         let subset = Merged::of(&source(&first, "subset"), &[source(&later, "later")]).unwrap();
         let whole = Merged::of(&source(&first, "whole"), &[]).unwrap();
         block(MERGED_COMMAND, &subset, &whole)
+    }
+
+    /// The block shows the modes tar and per-file; the mode appended has its phrase for the
+    /// report of the archive scenario.
+    #[test]
+    fn every_mode_has_a_phrase() {
+        let phrases: Vec<&str> = Mode::ALL.into_iter().map(mode_phrase).collect();
+        assert_eq!(
+            phrases,
+            ["as one tar", "file by file", "appended to an archive"]
+        );
     }
 
     #[test]

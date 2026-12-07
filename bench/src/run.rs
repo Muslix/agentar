@@ -18,7 +18,7 @@ mod tools;
 
 use std::fs::{self, File};
 use std::io::{self, BufRead, BufReader, BufWriter, Write};
-use std::path::{Path, PathBuf};
+use std::path::{self, Path, PathBuf};
 
 /// The clock of `bench proto --timings`.
 pub use exec::stopwatch;
@@ -54,12 +54,7 @@ pub struct Args {
 /// Measures every tool and writes the results. Returns the Markdown table to print, or an
 /// error when the run could not start or a run failed (the results are written then too).
 pub fn run(args: &Args) -> Result<String, String> {
-    let tools = match &args.tools {
-        None => tools::parse(tools::BUILT_IN),
-        Some(path) => at(path, fs::read_to_string(path)).and_then(|text| {
-            tools::parse(&text).map_err(|err| format!("{}: {err}", path.display()))
-        }),
-    }?;
+    let tools = list(args)?;
     let name = &args.testset;
     testset::check_name(name)?;
     let dir = Path::new("testdata").join(name);
@@ -68,10 +63,15 @@ pub fn run(args: &Args) -> Result<String, String> {
     let proto = at(&dir, proto::totals(&dir))?;
     let date = exec::today();
     let results = Path::new("results").join(format!("{date}-{name}"));
-    let work = Path::new("results/raw").join(format!("{date}-{name}"));
+    let raw = Path::new("results/raw").join(format!("{date}-{name}"));
+    // Absolute, so that a command may change its directory (the mode appended).
+    let (work, root) = (
+        at(&raw, path::absolute(&raw))?,
+        at(&dir, path::absolute(&dir))?,
+    );
     let paths: Vec<String> = inputs.iter().map(|input| input.path.clone()).collect();
     let split = split::split(&paths);
-    let bench = Bench::new(&work, &inputs, &split);
+    let bench = Bench::new(&work, &root, &inputs, &split);
     let sizes = |set: &[&Input]| -> Vec<u64> { set.iter().map(|input| input.bytes).collect() };
     let mut values = Values {
         format: render::FORMAT,
@@ -116,6 +116,16 @@ pub fn run(args: &Args) -> Result<String, String> {
     verdict(&values, inputs.len(), &results, table)
 }
 
+/// The tools of the list `args` names, or of the built-in list.
+fn list(args: &Args) -> Result<Vec<Tool>, String> {
+    match &args.tools {
+        None => tools::parse(tools::BUILT_IN),
+        Some(path) => at(path, fs::read_to_string(path)).and_then(|text| {
+            tools::parse(&text).map_err(|err| format!("{}: {err}", path.display()))
+        }),
+    }
+}
+
 /// Measures every tool again on the files with the characters of every base64 image left out
 /// ([`images`]), written to and worked on in `work`. No runs when no file holds an image: the
 /// files without images are then the files themselves.
@@ -149,7 +159,8 @@ fn without_opaque(
     again(baselines, inputs, split, &dir, opaque::strip_all)
 }
 
-/// Measures `tools` again on the files of `inputs` as `strip` writes them, in `dir`.
+/// Measures `tools` again on the files of `inputs` as `strip` writes them, in `dir`, each under
+/// its path.
 fn again(
     tools: &[&Tool],
     inputs: &[Input],
@@ -160,8 +171,9 @@ fn again(
     let files = dir.join("files");
     fs::create_dir_all(&files)?;
     let mut stripped = Vec::with_capacity(inputs.len());
-    for (index, input) in inputs.iter().enumerate() {
-        let source = files.join(index.to_string());
+    for input in inputs {
+        let source = files.join(&input.path);
+        source.parent().map_or(Ok(()), fs::create_dir_all)?;
         let mut writer = BufWriter::new(File::create(&source)?);
         let mut reader = BufReader::new(File::open(&input.source)?);
         strip(&mut reader, &mut writer)?;
@@ -178,7 +190,7 @@ fn again(
     }
     let scratch = dir.join("work");
     fs::create_dir_all(&scratch)?;
-    let bench = Bench::new(&scratch, &stripped, split);
+    let bench = Bench::new(&scratch, &files, &stripped, split);
     Ok(tools
         .iter()
         .flat_map(|tool| measure::tool(tool, &bench).1)

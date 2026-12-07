@@ -37,8 +37,9 @@ const TOOLS: &[&str] = &[
     "clp-s",
     "dpkg-query",
 ];
-/// The runs of the built-in list: two per tool, one for clp-s, which runs file by file only.
-const BUILT_IN_RUNS: usize = 47;
+/// The runs of the built-in list: two per tool, one for clp-s, which runs file by file only, and
+/// one for each entry that only appends.
+const BUILT_IN_RUNS: usize = 49;
 
 /// A scratch repository root, removed when the test ends.
 struct Root(PathBuf);
@@ -199,6 +200,12 @@ fn tool_info<'a>(values: &'a Value, tool: &str) -> &'a Value {
 /// The packed and dictionary bytes of a run on the fixtures: known for the stand-ins, which
 /// copy; only checked to be there for the prototype, which really packs.
 fn fixture_sizes(tool: &str, mode: &str, run: &Value, trained: bool) -> (u64, u64) {
+    if mode == "appended" {
+        assert!(run.get("streams").is_none(), "{tool} {mode}");
+        let packed = run["packed_bytes"].as_u64().unwrap();
+        assert!(packed > 0, "{tool} {mode}");
+        return (packed, 0);
+    }
     let copied = match (mode, run["files"] == "all") {
         ("tar", true) => FIXTURES_TAR,
         ("tar", false) => 512 + 3584 + 1024,
@@ -256,7 +263,8 @@ fn check_fixture_run(info: &Value, mode: &str, run: &Value) {
     }
     assert_eq!(run["train_peak_kib"].is_null(), !trained, "{tool} {mode}");
     assert!(run["pack_seconds"].as_f64().unwrap() > 0.0, "{tool} {mode}");
-    let searched = !info["search"].is_null();
+    let searched = !info["search"].is_null() || mode == "appended";
+    check_fetched(mode, run);
     let peak = if searched {
         Value::from(1024)
     } else {
@@ -271,6 +279,34 @@ fn check_fixture_run(info: &Value, mode: &str, run: &Value) {
         Value::Null
     };
     assert_eq!(run["search_count"], count, "{tool} {mode}");
+}
+
+/// The files of the fixtures fetched from the archive in mode appended, by size: the archived
+/// session of agent-a, the edge cases of agent-c (the third of five) and the second session of
+/// agent-a.
+const FETCHED: [(&str, u64); 3] = [("smallest", 1124), ("median", 1330), ("largest", 3347)];
+
+/// The files fetched from the archive of a run on the fixtures in mode appended; none in the
+/// other modes.
+fn check_fetched(mode: &str, run: &Value) {
+    let Some(fetched) = run.get("fetched") else {
+        assert_ne!(mode, "appended");
+        return;
+    };
+    let picks: Vec<(&str, u64)> = fetched
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|fetched| {
+            assert_eq!(fetched["peak_kib"], 1024, "{fetched}");
+            assert!(fetched["seconds"].as_f64().unwrap() > 0.0, "{fetched}");
+            let read = fetched["read_bytes"].as_u64().unwrap();
+            assert!(read > 0, "{fetched}");
+            let name = fetched["file"].as_str().unwrap();
+            (name, fetched["original_bytes"].as_u64().unwrap())
+        })
+        .collect();
+    assert_eq!(picks, FETCHED, "{run}");
 }
 
 /// Numbers only: no file name and no line content of the fixtures in the results. The
@@ -463,7 +499,8 @@ fn check_fixture_tools(values: &Value) {
         versions,
         [
             zstd, zstd, zstd, xz, brotli, bsc, package, package, zstd, zstd, zstd, zli, zli,
-            package, bench, bench, bench, bench, bench, bench, bench, bench, bench, bench
+            package, bench, bench, bench, bench, bench, bench, bench, bench, bench, bench, bench,
+            bench
         ]
     );
     for info in values["tools"].as_array().unwrap() {
@@ -546,10 +583,13 @@ fn gnu_time_must_be_there_and_report_the_peak() {
     let out = root.run(&bin.display().to_string(), &[], &["fixtures"]);
     assert_eq!(out.status.code(), Some(1), "{out:?}");
     let first_step = |values: &Value, tool: &str| {
-        if tool_info(values, tool)["train"].is_null() {
-            "pack"
-        } else {
+        let info = tool_info(values, tool);
+        if !info["train"].is_null() {
             "train"
+        } else if info["pack"] == "" {
+            "append"
+        } else {
+            "pack"
         }
     };
     let values = root.values("fixtures");
@@ -658,6 +698,147 @@ fn training_samples_and_every_failing_step() {
     assert_eq!(verdicts(&values), expected);
 }
 
+/// A tool of a list for `--tools` that only appends: its archive is a directory with a copy of
+/// each file under its name, with one command replaced by `field: command`.
+fn archive_tool(name: &str, change: Option<(&str, &str)>) -> String {
+    let mut tool = serde_json::json!({
+        "name": name,
+        "version": "echo archive 1.0",
+        "threads": 1,
+        "files": "all",
+        "append": "cd \"$ROOT\" && mkdir -p \"$ARCHIVE/$(dirname \"$NAME\")\" && cp \"$NAME\" \"$ARCHIVE/$NAME\"",
+        "unpack_archive": "cp -R \"$ARCHIVE\" \"$OUT\"",
+        "fetch": "cp \"$ARCHIVE/$NAME\" \"$OUT\" && wc -c < \"$OUT\" > \"$READ\"",
+        "search_archive": "find \"$ARCHIVE\" -type f -exec cat {} + | grep -c '{' > \"$OUT\"",
+    });
+    if let Some((field, command)) = change {
+        tool[field] = command.into();
+    }
+    tool.to_string()
+}
+
+/// The mode appended with a tool that copies: the archive is as large as the files, every file
+/// comes back, the smallest, the median and the largest are fetched, and each of its steps that
+/// fails ends the run with its error. Only a failed append, unpack or fetch, or a fetched file
+/// with other bytes, loses the files.
+#[test]
+fn appended_runs_and_every_failing_step() {
+    let root = Root::new("appended");
+    root.fixtures("fixtures");
+    let changed = "cp -R \"$ARCHIVE\" \"$OUT\" && find \"$OUT\" -type f -exec sh -c 'echo >> \"$1\"' _ {} \\;";
+    let list = tools(&[
+        archive_tool("archive", None),
+        archive_tool("no append", Some(("append", "exit 3"))),
+        archive_tool("no archive", Some(("append", "true"))),
+        archive_tool("no unpack", Some(("unpack_archive", "exit 4"))),
+        archive_tool("changed", Some(("unpack_archive", changed))),
+        archive_tool("no fetch", Some(("fetch", "exit 5"))),
+        archive_tool(
+            "other bytes",
+            Some(("fetch", "printf x > \"$OUT\"; echo 1 > \"$READ\"")),
+        ),
+        archive_tool("no read", Some(("fetch", "cp \"$ARCHIVE/$NAME\" \"$OUT\""))),
+        archive_tool("no search", Some(("search_archive", "exit 7"))),
+        archive_tool("no count", Some(("search_archive", "true"))),
+    ]);
+    let tools_file = root.write_tools(&list);
+    let bin = root.bin("bin", &["time"], &[]);
+    let path = format!("{}:{SYSTEM_PATH}", bin.display());
+    let out = root.run(&path, &[], &["fixtures", "--tools", &tools_file]);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    // The first tool is the baseline: measured again without the opaque base64 of the fixtures.
+    let stderr = text(&out.stderr);
+    assert!(
+        stderr.contains("bench run: 8 of 11 runs failed"),
+        "{stderr}"
+    );
+    let values = root.values("fixtures");
+    let runs = runs(&values);
+    assert!(runs.iter().all(|(_, mode, _)| mode == "appended"));
+    let (_, _, copied) = &runs[0];
+    check_copied_archive(copied);
+    check_failed_steps(&runs);
+    let expected = [
+        "archive: \"yes\"",
+        "no append: \"no\"",
+        "no archive: \"no\"",
+        "no unpack: \"no\"",
+        "changed: \"json-equal\"",
+        "no fetch: \"no\"",
+        "other bytes: \"no\"",
+        "no read: null",
+        "no search: null",
+        "no count: null",
+    ];
+    assert_eq!(verdicts(&values), expected);
+    let info = tool_info(&values, "archive");
+    assert_eq!(
+        (&info["pack"], &info["modes"]),
+        (&"".into(), &serde_json::json!(["appended"]))
+    );
+    assert!(info["fetch"].as_str().unwrap().contains("$READ"));
+    assert_numbers_only(&root.results("fixtures"));
+}
+
+/// The runs after the first of `appended_runs_and_every_failing_step`: the unpack that adds a
+/// newline to every file gives each back JSON-equal, every other run failed in its step.
+fn check_failed_steps(runs: &[(String, String, Value)]) {
+    let (_, _, changed) = &runs[4];
+    assert_eq!(
+        (&changed["files_identical"], &changed["files_json_equal"]),
+        (&0.into(), &5.into())
+    );
+    let missing = "No such file or directory (os error 2)";
+    let errors: Vec<String> = runs[1..]
+        .iter()
+        .filter(|(tool, _, _)| tool != "changed")
+        .map(|(_, _, run)| run["error"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(
+        errors,
+        [
+            "append: ended with exit status: 3".to_owned(),
+            format!("append: {missing}"),
+            "unpack_archive: ended with exit status: 4".to_owned(),
+            "fetch: ended with exit status: 5".to_owned(),
+            "fetch: the smallest file did not come back byte for byte".to_owned(),
+            "fetch: no count of bytes read in $READ".to_owned(),
+            "search_archive: ended with exit status: 7".to_owned(),
+            "search_archive: no count of matches in $OUT".to_owned(),
+        ]
+    );
+}
+
+/// The run of the archive that copies the fixtures: as large as they are, every file back, the
+/// bytes read those of the fetched file, the lines with `{` counted in the files put together
+/// (the cut-off last line of the trace runs on into the next file).
+fn check_copied_archive(run: &Value) {
+    assert_eq!(run["packed_bytes"], 8822);
+    assert_eq!(run["total_bytes"], 8822);
+    assert_eq!(run["files_identical"], 5);
+    assert_eq!(run["search_count"], 38);
+    assert_eq!(run["pack_peak_kib"], 1024);
+    let fetched = run["fetched"].as_array().unwrap();
+    let read: Vec<(&Value, &Value)> = fetched
+        .iter()
+        .map(|one| (&one["read_bytes"], &one["original_bytes"]))
+        .collect();
+    assert!(
+        read.iter().all(|(read, original)| read == original),
+        "{run}"
+    );
+    let picks: Vec<(&str, u64)> = fetched
+        .iter()
+        .map(|one| {
+            (
+                one["file"].as_str().unwrap(),
+                one["original_bytes"].as_u64().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(picks, FETCHED);
+}
+
 /// A test set of five files with seven lines each that hold `error`, all ending in a newline.
 fn errors(root: &Root) {
     let set = root.0.join("testdata/errors");
@@ -692,6 +873,8 @@ fn searches_count_every_match() {
             "zstd -19 --long=31 tar: 35",
             "zstd -19 --long=31 per-file: 35",
             "clp-s --compression-level 19 per-file: 35",
+            "bench proto archive, zstd -19 per stream appended: 35",
+            "bench proto archive, zstd -9 per stream appended: 35",
         ]
     );
 

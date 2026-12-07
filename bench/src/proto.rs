@@ -106,8 +106,8 @@ enum Step {
     /// Append files to an archive of prototype 1, one segment per file
     ///
     /// Each FILE, named by its path as given (relative, without ..), becomes the next segment
-    /// of ARCHIVE, a directory created when missing: its streams packed on their own at zstd
-    /// level 19, and the long strings no earlier segment holds; a long string an earlier
+    /// of ARCHIVE, a directory created when missing: its streams packed on their own with zstd
+    /// (level 19 unless --level says), and the long strings no earlier segment holds; a long string an earlier
     /// segment holds is only referred to. Reads the store of the segments ARCHIVE has first,
     /// so files appended in one call or in several give the same segments. Unpacks every new
     /// segment again and fails if its file does not come back byte for byte. Prints the
@@ -124,7 +124,8 @@ enum Step {
     /// with, then that segment, and of the earlier segments only the store frames of those
     /// that hold a long string the file refers to. Writes the file to OUT, a new file, checking
     /// its BLAKE3. Prints the segments whose head it read, the segments it read more of, the
-    /// bytes it read, the bytes of the archive and the share it read.
+    /// bytes it read, the bytes of the archive and the share it read; with --read, also writes
+    /// the bytes it read to a file, for `bench run`.
     Fetch(Fetch),
     /// Count the lines of an archive that `bench proto append` wrote with TEXT in a string value
     ///
@@ -133,7 +134,8 @@ enum Step {
     /// TEXT across the end of a value. A line kept unchanged (not JSON) counts when it holds
     /// TEXT anywhere. Reads every segment, searches each long string of the store once, where
     /// it comes in, and the other values in their streams, without rebuilding a line. Prints
-    /// the segments, the lines, the long strings searched and the lines with TEXT.
+    /// the segments, the lines, the long strings searched and the lines with TEXT; with
+    /// --count, also writes the lines with TEXT to a file, for `bench run`.
     Search(Search),
 }
 
@@ -143,6 +145,10 @@ struct Append {
     /// The prototype: only fields-zstd appends
     #[arg(long, value_enum)]
     prototype: Name,
+    /// The zstd level of every zstd frame of the new segments, 1 to 19 [default: 19]; unpack,
+    /// fetch and search need no level
+    #[arg(long, value_parser = clap::value_parser!(i32).range(1..=19))]
+    level: Option<i32>,
     /// Directory of the archive, one file per segment
     archive: PathBuf,
     /// Files to append, in this order
@@ -153,6 +159,9 @@ struct Append {
 /// The arguments of `fetch`.
 #[derive(Debug, Clone, PartialEq, Eq, clap::Args)]
 struct Fetch {
+    /// Write the bytes read to FILE, as a number
+    #[arg(long, value_name = "FILE")]
+    read: Option<PathBuf>,
     /// Directory of the archive
     archive: PathBuf,
     /// The name of the file in the archive, as it was appended
@@ -164,6 +173,9 @@ struct Fetch {
 /// The arguments of `search`.
 #[derive(Debug, Clone, PartialEq, Eq, clap::Args)]
 struct Search {
+    /// Write the number of lines with the text to FILE
+    #[arg(long, value_name = "FILE")]
+    count: Option<PathBuf>,
     /// Directory of the archive
     archive: PathBuf,
     /// The text to search for, as bytes
@@ -464,6 +476,7 @@ fn refused(path: &Path, why: &str) -> io::Error {
 fn append_files(
     Append {
         prototype,
+        level,
         archive,
         files,
     }: &Append,
@@ -497,7 +510,7 @@ fn append_files(
             return Err(refused(path, "the archive holds a file of this name"));
         }
         let file = fs::read(path)?;
-        let segment = segment::append(name, &file, &mut store, pack::LEVEL)?;
+        let segment = segment::append(name, &file, &mut store, level.unwrap_or(pack::LEVEL))?;
         write_new(&segment_path(archive, segments), &segment)?;
         (segments, bytes) = (
             segments.saturating_add(1),
@@ -538,7 +551,13 @@ fn no_segment(archive: &Path) -> io::Error {
 /// Counts the lines of the archive that `search` names with its text in a string value,
 /// segment by segment, without rebuilding them ([`segment::search`]); an error when the archive
 /// has no segment. Returns the table to print.
-fn search_archive(Search { archive, text }: &Search) -> io::Result<String> {
+fn search_archive(
+    Search {
+        count,
+        archive,
+        text,
+    }: &Search,
+) -> io::Result<String> {
     let text = search::Text::new(text.as_bytes());
     let mut found = Vec::new();
     let (mut segments, mut lines, mut matching) = (0_usize, 0_u64, 0_u64);
@@ -551,6 +570,7 @@ fn search_archive(Search { archive, text }: &Search) -> io::Result<String> {
     if segments == 0 {
         return Err(no_segment(archive));
     }
+    write_number(count.as_deref(), matching)?;
     Ok(format!(
         "| segments | lines | long strings | lines with the text |\n\
          | ---: | ---: | ---: | ---: |\n\
@@ -589,7 +609,14 @@ struct Scanned {
 /// Writes the file of the archive that `fetch` names to its output, reading only what it needs:
 /// the heads up to its segment, the segment, and the store frames of the earlier segments it
 /// refers to. Returns the table to print.
-fn fetch_file(Fetch { archive, path, out }: &Fetch) -> io::Result<String> {
+fn fetch_file(
+    Fetch {
+        read: read_to,
+        archive,
+        path,
+        out,
+    }: &Fetch,
+) -> io::Result<String> {
     let mut scanned = Vec::new();
     let (mut file, mut segment) = loop {
         let number = scanned.len();
@@ -627,6 +654,7 @@ fn fetch_file(Fetch { archive, path, out }: &Fetch) -> io::Result<String> {
     let read = read.saturating_add(segment.len());
     let total = archive_bytes(archive);
     let to_u64 = |len: usize| u64::try_from(len).unwrap_or(u64::MAX);
+    write_number(read_to.as_deref(), to_u64(read))?;
     Ok(format!(
         "| heads read | segments read | bytes read | archive bytes | share |\n\
          | ---: | ---: | ---: | ---: | ---: |\n\
@@ -659,6 +687,11 @@ fn earlier_store(
         segment::load(&segment.start, &mut store)?;
     }
     Ok((store, needed.len()))
+}
+
+/// Writes `number` and a newline to `path`, if there is one.
+fn write_number(path: Option<&Path>, number: u64) -> io::Result<()> {
+    path.map_or(Ok(()), |path| fs::write(path, format!("{number}\n")))
 }
 
 /// The bytes of the segments of `archive`, from the sizes of their files, up to the first
