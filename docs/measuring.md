@@ -815,7 +815,7 @@ gives [`report.md`](../bench/tests/golden/report.md). The sections:
 
 | Section | What it shows |
 | --- | --- |
-| Machine | CPU model, logical cores, memory in GiB |
+| Machine | CPU model, logical cores, memory in GiB; for merged values every run with its day, its machine numbered in the column **machine** (runs of the same number are compared in speed), CPU, logical cores, memory and the runs taken from it ([below](#merged-runs-bench-report---merge)) |
 | Tools | name, version, threads, files, modes and the verdict `bit_exact` of every tool |
 | Test set | files and bytes of all files, of the measure split and of the train split; the seed; changed inputs |
 | Sizes and times | one table per mode: original and total bytes, ratio, bits per byte, ratio against the baseline and against the smallest third-party tool as fast (`vs equally fast`), pack and unpack time and throughput, the tier, peak memory of each, and per run whether every file came back; when a run is in mode appended, also the table appended ([below](#the-table-appended)) |
@@ -855,8 +855,8 @@ from the values `values.json` already has:
 failed files is compared by the bytes it did pack; with no failed files, that is comparing
 seconds. The training of a dictionary is not part of the pack time. The cells of a failed run
 stay empty. In merged runs (below), `vs equally fast` and **tier** compare only runs taken from
-the same run, so that times of different machines are never compared; a run with no such tool
-or baseline from its own run gets `-`. The invented values
+runs of the same machine, so that times of different machines are never compared; a run with no
+such tool or baseline from its machine gets `-`. The invented values
 [`report-speed-values.json`](../bench/tests/golden/report-speed-values.json) give
 [`report-speed.md`](../bench/tests/golden/report-speed.md): a prototype that packs faster and
 smaller than a third-party tool, one slower than every tool, one beaten in size and speed by a
@@ -915,9 +915,21 @@ total bytes, else the runs disagree and nothing is written; so must a run of the
 without images and opaque base64. The runs are ordered as the tools,
 tar before per file, so the baseline is the first tool of the first run. The date is the latest,
 `machine` that of the first run, and `merged` names every run with its day, its machine and the
-runs taken from it; the report shows them instead of the machine, and compares speeds
-(`vs equally fast`, **tier**) only between runs taken from the same run. The verdict of each
+runs taken from it; the report shows them instead of the machine. The verdict of each
 tool is the worst of its runs taken, as `bench run` gives it.
+
+The report compares speeds (`vs equally fast`, **tier**) only between runs taken from runs of the
+same machine ([ADR 0038](adr/0038-several-runs-merged-into-one.md#addendum-2026-12-07-speeds-compared-per-machine)):
+the same CPU, logical cores and memory (`MemTotal`), with the CPU and the memory known; runs of
+an unknown machine are compared only within themselves. So a prototype measured in a later list
+is compared with the fast third-party tools and the baseline of an earlier list from the same
+machine, as in one run. Its table of merged runs numbers the machines in the column **machine**:
+runs with the same number are compared. `values.json` does not show whether a machine had other
+load during a run, so the report does not say that it had none; lists run side by side on one
+machine are comparable among themselves, and what load they ran under belongs next to the
+results. The tests in
+[`bench/src/report/speed.rs`](../bench/src/report/speed.rs) merge the invented speed values from
+lists of one machine, of two machines and of an unknown machine.
 `scripts/ci.sh acceptance` merges the runs that every merged `values.json` under `results/` names
 again, in its order, and is red when `values.json` or `report.md` differs from the one kept.
 

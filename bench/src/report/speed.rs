@@ -1,20 +1,22 @@
 //! The speed columns of the tables "Sizes and times" (ADR 0001, addendum of 2026-12-06): the
 //! throughput of a run, `vs equally fast` and its tier. Times are compared per byte of the files
-//! that came back, and only between runs measured in the same run, never across the runs merged
-//! from several. Pure.
+//! that came back, and only between runs measured on the same machine: in the same run, or, in
+//! values merged from several runs, in runs of the same machine (ADR 0038, addendum of
+//! 2026-12-07). Pure.
 
 use std::cmp::Ordering;
+use std::ptr;
 
 use super::merge::label;
 use super::render::{is_prototype, versus};
-use crate::run::{Measured, Outcome, Run, ToolInfo, Values, packed_original};
+use crate::run::{Machine, Measured, Outcome, Run, ToolInfo, Values, packed_original};
 
 /// A run is of the read tier when it unpacks at most this many times as long as its baseline.
 const READ_TIER: f64 = 10.0;
 
 /// `vs equally fast` (ADR 0001, addendum of 2026-12-06): the ratio of a run over the ratio of
 /// the smallest other third-party tool that packed the same files in the same mode at least as
-/// fast, per byte, in the same run; `-` when there is none. Like the rule, it takes every
+/// fast, per byte, on the same machine; `-` when there is none. Like the rule, it takes every
 /// third-party tool, also one that gave files back only as the same JSON or lost some: so it
 /// never favours a prototype, and the column `bit-exact` shows the verdict of each.
 pub(super) fn equally_fast(values: &Values, run: &Run, measured: &Measured) -> String {
@@ -27,7 +29,7 @@ pub(super) fn equally_fast(values: &Values, run: &Run, measured: &Measured) -> S
                 && other.mode == run.mode
                 && other.files == run.files
                 && third_party(&values.tools, &other.tool)
-                && same_run(values, run, other)
+                && same_machine(values, run, other)
         })
         .filter_map(|other| match &other.outcome {
             Outcome::Measured(numbers)
@@ -65,7 +67,7 @@ fn smaller(a: &Run, a_numbers: &Measured, b: &Run, b_numbers: &Measured) -> Orde
 }
 
 /// The tier of a run (ADR 0001, addendum of 2026-12-06): `read` when it took at most
-/// [`READ_TIER`] times as long to unpack as its baseline from the same run, per byte, else
+/// [`READ_TIER`] times as long to unpack as its baseline from the same machine, per byte, else
 /// `archive`; `-` without such a baseline.
 pub(super) fn tier(
     values: &Values,
@@ -73,7 +75,7 @@ pub(super) fn tier(
     measured: &Measured,
     base: Option<(&Run, &Measured)>,
 ) -> String {
-    base.filter(|(base, _)| same_run(values, run, base))
+    base.filter(|(base, _)| same_machine(values, run, base))
         .map_or_else(
             || "-".to_owned(),
             |(base, numbers)| {
@@ -96,17 +98,27 @@ fn at_least(speed: (u64, f64), times: f64, other: (u64, f64)) -> bool {
     float(bytes) * other_seconds * times >= float(other_bytes) * seconds
 }
 
-/// Whether two runs of the same values were measured in the same run: always for the values of
-/// one run; for merged values, when the same run of `merged` names both.
-fn same_run(values: &Values, run: &Run, other: &Run) -> bool {
+/// Whether two runs of the same values were measured on the same machine: always for the values
+/// of one run; for merged values, when they were taken from the same run of `merged`, or from
+/// runs of the same machine, whatever their order and day.
+fn same_machine(values: &Values, run: &Run, other: &Run) -> bool {
     let origin = |run: &Run| {
         let taken = label(run);
         values
             .merged
             .iter()
-            .position(|source| source.taken.contains(&taken))
+            .find(|source| source.taken.contains(&taken))
     };
-    values.merged.is_empty() || origin(run).is_some_and(|at| origin(other) == Some(at))
+    values.merged.is_empty()
+        || origin(run)
+            .zip(origin(other))
+            .is_some_and(|(one, two)| ptr::eq(one, two) || same(&one.machine, &two.machine))
+}
+
+/// Whether two machines are known to be the same: the same CPU, logical cores and memory, with
+/// the CPU and the memory known. `values.json` does not show whether a machine had other load.
+pub(super) fn same(one: &Machine, two: &Machine) -> bool {
+    one.cpu.is_some() && one.memory_kib.is_some() && one == two
 }
 
 /// The bytes of the files that came back per second, in MB/s (1,000,000 bytes) with two
@@ -187,56 +199,137 @@ mod tests {
         assert_eq!(fastest, ("-", "read"));
     }
 
-    #[test]
-    fn merged_values_compare_only_runs_of_the_same_run() {
+    /// The speed values as merged from three runs: `run-a` and `run-b` on the machine of the
+    /// values, `run-c` on `other`; `run-c` also holds `zstd -3`, the only tool that packs as fast
+    /// as `zstd -9`.
+    fn merged(other: &Machine) -> Values {
         let mut values = values();
-        let source = |run: &str, tools: &[&str]| Source {
+        let source = |run: &str, date: &str, machine: &Machine, tools: &[&str]| Source {
             run: run.to_owned(),
-            date: values.date.clone(),
-            machine: values.machine.clone(),
+            date: date.to_owned(),
+            machine: machine.clone(),
             taken: tools.iter().map(|tool| format!("{tool} (tar)")).collect(),
         };
-        let merged = vec![
+        let machine = values.machine.clone();
+        values.merged = vec![
             source(
                 "run-a",
+                "2026-12-06",
+                &machine,
                 &[
                     "zstd -19 --long=31",
-                    "zstd -3 --long=31",
+                    "zstd -9 --long=31",
                     "bench proto deltas, zstd -19 per stream",
                     "bench proto cm, context mixing per kind of stream",
                 ],
             ),
             source(
                 "run-b",
+                "2026-12-07",
+                &machine,
                 &[
-                    "zstd -9 --long=31",
                     "bsc -b1024 -e2",
                     "zli --profile serial -l 9",
                     "bench proto lz, best of zstd, LZMA2, brotli per stream",
                 ],
             ),
+            source(
+                "run-c",
+                "2026-12-07",
+                other,
+                &["zstd -3 --long=31", "bench proto, zstd -19 per stream"],
+            ),
         ];
-        values.merged = merged;
-        let report = markdown(&values);
+        values
+    }
+
+    /// Another machine than that of the speed values.
+    fn other_machine() -> Machine {
+        Machine {
+            cpu: Some("Other invented CPU @ 3.0 GHz".to_owned()),
+            logical_cores: 4,
+            memory_kib: Some(8_148_000),
+        }
+    }
+
+    #[test]
+    fn merged_values_compare_runs_of_the_same_machine_only() {
+        let report = markdown(&merged(&other_machine()));
         let expected = [
-            ("zstd -19 --long=31", ("1.40", "read")),
-            ("zstd -3 --long=31", ("-", "read")),
-            ("bench proto deltas, zstd -19 per stream", ("1.47", "read")),
+            ("zstd -19 --long=31", ("0.80", "read")),
+            // `zstd -3`, as fast, ran on the other machine.
+            ("zstd -9 --long=31", ("-", "read")),
+            ("bench proto deltas, zstd -19 per stream", ("1.26", "read")),
             (
                 "bench proto cm, context mixing per kind of stream",
-                ("1.67", "archive"),
+                ("1.33", "archive"),
             ),
-            ("zstd -9 --long=31", ("-", "-")),
-            ("bsc -b1024 -e2", ("0.89", "-")),
+            // From the second run of the machine: against the tools and the baseline of the first.
+            ("bsc -b1024 -e2", ("0.89", "archive")),
+            ("zli --profile serial -l 9", ("1.50", "read")),
             (
                 "bench proto lz, best of zstd, LZMA2, brotli per stream",
-                ("0.73", "-"),
+                ("0.73", "read"),
             ),
+            // The other machine has no baseline, and no third-party tool as fast as the prototype.
+            ("zstd -3 --long=31", ("-", "-")),
             ("bench proto, zstd -19 per stream", ("-", "-")),
         ];
         for (tool, cells) in expected {
             assert_eq!(rated(&report, tool), cells, "{tool}: {report}");
         }
+        assert_eq!(machines(&report), ["1", "1", "2"]);
+    }
+
+    /// The column machine of the table of merged runs.
+    fn machines(report: &str) -> Vec<&str> {
+        report
+            .lines()
+            .filter(|line| line.starts_with("| run-"))
+            .map(|line| line.split(" | ").nth(2).unwrap_or_default().trim())
+            .collect()
+    }
+
+    #[test]
+    fn runs_of_one_machine_compare_as_one_run() {
+        let mut values = merged(&values().machine);
+        let report = markdown(&values);
+        values.merged.clear();
+        let whole = markdown(&values);
+        let rows = |report: &str| {
+            report
+                .lines()
+                .filter(|line| line.split(" | ").count() == 16)
+                .map(str::to_owned)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(rows(&report), rows(&whole));
+        assert_eq!(rated(&report, "zstd -9 --long=31"), ("1.17", "read"));
+    }
+
+    #[test]
+    fn a_machine_not_known_is_compared_only_within_its_run() {
+        let unknown = Machine {
+            cpu: None,
+            ..other_machine()
+        };
+        let mut values = merged(&unknown);
+        values.merged[1].machine = unknown;
+        let report = markdown(&values);
+        let expected = [
+            // Only `zstd -9` of its own run counts, not `zli` of the second.
+            ("zstd -19 --long=31", ("1.20", "read")),
+            ("bsc -b1024 -e2", ("0.89", "-")),
+            ("zli --profile serial -l 9", ("-", "-")),
+            (
+                "bench proto lz, best of zstd, LZMA2, brotli per stream",
+                ("0.73", "-"),
+            ),
+        ];
+        for (tool, cells) in expected {
+            assert_eq!(rated(&report, tool), cells, "{tool}: {report}");
+        }
+        assert_eq!(machines(&report), ["1", "2", "3"]);
     }
 
     #[test]
