@@ -223,7 +223,7 @@ so compare the times of the same mode, and the counts only between runs of the s
 `bench proto search ARCHIVE TEXT` searches an archive of prototype 1
 ([Archive of segments](#archive-of-segments)) and counts like clp-s, not like `grep -c`: a line
 counts when one of its string values holds TEXT between its quotes, its bytes as written
-(escapes are not decoded, so `error` is not `error`). A key never counts, nor a number or
+(escapes are not decoded, so `\u0065rror` is not `error`). A key never counts, nor a number or
 a literal, nor TEXT across the end of one value and the start of the next (`"err","or"`), all of
 which `grep -c` counts. A line that prototype 1 keeps unchanged because it is not JSON counts
 when it holds TEXT anywhere, as with `grep -c`. On `public-agents-subset` that gives 783 lines
