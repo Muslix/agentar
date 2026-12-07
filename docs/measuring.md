@@ -129,6 +129,13 @@ subset is its directory linked under its own name, for example
 `mkdir testdata/public-agents-subset-claude-code-mimo && cp -al testdata/public-agents-subset/claude-code-mimo testdata/public-agents-subset-claude-code-mimo/`,
 then `scripts/bench-image.sh --run public-agents-subset-claude-code-mimo --tools results/tools-public-agents-subset-speed.json`.
 
+The archive scenario (mode appended) is measured on the subset with the baseline and both
+archive entries, as
+[`results/tools-public-agents-subset-appended.json`](../results/tools-public-agents-subset-appended.json):
+`scripts/bench-image.sh --run public-agents-subset --tools results/tools-public-agents-subset-appended.json`
+(about 2 minutes, [report](../results/2026-12-07-public-agents-subset-appended/report.md), the
+table [appended](#the-table-appended)).
+
 OpenZL's trained compressor (`$DICT.zli`) is only needed to pack, so the `lz` entry writes an
 empty `$DICT` and its dictionary counts 0 bytes. Its training runs on one thread for at most
 300 seconds (`--max-time-secs`), so its result depends a little on the speed of the machine.
