@@ -107,11 +107,12 @@ enum Step {
     ///
     /// Each FILE, named by its path as given (relative, without ..), becomes the next segment
     /// of ARCHIVE, a directory created when missing: its streams packed on their own with zstd
-    /// (level 19 unless --level says), and the long strings no earlier segment holds; a long string an earlier
-    /// segment holds is only referred to. Reads the store of the segments ARCHIVE has first,
-    /// so files appended in one call or in several give the same segments. Unpacks every new
-    /// segment again and fails if its file does not come back byte for byte. Prints the
-    /// number of segments and the bytes of the archive. Not the archive format of agentar.
+    /// (level 19 unless --level says), and the long strings no earlier segment holds; a long
+    /// string an earlier segment holds is only referred to. Reads the store of the segments
+    /// ARCHIVE has first, so files appended in one call or in several give the same segments.
+    /// Unpacks every new segment again and fails if its file does not come back byte for byte.
+    /// Prints the number of segments and the bytes of the archive. Not the archive format of
+    /// agentar.
     Append(Append),
     /// Unpack every file of an archive that `bench proto append` wrote
     ///

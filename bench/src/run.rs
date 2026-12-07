@@ -1,6 +1,7 @@
 //! `bench run`: analyses a test set as `bench analyze` does, measures every tool of the list on
-//! it, the files as one tar archive and file by file, checks that every file comes back (byte
-//! for byte, or else as the same JSON records), and writes `results/<date>-<testset>/` with
+//! it, the files as one tar archive and file by file, and for a tool with the commands of an
+//! archive appended one by one to it, checks that every file comes back (byte for byte, or else
+//! as the same JSON records), and writes `results/<date>-<testset>/` with
 //! `analysis.json`, `analysis.md`, `values.json`, `values.md` and the `report.md` of
 //! `bench report`: one directory, one date. `values.json` also holds what the field-stream
 //! prototype (`bench proto`) finds in the test set, the base64 images in it, and, when there are
