@@ -10,15 +10,23 @@ use serde::{Deserialize, Serialize};
 
 use super::mixing;
 use super::pack::{self, Variant};
+use super::timings::Timer;
 
 /// A packing method of phase 0.
 pub trait Prototype {
     /// `input` packed with `dict` (none when empty) and its zstd frames at `level` (none:
     /// [`pack::LEVEL`]), and where its bytes went. Fails when the input would not come back
-    /// byte for byte, or when the prototype has no zstd frames and `level` names one.
-    fn pack(&self, input: &[u8], dict: &[u8], level: Option<i32>) -> io::Result<Packed>;
-    /// The input that [`Self::pack`] packed with the same `dict`.
-    fn unpack(&self, packed: &[u8], dict: &[u8]) -> io::Result<Vec<u8>>;
+    /// byte for byte, or when the prototype has no zstd frames and `level` names one. Only
+    /// prototype 1 times its steps with `timer` ([`pack::pack_timed`]); the others never lap.
+    fn pack(
+        &self,
+        input: &[u8],
+        dict: &[u8],
+        level: Option<i32>,
+        timer: &mut Timer,
+    ) -> io::Result<Packed>;
+    /// The input that [`Self::pack`] packed with the same `dict`; timed as there.
+    fn unpack(&self, packed: &[u8], dict: &[u8], timer: &mut Timer) -> io::Result<Vec<u8>>;
     /// A dictionary trained on `samples`; empty when there is none to train.
     fn train(&self, samples: &[Vec<u8>]) -> Vec<u8>;
 }
@@ -168,12 +176,19 @@ pub const KINDS: [&str; 7] = [
 struct FieldsZstd;
 
 impl Prototype for FieldsZstd {
-    fn pack(&self, input: &[u8], dict: &[u8], level: Option<i32>) -> io::Result<Packed> {
-        pack::pack(input, dict, Variant::Whole, level.unwrap_or(pack::LEVEL))
+    fn pack(
+        &self,
+        input: &[u8],
+        dict: &[u8],
+        level: Option<i32>,
+        timer: &mut Timer,
+    ) -> io::Result<Packed> {
+        let level = level.unwrap_or(pack::LEVEL);
+        pack::pack_timed(input, dict, Variant::Whole, level, timer)
     }
 
-    fn unpack(&self, packed: &[u8], dict: &[u8]) -> io::Result<Vec<u8>> {
-        pack::unpack(packed, dict, Variant::Whole)
+    fn unpack(&self, packed: &[u8], dict: &[u8], timer: &mut Timer) -> io::Result<Vec<u8>> {
+        pack::unpack_timed(packed, dict, Variant::Whole, timer)
     }
 
     fn train(&self, samples: &[Vec<u8>]) -> Vec<u8> {
@@ -185,11 +200,17 @@ impl Prototype for FieldsZstd {
 struct FieldsDelta;
 
 impl Prototype for FieldsDelta {
-    fn pack(&self, input: &[u8], dict: &[u8], level: Option<i32>) -> io::Result<Packed> {
+    fn pack(
+        &self,
+        input: &[u8],
+        dict: &[u8],
+        level: Option<i32>,
+        _timer: &mut Timer,
+    ) -> io::Result<Packed> {
         pack::pack(input, dict, Variant::Deltas, level.unwrap_or(pack::LEVEL))
     }
 
-    fn unpack(&self, packed: &[u8], dict: &[u8]) -> io::Result<Vec<u8>> {
+    fn unpack(&self, packed: &[u8], dict: &[u8], _timer: &mut Timer) -> io::Result<Vec<u8>> {
         pack::unpack(packed, dict, Variant::Deltas)
     }
 
@@ -202,11 +223,17 @@ impl Prototype for FieldsDelta {
 struct FieldsLz;
 
 impl Prototype for FieldsLz {
-    fn pack(&self, input: &[u8], dict: &[u8], level: Option<i32>) -> io::Result<Packed> {
+    fn pack(
+        &self,
+        input: &[u8],
+        dict: &[u8],
+        level: Option<i32>,
+        _timer: &mut Timer,
+    ) -> io::Result<Packed> {
         pack::pack(input, dict, Variant::Lz, level.unwrap_or(pack::LEVEL))
     }
 
-    fn unpack(&self, packed: &[u8], dict: &[u8]) -> io::Result<Vec<u8>> {
+    fn unpack(&self, packed: &[u8], dict: &[u8], _timer: &mut Timer) -> io::Result<Vec<u8>> {
         pack::unpack(packed, dict, Variant::Lz)
     }
 
@@ -232,7 +259,13 @@ impl FieldsCm {
 }
 
 impl Prototype for FieldsCm {
-    fn pack(&self, input: &[u8], dict: &[u8], level: Option<i32>) -> io::Result<Packed> {
+    fn pack(
+        &self,
+        input: &[u8],
+        dict: &[u8],
+        level: Option<i32>,
+        _timer: &mut Timer,
+    ) -> io::Result<Packed> {
         Self::no_dict(dict)?;
         if level.is_some() {
             return Err(io::Error::new(
@@ -243,7 +276,7 @@ impl Prototype for FieldsCm {
         mixing::pack(input, self.0)
     }
 
-    fn unpack(&self, packed: &[u8], dict: &[u8]) -> io::Result<Vec<u8>> {
+    fn unpack(&self, packed: &[u8], dict: &[u8], _timer: &mut Timer) -> io::Result<Vec<u8>> {
         Self::no_dict(dict)?;
         mixing::unpack(packed, self.0)
     }
@@ -293,16 +326,17 @@ mod tests {
         for name in [Name::Cm, Name::CmSmall, Name::CmOrders] {
             let b = name.prototype();
             assert_eq!(b.train(&[input.to_vec()]), Vec::<u8>::new());
-            let packed = b.pack(input, &[], None).unwrap();
-            assert_eq!(b.unpack(&packed.bytes, &[]).unwrap(), input);
+            let off = &mut Timer::off();
+            let packed = b.pack(input, &[], None, off).unwrap();
+            assert_eq!(b.unpack(&packed.bytes, &[], off).unwrap(), input);
             for err in [
-                b.pack(input, b"dict", None).unwrap_err(),
-                b.unpack(&packed.bytes, b"dict").unwrap_err(),
+                b.pack(input, b"dict", None, off).unwrap_err(),
+                b.unpack(&packed.bytes, b"dict", off).unwrap_err(),
             ] {
                 assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
                 assert_eq!(err.to_string(), "prototype B takes no dictionary");
             }
-            let err = b.pack(input, &[], Some(pack::LEVEL)).unwrap_err();
+            let err = b.pack(input, &[], Some(pack::LEVEL), off).unwrap_err();
             assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
             assert_eq!(err.to_string(), "prototype B takes no zstd level");
         }

@@ -36,6 +36,7 @@ use super::lz;
 use super::prototype::{Kind, Packed, StreamBytes};
 use super::store::Store;
 use super::streams::Streams;
+use super::timings::{Step, Timer};
 
 /// The zstd level of every stream unless packing is given another.
 pub const LEVEL: i32 = 19;
@@ -103,11 +104,16 @@ impl Variant {
         }
     }
 
-    /// The store from the next frames: two, or three with deltas.
-    fn decode(self, frames: &mut impl Iterator<Item = Vec<u8>>) -> Option<Store> {
+    /// The store from the next frames: two, or three with deltas; timed by `timer` for
+    /// prototype 1 ([`Store::decode`]).
+    fn decode(
+        self,
+        frames: &mut impl Iterator<Item = Vec<u8>>,
+        timer: &mut Timer,
+    ) -> Option<Store> {
         let (text, binary) = (frames.next()?, frames.next()?);
         match self {
-            Self::Whole => Store::decode(&text, &binary),
+            Self::Whole => Store::decode(&text, &binary, timer),
             Self::Deltas | Self::Lz => Store::decode_deltas(&text, &binary, &frames.next()?),
         }
     }
@@ -129,6 +135,12 @@ impl Split {
     /// Splits `input`: as a tar archive when it is one, else as one file; with [`Variant::Lz`]
     /// the store in the order of [`Store::order`].
     fn new(input: &[u8], variant: Variant) -> Self {
+        Self::timed(input, variant, &mut Timer::off())
+    }
+
+    /// [`Self::new`], timed by `timer`: the members joined to one text as [`Step::Split`], the
+    /// text as [`Streams::split_timed`] says.
+    fn timed(input: &[u8], variant: Variant, timer: &mut Timer) -> Self {
         let (shape, frame, files) = match tar_split(input) {
             Some((frame, files)) => (TAR, frame, files),
             None => (FILE, Vec::new(), vec![input]),
@@ -145,7 +157,8 @@ impl Split {
             members.push((lines, unterminated));
         }
         let mut store = Store::default();
-        let mut streams = Streams::split(&text, &mut store);
+        timer.lap(Step::Split);
+        let mut streams = Streams::split_timed(&text, &mut store, timer);
         if variant == Variant::Lz {
             let new;
             (store, new) = store.reordered(&store.order(&streams.groups()));
@@ -165,8 +178,24 @@ impl Split {
 /// (none when empty) by zstd at `level`, and counts the bytes of each frame, its kind byte and
 /// lengths included, for the kind of stream it holds; the magic counts for the index.
 pub fn pack(input: &[u8], dict: &[u8], variant: Variant, level: i32) -> io::Result<Packed> {
-    let packed = encode(&Split::new(input, variant), dict, variant, level)?;
-    checked(input, packed, dict, variant)
+    pack_timed(input, dict, variant, level, &mut Timer::off())
+}
+
+/// [`pack`], timed by `timer` ([`super::timings::PACK`]): the split as [`Split::timed`] says,
+/// the store written as its streams as [`Step::Base64`], the index and every frame as
+/// [`Step::Compress`], and unpacking it again to compare as [`Step::Check`].
+pub fn pack_timed(
+    input: &[u8],
+    dict: &[u8],
+    variant: Variant,
+    level: i32,
+    timer: &mut Timer,
+) -> io::Result<Packed> {
+    let split = Split::timed(input, variant, timer);
+    let packed = encode(&split, dict, variant, level, timer)?;
+    let checked = checked(input, packed, dict, variant);
+    timer.lap(Step::Check);
+    checked
 }
 
 /// `packed` when it unpacks to `input`, else an error: the split did not give the input back.
@@ -182,6 +211,18 @@ fn checked(input: &[u8], packed: Packed, dict: &[u8], variant: Variant) -> io::R
 
 /// The input that [`pack`] packed with the same `dict` and `variant`.
 pub fn unpack(packed: &[u8], dict: &[u8], variant: Variant) -> io::Result<Vec<u8>> {
+    unpack_timed(packed, dict, variant, &mut Timer::off())
+}
+
+/// [`unpack`], timed by `timer` ([`super::timings::UNPACK`]): every frame as
+/// [`Step::Decompress`], the store as [`Store::decode`] says, the rest as [`Step::Join`] and
+/// the values as [`Streams::rebuild_timed`] says.
+pub fn unpack_timed(
+    packed: &[u8],
+    dict: &[u8],
+    variant: Variant,
+    timer: &mut Timer,
+) -> io::Result<Vec<u8>> {
     let broken = || {
         io::Error::new(
             io::ErrorKind::InvalidData,
@@ -195,7 +236,8 @@ pub fn unpack(packed: &[u8], dict: &[u8], variant: Variant) -> io::Result<Vec<u8
     while !rest.is_empty() {
         frames.push(frame(&mut rest, &mut decompressor)?.ok_or_else(broken)?);
     }
-    join(frames, variant).ok_or_else(broken)
+    timer.lap(Step::Decompress);
+    join(frames, variant, timer).ok_or_else(broken)
 }
 
 /// A dictionary for the streams of `samples`, their long strings kept as `variant` says, at
@@ -217,10 +259,18 @@ pub fn train(samples: &[Vec<u8>], variant: Variant) -> Vec<u8> {
     zstd::dict::from_samples(&parts, DICT_BYTES).unwrap_or_default()
 }
 
-/// The packed bytes of `split`, its zstd frames at `level`, counted by kind of stream.
-fn encode(split: &Split, dict: &[u8], variant: Variant, level: i32) -> io::Result<Packed> {
-    let index = index(split);
+/// The packed bytes of `split`, its zstd frames at `level`, counted by kind of stream; timed
+/// as [`pack_timed`] says.
+fn encode(
+    split: &Split,
+    dict: &[u8],
+    variant: Variant,
+    level: i32,
+    timer: &mut Timer,
+) -> io::Result<Packed> {
     let store = variant.encode(&split.store);
+    timer.lap(Step::Base64);
+    let index = index(split);
     let mut compressor = compressor(dict, level)?;
     let mut out = variant.magic().to_vec();
     let mut streams = StreamBytes::default();
@@ -245,6 +295,7 @@ fn encode(split: &Split, dict: &[u8], variant: Variant, level: i32) -> io::Resul
         out.extend_from_slice(kept);
         streams.add(stream, out.len().saturating_sub(start));
     }
+    timer.lap(Step::Compress);
     Ok(Packed {
         bytes: out,
         streams,
@@ -366,25 +417,27 @@ fn raw_frame<'a>(input: &mut &'a [u8]) -> Option<(u8, usize, &'a [u8])> {
 }
 
 /// The input from its frames, `None` when they do not fit together: the index has bytes left or
-/// there are frames it does not name.
-fn join(frames: Vec<Vec<u8>>, variant: Variant) -> Option<Vec<u8>> {
+/// there are frames it does not name. Timed as [`unpack_timed`] says.
+fn join(frames: Vec<Vec<u8>>, variant: Variant, timer: &mut Timer) -> Option<Vec<u8>> {
     let mut frames = frames.into_iter();
     let index = frames.next()?;
     let tar_frame = frames.next()?;
-    let store = variant.decode(&mut frames)?;
+    let store = variant.decode(&mut frames, timer)?;
     let (shape, members, names) = read_index(&index)?;
     let mut parts = Vec::with_capacity(names.len());
     for name in names {
         parts.push((name, frames.next()?));
     }
     frames.next().is_none().then_some(())?;
-    let text = Streams::from_parts(parts)?.rebuild(&store)?;
+    let text = Streams::from_parts(parts)?.rebuild_timed(&store, timer)?;
     let files = cut(&text, &members)?;
-    match shape {
+    let joined = match shape {
         FILE => files.into_iter().next(),
         TAR => tar_join(&tar_frame, files),
         _ => None,
-    }
+    };
+    timer.lap(Step::Join);
+    joined
 }
 
 /// The members of a split.
@@ -439,7 +492,7 @@ pub fn frames_after(index: &[u8]) -> Option<Vec<(Kind, Vec<u8>)>> {
 /// The input from the frames that [`split`] gave, the index first; `None` when they do not
 /// fit together.
 pub fn rebuild(frames: Vec<Vec<u8>>) -> Option<Vec<u8>> {
-    join(frames, Variant::Whole)
+    join(frames, Variant::Whole, &mut Timer::off())
 }
 
 /// The files of `text` by their lines, without the newline added to an unterminated one.
@@ -535,6 +588,7 @@ mod tests {
     use proptest::prelude::*;
 
     use super::super::prototype::Name;
+    use super::super::timings::{PACK, UNPACK};
     use super::*;
 
     /// Where the index starts in a packed file: after the magic and the kind and the two
@@ -651,6 +705,48 @@ mod tests {
         );
     }
 
+    /// Whether each of `steps` took time on `timer`, by name.
+    fn timed(timer: &Timer, steps: &[Step]) -> Vec<(&'static str, bool)> {
+        let timings = timer.timings(steps);
+        timings
+            .steps
+            .iter()
+            .map(|timed| (timed.step, timed.seconds > 0.0))
+            .collect()
+    }
+
+    /// Timed, prototype 1 laps every step between reading and writing, on a clock that moves
+    /// on at every read, and packs and unpacks the same bytes as untimed.
+    #[test]
+    fn prototype_1_times_every_step_between_reading_and_writing() {
+        let files = [log(0), log(1)];
+        let archive = tar(&[(b'0', &files[0]), (b'0', &files[1])]);
+        let ticks = std::cell::Cell::new(0_u64);
+        let clock = || {
+            ticks.set(ticks.get().saturating_add(1));
+            std::time::Duration::from_secs(ticks.get())
+        };
+        let mut timer = Timer::on(&clock);
+        let packed = pack_timed(&archive, &[], Variant::Whole, LEVEL, &mut timer).unwrap();
+        assert_eq!(packed, pack(&archive, &[], Variant::Whole, LEVEL).unwrap());
+        let mut own = vec![("read", false)];
+        own.extend(
+            [
+                "split", "codes", "store", "checksum", "base64", "compress", "check",
+            ]
+            .map(|step| (step, true)),
+        );
+        own.push(("write", false));
+        assert_eq!(timed(&timer, &PACK), own);
+        let mut timer = Timer::on(&clock);
+        let back = unpack_timed(&packed.bytes, &[], Variant::Whole, &mut timer).unwrap();
+        assert_eq!(back, archive);
+        let mut own = vec![("read", false)];
+        own.extend(["decompress", "base64", "store", "join", "codes"].map(|step| (step, true)));
+        own.extend([("checksum", false), ("write", false)]);
+        assert_eq!(timed(&timer, &UNPACK), own);
+    }
+
     /// Invented log lines in which an agent reads a file, edits it and reads it again, and a
     /// test run repeats with one more line of output: long strings close to earlier ones.
     fn edits(file: usize) -> Vec<u8> {
@@ -699,8 +795,9 @@ mod tests {
         let mut out = format!("dictionary {} {}\n", dict.len(), blake3::hash(&dict));
         for (name, dict) in [("none", &[][..]), ("trained", &dict)] {
             for (input, bytes) in &inputs {
-                let packed = prototype.pack(bytes, dict, None).unwrap();
-                assert_eq!(prototype.unpack(&packed.bytes, dict).unwrap(), *bytes);
+                let off = &mut Timer::off();
+                let packed = prototype.pack(bytes, dict, None, off).unwrap();
+                assert_eq!(prototype.unpack(&packed.bytes, dict, off).unwrap(), *bytes);
                 let packed = packed.bytes;
                 let hash = blake3::hash(&packed);
                 writeln!(out, "{input} {name} {} {hash}", packed.len()).unwrap();
@@ -734,7 +831,7 @@ mod tests {
         assert_ne!(order, (0..arrival.store.len()).collect::<Vec<usize>>());
         assert_eq!(ordered.store, arrival.store.reordered(&order).0);
         let lz = pack(&input, &[], Variant::Lz, LEVEL).unwrap();
-        let deltas = encode(&ordered, &[], Variant::Deltas, LEVEL).unwrap();
+        let deltas = encode(&ordered, &[], Variant::Deltas, LEVEL, &mut Timer::off()).unwrap();
         assert!(
             lz.bytes.len()
                 <= deltas
@@ -943,6 +1040,18 @@ mod tests {
         }
     }
 
+    /// The packed bytes of `split`, untimed.
+    fn encoded(split: &Split, variant: Variant) -> Vec<u8> {
+        encode(split, &[], variant, LEVEL, &mut Timer::off())
+            .unwrap()
+            .bytes
+    }
+
+    /// The input from `frames`, untimed.
+    fn joined(frames: Vec<Vec<u8>>, variant: Variant) -> Option<Vec<u8>> {
+        join(frames, variant, &mut Timer::off())
+    }
+
     #[test]
     fn frames_that_do_not_fit_together_are_refused() {
         let file = b"{\"a\":1}\n".to_vec();
@@ -959,44 +1068,30 @@ mod tests {
         let mut longer = Split::new(&tar(&[(b'0', &file)]), Variant::Whole);
         longer.members[0].0 = 0;
         for (index, split) in [members, lines, names, fewer, longer].iter().enumerate() {
-            let packed = encode(split, &[], Variant::Whole, LEVEL).unwrap().bytes;
+            let packed = encoded(split, Variant::Whole);
             assert!(unpack(&packed, &[], Variant::Whole).is_err(), "{index}");
         }
         for variant in [Variant::Whole, Variant::Deltas, Variant::Lz] {
-            assert!(
-                unpack(
-                    &encode(&split, &[], variant, LEVEL).unwrap().bytes,
-                    &[],
-                    variant
-                )
-                .is_ok()
-            );
-            assert!(
-                unpack(
-                    &encode(&tar_split, &[], variant, LEVEL).unwrap().bytes,
-                    &[],
-                    variant
-                )
-                .is_ok()
-            );
+            assert!(unpack(&encoded(&split, variant), &[], variant).is_ok());
+            assert!(unpack(&encoded(&tar_split, variant), &[], variant).is_ok());
         }
         let mut frames = vec![Vec::new(); 4];
         frames[0] = vec![FILE, 0, 1, 1, b'x'];
-        assert_eq!(join(frames, Variant::Whole), None);
+        assert_eq!(joined(frames, Variant::Whole), None);
         // One empty file and no stream; the index must end there and no frame may follow.
         let empty = vec![vec![FILE, 1, 0, 0, 0], Vec::new(), Vec::new(), Vec::new()];
-        assert_eq!(join(empty.clone(), Variant::Whole), Some(Vec::new()));
+        assert_eq!(joined(empty.clone(), Variant::Whole), Some(Vec::new()));
         // With deltas the store has a third frame, the copies.
-        assert_eq!(join(empty.clone(), Variant::Deltas), None);
+        assert_eq!(joined(empty.clone(), Variant::Deltas), None);
         let mut copies = empty.clone();
         copies.insert(4, Vec::new());
-        assert_eq!(join(copies, Variant::Deltas), Some(Vec::new()));
+        assert_eq!(joined(copies, Variant::Deltas), Some(Vec::new()));
         let mut longer_index = empty.clone();
         longer_index[0].push(0);
-        assert_eq!(join(longer_index, Variant::Whole), None);
+        assert_eq!(joined(longer_index, Variant::Whole), None);
         let mut more = empty;
         more.push(Vec::new());
-        assert_eq!(join(more, Variant::Whole), None);
+        assert_eq!(joined(more, Variant::Whole), None);
         assert_eq!(tar_join(&[0; BLOCK], vec![b"x".to_vec()]), None);
         let mut cut_frame = tar(&[(b'5', b"")]);
         cut_frame.truncate(600);

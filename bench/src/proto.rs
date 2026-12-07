@@ -26,10 +26,12 @@ mod render;
 mod store;
 mod streams;
 mod timestamp;
+mod timings;
 mod uuid;
 
 use std::collections::HashSet;
 use std::fs;
+use std::hint::black_box;
 use std::io;
 use std::path::{Path, PathBuf};
 
@@ -38,8 +40,10 @@ pub use prototype::{KINDS, StreamBytes};
 use store::Store;
 pub use streams::Counts;
 use streams::Streams;
+use timings::{Clock, Timer};
 
 use crate::images::Format;
+use crate::run;
 use crate::sources::{self, in_source};
 
 /// Arguments of `bench proto`.
@@ -67,7 +71,7 @@ enum Step {
     /// format of agentar.
     Pack(Pack),
     /// Unpack what `bench proto pack` packed, with the same prototype and dictionary
-    Unpack(Files),
+    Unpack(Unpack),
     /// Train a dictionary on the streams of sample files
     ///
     /// Every file in SAMPLES is split as `bench proto pack` splits its input. Writes an empty
@@ -102,6 +106,23 @@ struct Pack {
     /// Write the packed bytes per kind of stream to FILE, as JSON
     #[arg(long, value_name = "FILE")]
     streams: Option<PathBuf>,
+    /// Write the time of each step to FILE, as JSON, creating its directory: read, split, codes,
+    /// store, checksum, base64, compress, check (unpack again and compare), write; fields-zstd
+    /// only
+    #[arg(long, value_name = "FILE")]
+    timings: Option<PathBuf>,
+}
+
+/// The arguments of `unpack`.
+#[derive(Debug, Clone, PartialEq, Eq, clap::Args)]
+struct Unpack {
+    #[command(flatten)]
+    files: Files,
+    /// Write the time of each step to FILE, as JSON, creating its directory: read, decompress,
+    /// base64, store, join, codes, checksum (BLAKE3 over the unpacked file, which fields-zstd
+    /// keeps none of), write; fields-zstd only
+    #[arg(long, value_name = "FILE")]
+    timings: Option<PathBuf>,
 }
 
 /// The prototype and files of `pack` and `unpack`.
@@ -187,38 +208,90 @@ fn sum(sources: &[(String, Counts)]) -> Counts {
 /// file it names and returns the table to print.
 fn run_step(step: &Step) -> io::Result<String> {
     match step {
-        Step::Bits(Bits { input }) => return Ok(bits::table(&bits::bits(&fs::read(input)?)?)),
+        Step::Bits(Bits { input }) => {
+            return Ok(bits::table(&bits::bits(&fs::read(input)?)?));
+        }
         Step::Images(images) => return write_images(images),
         Step::Pack(pack) => pack_file(pack),
-        Step::Unpack(files) => unpack_file(files),
+        Step::Unpack(unpack) => unpack_file(unpack),
         Step::Train(train) => train_dict(train),
     }?;
     Ok(String::new())
 }
 
 /// Packs the input of `pack` into its output, and writes the packed bytes per kind of stream
-/// where it says.
+/// and the time of each step where it says.
 fn pack_file(
     Pack {
         files,
         level,
         streams,
+        timings,
     }: &Pack,
 ) -> io::Result<()> {
+    let stopwatch = timings.is_some().then(run::stopwatch);
+    let mut timer = timer(
+        files.prototype,
+        stopwatch.as_ref().map(|clock| clock as Clock),
+    )?;
+    let (input, dict) = (fs::read(&files.input)?, dict(files)?);
+    timer.lap(timings::Step::Read);
     let prototype = files.prototype.prototype();
-    let packed = prototype.pack(&fs::read(&files.input)?, &dict(files)?, *level)?;
+    let packed = prototype.pack(&input, &dict, *level, &mut timer)?;
     let counted = serde_json::to_string(&packed.streams)?;
     streams
         .as_ref()
         .map_or(Ok(()), |path| fs::write(path, counted))?;
-    fs::write(&files.output, packed.bytes)
+    fs::write(&files.output, packed.bytes)?;
+    timer.lap(timings::Step::Write);
+    write_timings(timings.as_deref(), &timer, &timings::PACK)
 }
 
-/// Unpacks the input of `files` into its output.
-fn unpack_file(files: &Files) -> io::Result<()> {
+/// Unpacks the input of `unpack` into its output, and writes the time of each step where it
+/// says. Timing also takes the BLAKE3 of the unpacked file, the check an archive with a
+/// checksum per file would make.
+fn unpack_file(Unpack { files, timings }: &Unpack) -> io::Result<()> {
+    let stopwatch = timings.is_some().then(run::stopwatch);
+    let mut timer = timer(
+        files.prototype,
+        stopwatch.as_ref().map(|clock| clock as Clock),
+    )?;
+    let (input, dict) = (fs::read(&files.input)?, dict(files)?);
+    timer.lap(timings::Step::Read);
     let prototype = files.prototype.prototype();
-    let unpacked = prototype.unpack(&fs::read(&files.input)?, &dict(files)?)?;
-    fs::write(&files.output, unpacked)
+    let unpacked = prototype.unpack(&input, &dict, &mut timer)?;
+    if timings.is_some() {
+        black_box(blake3::hash(black_box(&unpacked)));
+        timer.lap(timings::Step::Checksum);
+    }
+    fs::write(&files.output, unpacked)?;
+    timer.lap(timings::Step::Write);
+    write_timings(timings.as_deref(), &timer, &timings::UNPACK)
+}
+
+/// A timer on `clock`, or one that times nothing and reads no clock when there is none (no
+/// `--timings`). An error when there is one for another prototype than prototype 1, the only
+/// one that times its steps.
+fn timer(prototype: Name, clock: Option<Clock<'_>>) -> io::Result<Timer<'_>> {
+    match clock {
+        None => Ok(Timer::off()),
+        Some(clock) if prototype == Name::Zstd => Ok(Timer::on(clock)),
+        Some(_) => Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "only prototype 1 (fields-zstd) times its steps",
+        )),
+    }
+}
+
+/// Writes the time of each of `steps` to `path`, as one line of JSON, if there is one, and
+/// creates its directory first, so a list of `bench run` can start the command with
+/// `bench proto` and still be counted as a prototype.
+fn write_timings(path: Option<&Path>, timer: &Timer, steps: &[timings::Step]) -> io::Result<()> {
+    path.map_or(Ok(()), |path| {
+        let json = serde_json::to_string(&timer.timings(steps))?;
+        path.parent().map_or(Ok(()), fs::create_dir_all)?;
+        fs::write(path, format!("{json}\n"))
+    })
 }
 
 /// Writes every distinct image of the chosen format in the stores of the sources of `dir` to
