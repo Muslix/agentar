@@ -279,9 +279,9 @@ mod tests {
         assert_eq!(parse(b"-1e400"), Some(Value::Number(b"-1e400")));
     }
 
-    /// Whether serde_json reads `line` as a JSON value, or `None` when it rejects a number
+    /// Whether `serde_json` reads `line` as a JSON value, or `None` when it rejects a number
     /// outside the range of `f64`: RFC 8259 allows those and this parser keeps them as
-    /// written, so serde_json is no oracle for such a line.
+    /// written, so `serde_json` is no oracle for such a line.
     fn serde_json_reads(line: &[u8]) -> Option<bool> {
         match serde_json::from_slice::<serde_json::Value>(line) {
             Ok(_) => Some(true),
