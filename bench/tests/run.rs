@@ -709,7 +709,7 @@ fn archive_tool(name: &str, change: Option<(&str, &str)>) -> String {
         "append": "cd \"$ROOT\" && mkdir -p \"$ARCHIVE/$(dirname \"$NAME\")\" && cp \"$NAME\" \"$ARCHIVE/$NAME\"",
         "unpack_archive": "cp -R \"$ARCHIVE\" \"$OUT\"",
         "fetch": "cp \"$ARCHIVE/$NAME\" \"$OUT\" && wc -c < \"$OUT\" > \"$READ\"",
-        "search_archive": "find \"$ARCHIVE\" -type f -exec cat {} + | grep -c '{' > \"$OUT\"",
+        "search_archive": "find \"$ARCHIVE\" -type f -exec grep -h -c '{' {} + | awk '{ n += $1 } END { print n }' > \"$OUT\"",
     });
     if let Some((field, command)) = change {
         tool[field] = command.into();
@@ -810,13 +810,13 @@ fn check_failed_steps(runs: &[(String, String, Value)]) {
 }
 
 /// The run of the archive that copies the fixtures: as large as they are, every file back, the
-/// bytes read those of the fetched file, the lines with `{` counted in the files put together
-/// (the cut-off last line of the trace runs on into the next file).
+/// bytes read those of the fetched file, the lines with `{` counted file by file and added up
+/// (so the order in which `find` lists the files does not matter).
 fn check_copied_archive(run: &Value) {
     assert_eq!(run["packed_bytes"], 8822);
     assert_eq!(run["total_bytes"], 8822);
     assert_eq!(run["files_identical"], 5);
-    assert_eq!(run["search_count"], 38);
+    assert_eq!(run["search_count"], 39);
     assert_eq!(run["pack_peak_kib"], 1024);
     let fetched = run["fetched"].as_array().unwrap();
     let read: Vec<(&Value, &Value)> = fetched
