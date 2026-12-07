@@ -5,8 +5,9 @@ no prototype was tuned on, set against the criteria fixed in advance in
 [ADR 0001](adr/0001-measure-before-building.md) (size thresholds per class of logs, and the
 [addendum of 2026-12-06](adr/0001-measure-before-building.md#addendum-2026-12-06-speed-read-and-archive-tier-archive-scenario):
 `vs equally fast`, read and archive tier, archive scenario) under the rules of
-[ADR 0022](adr/0022-competing-prototypes-the-best-result-wins.md). The decision itself is not
-made here. The first report, on prototype 1 alone, is [phase0-report.md](phase0-report.md).
+[ADR 0022](adr/0022-competing-prototypes-the-best-result-wins.md). The decision is not made
+here; it was made on 2026-12-07: no-go for both classes
+([ADR 0045](adr/0045-phase-0-ends-with-a-no-go.md)). The first report, on prototype 1 alone, is [phase0-report.md](phase0-report.md).
 
 Every number below is in a file under [`results/`](../results/), listed at the end with the
 command that writes it. Byte counts, ratios, `vs equally fast` and tiers are copied as

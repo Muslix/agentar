@@ -5,12 +5,17 @@ unpacking, and every file comes back bit for bit.**
 
 [![ci](https://github.com/Muslix/agentar/actions/workflows/ci.yml/badge.svg)](https://github.com/Muslix/agentar/actions/workflows/ci.yml)
 [![license: MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue)](#license)
-![status: research](https://img.shields.io/badge/status-research-orange)
+![status: no-go, not developed](https://img.shields.io/badge/status-no--go%2C%20not%20developed-lightgrey)
 
 > [!IMPORTANT]
-> agentar is in its research phase. There is nothing to install yet. The line above is the
-> goal; the [benchmark](#benchmark) at the end shows how far the prototypes are, measured on
-> public data.
+> **Phase 0 ended on 2026-12-07 with a no-go, and agentar will not be built.** No prototype came
+> near the 2× goal on data it was not tuned on: at best 1.24× smaller than `zstd -19 --long=31`
+> on text-only logs and 1.06× on logs with screenshots
+> ([ADR 0045](docs/adr/0045-phase-0-ends-with-a-no-go.md),
+> [comparison report](docs/phase0-comparison.md)). The line above was the question; this
+> repository is the answer, kept as it is: the benchmark tool, the prototypes, every
+> measurement and the reports. If you want to go on from here, start with
+> [Picking this up](#picking-this-up).
 
 ## The problem
 
@@ -101,7 +106,7 @@ way back. They differ in how they pack the streams:
   [ADR 0032](docs/adr/0032-models-per-kind-of-stream-and-a-learning-mixer.md),
   [ADR 0033](docs/adr/0033-prototype-b-in-bench-run.md).
 
-## Status and plan
+## Status
 
 Phase 0 measured different ways of packing the logs and set them against thresholds fixed in
 advance, on two hold-out sets no prototype was tuned on and on a set of logs with screenshots,
@@ -121,7 +126,7 @@ below shows the runs it uses:
 | Transforms | line numbers of file views taken out before packing ([ADR 0041](docs/adr/0041-line-numbers-of-file-views-taken-out-before-packing.md)); a store coded by bsc ([ADR 0042](docs/adr/0042-bwt-for-the-store-measured-through-the-external-tool.md)) | ✅ measured, line numbers kept |
 | Archive scenario | prototype 1 as an archive of one segment per file: append, fetch one file, search ([ADR 0043](docs/adr/0043-an-archive-of-prototype-1-that-grows-one-segment-per-file.md)) | ✅ measured |
 | Comparison report | every prototype per class of logs against the thresholds | ✅ [written](docs/phase0-comparison.md) |
-| Go/no-go | the best prototype per class of logs, with private logs measured locally | open |
+| Go/no-go | the best prototype per class of logs, with private logs measured locally | ❌ no-go ([ADR 0045](docs/adr/0045-phase-0-ends-with-a-no-go.md)) |
 
 What the report finds, against `zstd -19 --long=31` on the same files
 ([summary](docs/phase0-comparison.md#summary)):
@@ -143,8 +148,9 @@ What the report finds, against `zstd -19 --long=31` on the same files
   1.00–1.04× of zstd file by file in size, not the 1.3× that the second way to a go asks for.
 - **Tuning did not carry over:** B is 1.33× on the subset it was tuned on and 1.18–1.23× on the
   hold-out sets.
-- **Recommendation:** no-go for both classes of logs on the public data. The decision is made
-  with the private logs, measured locally; their numbers are not published.
+- **Decision:** no-go for both classes of logs
+  ([ADR 0045](docs/adr/0045-phase-0-ends-with-a-no-go.md)). Logs measured locally pointed the
+  same way; their numbers are not published.
 
 How far context mixing gets, the upper bound for the prototypes: on a fixed sample of 99
 Claude Code-style sessions (3.5 MB, whole files from the measure split of the subset) as one
@@ -161,7 +167,39 @@ prototype is measured the same way, tuned only on one subset and judged on data 
 (the [rest of the set and a second public set](docs/testset.md#hold-out-set)),
 gets a fixed budget, and losing methods stay on record
 ([ADR 0022](docs/adr/0022-competing-prototypes-the-best-result-wins.md)). No code for the
-packer itself is written before the go/no-go decision.
+packer itself was written before the decision, and after the no-go none will be.
+
+## Picking this up
+
+The repository is no longer developed, but everything needed to check the numbers or to go on
+is here, under MIT or Apache-2.0:
+
+- **Measure your own logs.** If the logs of your agents differ from the public sets, measure
+  them the same way before building anything. `bench inventory`, `bench analyze`, `bench run`
+  and `bench report` print numbers only, never the content of a line, so they are safe on
+  private logs ([docs/development.md](docs/development.md),
+  [docs/measuring.md](docs/measuring.md)). The thresholds stay those of
+  [ADR 0001](docs/adr/0001-measure-before-building.md): 2× for a go, below 1.3× a no-go. If
+  your logs reach 2×, the comparison report lists the combination the numbers support
+  ([Recommendation](docs/phase0-comparison.md#recommendation)).
+- **Repack the images.** In logs with screenshots, the images set the size. Lossless
+  recompressors made the PNG files of the screenshot set 1.60× smaller than zstd and the JPEG
+  files 1.33×, byte for byte
+  ([ADR 0039](docs/adr/0039-image-recompressors-measured-on-the-images-of-the-logs.md)). That
+  is a general recompressor for any file with images inside, not a log packer.
+- **Build for search, not for size.** The archive of segments searched 1.4–4.4× faster than
+  `zstd -d | grep` file by file at about the size of zstd file by file
+  ([ADR 0043](docs/adr/0043-an-archive-of-prototype-1-that-grows-one-segment-per-file.md)). A
+  tool whose goal is search could start there; to stay as small as zstd as one tar it needs
+  context shared across segments.
+- **Do not start with a better text model.** Context mixing is no smaller than `zpaq -m5`,
+  which exists, and a small language model predicts the text well but runs four orders of magnitude
+  slower ([ADR 0040](docs/adr/0040-prototype-c-stops-after-the-feasibility-spike.md)).
+
+What lost and why is on record in the
+[comparison report](docs/phase0-comparison.md#methods-that-lost). Every run under
+[`results/`](results/) comes with its tool list, so it can be repeated with
+`scripts/bench-image.sh --run <set> --tools <list>`.
 
 ## Development
 
